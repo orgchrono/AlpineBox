@@ -1,0 +1,68 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Result};
+use chrono::Local;
+
+use crate::context::AppContext;
+use crate::discover::discover_box;
+use crate::ssh::{resolve_ssh_target, run_ssh_command};
+
+pub fn capture_logs(
+    ctx: &mut AppContext,
+    host_opt: Option<&str>,
+    out_dir_opt: Option<&Path>,
+) -> Result<PathBuf> {
+    let target_ip = match host_opt {
+        Some(h) if !h.trim().is_empty() => h.trim().to_string(),
+        _ => discover_box(ctx, None)?
+            .unwrap_or_else(|| resolve_ssh_target(None, &ctx.config.device, &ctx.state.last_discovered_ip)),
+    };
+
+    let diag_inner = r#"
+echo "=== BTV DIAGNOSTIC ($(date)) ==="
+uname -a
+cat /proc/cmdline 2>/dev/null || true
+printf "Model: "; tr -d '\0' < /sys/firmware/devicetree/base/model 2>/dev/null || echo N/A
+echo "=== DF ==="
+df -h / /boot 2>/dev/null || true
+echo "=== OPENRC ==="
+rc-status --all 2>/dev/null || true
+echo "=== DRM / HDMI ==="
+ls -la /sys/class/drm /dev/fb* /sys/class/leds 2>/dev/null || true
+head -n 5 /sys/class/drm/card*-HDMI-A-*/status /sys/class/drm/card*-HDMI-A-*/modes 2>/dev/null || true
+echo "=== BROWSER LOG (/tmp/btv-browser.log) ==="
+cat /tmp/btv-browser.log 2>/dev/null || echo "(vazio)"
+echo "=== RUNTIME ENV & LEDS ==="
+cat /etc/btv/runtime.env 2>/dev/null || true
+/usr/bin/python3 /usr/local/bin/btv-led-ctl --status 2>/dev/null || true
+echo "=== DMESG ERRORS ==="
+dmesg 2>/dev/null | grep -iE "error|warn|fail|oops|panic|vop|hdmi|drm|zram|gpio" || true
+echo "=== DMESG FULL ==="
+dmesg 2>/dev/null || true
+"#;
+
+    let remote_cmd = if ctx.config.device.user == "root" {
+        diag_inner.to_string()
+    } else {
+        let pw = ctx.config.device.ssh_password.replace('\'', "'\\''");
+        format!("printf '%s\\n' '{pw}' | sudo -S sh -c '{}'", diag_inner.replace('\'', "'\\''"))
+    };
+
+    println!("[logs] Coletando diagnostico de {}@{}...", ctx.config.device.user, target_ip);
+    let out = run_ssh_command(&target_ip, &ctx.config.device, &remote_cmd)?;
+    if out.stdout.is_empty() && !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        bail!("Failed to capture logs from {target_ip}: {err}");
+    }
+
+    let out_dir = out_dir_opt
+        .map(PathBuf::from)
+        .unwrap_or_else(|| ctx.logs_dir());
+    fs::create_dir_all(&out_dir)?;
+    let ts = Local::now().format("%Y%m%d_%H%M%S");
+    let out_file = out_dir.join(format!("box_diag_{ts}.log"));
+    fs::write(&out_file, &out.stdout)?;
+    println!("[logs] Relatorio salvo em '{}'", out_file.display());
+    Ok(out_file)
+}

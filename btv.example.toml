@@ -1,0 +1,41 @@
+# ==============================================================================
+# AlpineBox — Configuração do Usuário (copie para btv.toml para customizar)
+# ==============================================================================
+
+board = "btv-e9-xt-mx5"
+profiles = ["base-desktop", "hub-sala"]
+
+[device]
+hostname = "box"
+mdns_hostname = "box.local"
+user = "box"
+ssh_port = 22
+# Recomendado: configure ssh_pubkey_path (ex: "~/.ssh/id_ed25519.pub") e deixe ssh_password vazio ou altere na Box.
+ssh_password = "1"
+ssh_pubkey_path = ""
+usb_gadget_ip = "172.16.42.1"
+
+[leds]
+# Opções power_mode: "green_pure" | "light_green_mix" | "lime" | "orange" | "red_weak" | "red_strong" | "breathe" | "red_standby" | "off"
+power_mode = "green_pure"
+# Opções net_mode: "activity" | "solid_green" | "solid_red" | "off"
+net_mode = "activity"
+intensity_pct = 100
+
+[desktop]
+# Opções theme: "Nura-CyberDark" | "Nura-Nordic-Blue" | "Nura-MacOS-Glass" | "winter"
+theme = "Nura-CyberDark"
+# Preferência principal de navegador (com fallback automático para netsurf-gtk3 / dillo)
+browser = "firefox-esr"
+# "fbdev" (compatível) ou "modesetting" (KMS + lima experimental)
+xorg_driver = "fbdev"
+web_hub_port = 8080
+keymap_console = "br-abnt2"
+keymap_x11 = "br"
+locale = "pt_BR.UTF-8"
+
+[memory]
+# Deixe comentado ou ajuste dentro de 75% da RAM da placa
+zram_mb = 384
+zram_algo = "lz4"
+swappiness = 35

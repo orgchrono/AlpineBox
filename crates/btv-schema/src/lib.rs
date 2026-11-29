@@ -1,0 +1,95 @@
+pub mod board;
+pub mod config;
+pub mod profile;
+pub mod render;
+pub mod validate;
+
+use std::fs;
+use std::path::Path;
+
+use thiserror::Error;
+
+pub use board::{
+    BoardMemoryDefaults, BoardSpec, BootSpec, ButtonSpec, GpioPin, IrSpec, LedPinDrive, LedRole,
+    LedSpec, LedStatePreset, PinDriveState, StorageSpec, WifiSpec, XorgDriver,
+};
+pub use config::{
+    AlpineSource, DesktopConfig, DeviceConfig, ImageSource, ImagesManifest, LedUserConfig,
+    MemoryOverride, NetLedMode, PowerLedMode, RkbinSource, RuntimeState, SourcesManifest,
+    UserConfig,
+};
+pub use profile::{HubLink, OpenRcSpec, PackageList, ProfileSpec};
+pub use render::{export_json_schemas, ResolvedPlan};
+pub use validate::validate_all;
+
+#[derive(Debug, Error)]
+pub enum SchemaError {
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("TOML parse error: {0}")]
+    Toml(#[from] toml::de::Error),
+    #[error("JSON error: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("Validation error: {0}")]
+    Validation(String),
+    #[error("Missing board '{0}'")]
+    MissingBoard(String),
+    #[error("Missing profile '{0}'")]
+    MissingProfile(String),
+}
+
+pub fn load_toml<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, SchemaError> {
+    let raw = fs::read_to_string(path)?;
+    Ok(toml::from_str(&raw)?)
+}
+
+pub fn load_board(boards_dir: &Path, board_id: &str) -> Result<BoardSpec, SchemaError> {
+    let direct = boards_dir.join(format!("{board_id}.toml"));
+    if direct.is_file() {
+        return load_toml(&direct);
+    }
+    if boards_dir.is_dir() {
+        for entry in fs::read_dir(boards_dir)? {
+            let p = entry?.path();
+            if p.extension().and_then(|e| e.to_str()) == Some("toml") {
+                let spec: BoardSpec = load_toml(&p)?;
+                if spec.id == board_id {
+                    return Ok(spec);
+                }
+            }
+        }
+    }
+    Err(SchemaError::MissingBoard(board_id.to_string()))
+}
+
+pub fn load_profiles(
+    profiles_dir: &Path,
+    profile_ids: &[String],
+) -> Result<Vec<ProfileSpec>, SchemaError> {
+    let mut out = Vec::with_capacity(profile_ids.len());
+    for pid in profile_ids {
+        let direct = profiles_dir.join(format!("{pid}.toml"));
+        if direct.is_file() {
+            out.push(load_toml(&direct)?);
+            continue;
+        }
+        let mut found = None;
+        if profiles_dir.is_dir() {
+            for entry in fs::read_dir(profiles_dir)? {
+                let p = entry?.path();
+                if p.extension().and_then(|e| e.to_str()) == Some("toml") {
+                    let spec: ProfileSpec = load_toml(&p)?;
+                    if spec.id == *pid {
+                        found = Some(spec);
+                        break;
+                    }
+                }
+            }
+        }
+        match found {
+            Some(spec) => out.push(spec),
+            None => return Err(SchemaError::MissingProfile(pid.clone())),
+        }
+    }
+    Ok(out)
+}

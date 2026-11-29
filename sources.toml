@@ -1,0 +1,27 @@
+# ==============================================================================
+# AlpineBTV — Manifesto de Fontes & Checksums para Reprodutibilidade
+# ==============================================================================
+version = "0.4.0"
+
+[rkbin]
+loader_name = "rk322x_loader_v1.10.256.bin"
+loader_url = "https://github.com/rockchip-linux/rkbin/raw/master/bin/rk32/rk322x_loader_v1.10.256.bin"
+# Preencha com o SHA-256 esperado após baixar/verificar em máquina de referência para travar integridade
+loader_sha256 = ""
+repo_url = "https://github.com/rockchip-linux/rkbin.git"
+
+[alpine]
+branch = "edge"
+mirror = "https://dl-cdn.alpinelinux.org/alpine"
+repos = ["main", "community", "testing"]
+pmbootstrap_repo = "https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git"
+
+[images.armbian]
+filename = "Armbian_community_26.11.0-trunk.83_Rk322x-box_trixie_current_6.18.55_minimal.img.xz"
+url = ""
+sha256 = ""
+
+[images.libreelec]
+filename = "LibreELEC-RK322x.arm-11.0.img.gz"
+url = ""
+sha256 = ""

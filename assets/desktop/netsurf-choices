@@ -1,0 +1,7 @@
+enable_javascript:1
+script_timeout:15
+font_size:115
+font_min_size:95
+homepage_url:http://localhost:8080
+suppress_images:0
+animate_images:1

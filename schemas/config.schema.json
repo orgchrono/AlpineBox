@@ -1,0 +1,229 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "UserConfig",
+  "type": "object",
+  "required": [
+    "board",
+    "device"
+  ],
+  "properties": {
+    "board": {
+      "type": "string"
+    },
+    "desktop": {
+      "default": {
+        "browser": "firefox-esr",
+        "keymap_console": "br-abnt2",
+        "keymap_x11": "br",
+        "locale": "pt_BR.UTF-8",
+        "theme": "Nura-CyberDark",
+        "web_hub_port": 8080,
+        "xorg_driver": null
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/DesktopConfig"
+        }
+      ]
+    },
+    "device": {
+      "$ref": "#/definitions/DeviceConfig"
+    },
+    "leds": {
+      "default": {
+        "intensity_pct": 100,
+        "net_mode": "activity",
+        "power_mode": "green_pure"
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/LedUserConfig"
+        }
+      ]
+    },
+    "memory": {
+      "default": {
+        "swappiness": null,
+        "zram_algo": null,
+        "zram_mb": null
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/MemoryOverride"
+        }
+      ]
+    },
+    "profiles": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "definitions": {
+    "DesktopConfig": {
+      "type": "object",
+      "properties": {
+        "browser": {
+          "default": "firefox-esr",
+          "type": "string"
+        },
+        "keymap_console": {
+          "default": "br-abnt2",
+          "type": "string"
+        },
+        "keymap_x11": {
+          "default": "br",
+          "type": "string"
+        },
+        "locale": {
+          "default": "pt_BR.UTF-8",
+          "type": "string"
+        },
+        "theme": {
+          "default": "Nura-CyberDark",
+          "type": "string"
+        },
+        "web_hub_port": {
+          "default": 8080,
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "xorg_driver": {
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/XorgDriver"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "DeviceConfig": {
+      "type": "object",
+      "required": [
+        "hostname",
+        "user"
+      ],
+      "properties": {
+        "hostname": {
+          "type": "string"
+        },
+        "mdns_hostname": {
+          "default": "",
+          "type": "string"
+        },
+        "ssh_password": {
+          "default": "",
+          "type": "string"
+        },
+        "ssh_port": {
+          "default": 22,
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "ssh_pubkey_path": {
+          "default": "",
+          "type": "string"
+        },
+        "usb_gadget_ip": {
+          "default": "172.16.42.1",
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        }
+      }
+    },
+    "LedUserConfig": {
+      "type": "object",
+      "properties": {
+        "intensity_pct": {
+          "default": 100,
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "net_mode": {
+          "default": "activity",
+          "allOf": [
+            {
+              "$ref": "#/definitions/NetLedMode"
+            }
+          ]
+        },
+        "power_mode": {
+          "default": "green_pure",
+          "allOf": [
+            {
+              "$ref": "#/definitions/PowerLedMode"
+            }
+          ]
+        }
+      }
+    },
+    "MemoryOverride": {
+      "type": "object",
+      "properties": {
+        "swappiness": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "zram_algo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zram_mb": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      }
+    },
+    "NetLedMode": {
+      "type": "string",
+      "enum": [
+        "activity",
+        "solid_green",
+        "solid_red",
+        "off"
+      ]
+    },
+    "PowerLedMode": {
+      "type": "string",
+      "enum": [
+        "green_pure",
+        "light_green_mix",
+        "lime",
+        "orange",
+        "red_weak",
+        "red_strong",
+        "breathe",
+        "red_standby",
+        "off"
+      ]
+    },
+    "XorgDriver": {
+      "type": "string",
+      "enum": [
+        "fbdev",
+        "modesetting"
+      ]
+    }
+  }
+}

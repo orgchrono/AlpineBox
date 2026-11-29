@@ -1,0 +1,228 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use btv_schema::{
+    export_json_schemas, load_board, load_profiles, load_toml, validate_all, BoardSpec,
+    LedPinDrive, LedRole, LedSpec, LedStatePreset, PinDriveState, ProfileSpec, ResolvedPlan,
+    SchemaError, SourcesManifest, UserConfig,
+};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
+#[test]
+fn parses_and_validates_all_repo_ssot_files() {
+    let root = repo_root();
+    let cfg: UserConfig = load_toml(&root.join("btv.example.toml")).unwrap();
+    let sources: SourcesManifest = load_toml(&root.join("sources.toml")).unwrap();
+    assert_eq!(sources.version, "0.4.0");
+    assert!(!sources.rkbin.loader_url.is_empty());
+
+    let boards_dir = root.join("boards");
+    let profiles_dir = root.join("profiles");
+
+    let mut profile_ids = Vec::new();
+    for entry in fs::read_dir(&profiles_dir).unwrap() {
+        let p = entry.unwrap().path();
+        if p.extension().and_then(|e| e.to_str()) == Some("toml") {
+            let prof: ProfileSpec = load_toml(&p).unwrap();
+            profile_ids.push(prof.id);
+        }
+    }
+    assert!(profile_ids.len() >= 6);
+
+    let all_profiles = load_profiles(&profiles_dir, &profile_ids).unwrap();
+
+    let mut board_count = 0;
+    for entry in fs::read_dir(&boards_dir).unwrap() {
+        let p = entry.unwrap().path();
+        if p.extension().and_then(|e| e.to_str()) == Some("toml") {
+            let board: BoardSpec = load_toml(&p).unwrap();
+            validate_all(&cfg, &board, &all_profiles).unwrap();
+            board_count += 1;
+        }
+    }
+    assert!(board_count >= 4);
+
+    let board = load_board(&boards_dir, &cfg.board).unwrap();
+    let active_profiles = load_profiles(&profiles_dir, &cfg.profiles).unwrap();
+    validate_all(&cfg, &board, &active_profiles).unwrap();
+}
+
+#[test]
+fn rejects_protected_gpio_and_invalid_chip_and_excessive_zram() {
+    let root = repo_root();
+    let mut cfg: UserConfig = load_toml(&root.join("btv.example.toml")).unwrap();
+    let mut board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
+    let profiles = load_profiles(&root.join("profiles"), &cfg.profiles).unwrap();
+
+    // Collide LED with protected USB host regulator pin (gpiochip3:20)
+    board.leds[0].chip = "gpiochip3".into();
+    board.leds[0].line = 20;
+    let err = validate_all(&cfg, &board, &profiles).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("protected_gpios")));
+
+    // Invalid line >= 32
+    board.leds[0].chip = "gpiochip0".into();
+    board.leds[0].line = 42;
+    let err = validate_all(&cfg, &board, &profiles).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("invalid line")));
+
+    // Invalid chip
+    board.leds[0].chip = "gpiochip9".into();
+    board.leds[0].line = 1;
+    let err = validate_all(&cfg, &board, &profiles).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("invalid chip")));
+
+    // Duplicate pin across two roles
+    board.leds[0].chip = board.leds[1].chip.clone();
+    board.leds[0].line = board.leds[1].line;
+    let err = validate_all(&cfg, &board, &profiles).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("Duplicate LED GPIO")));
+
+    // Restore valid LED and test excessive zRAM
+    board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
+    cfg.memory.zram_mb = Some(900); // > 75% of 1024
+    let err = validate_all(&cfg, &board, &profiles).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("zram_mb")));
+}
+
+#[test]
+fn rejects_openrc_runlevel_conflict() {
+    let root = repo_root();
+    let cfg: UserConfig = load_toml(&root.join("btv.example.toml")).unwrap();
+    let board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
+    let mut profiles = load_profiles(&root.join("profiles"), &cfg.profiles).unwrap();
+    profiles[0].openrc.default.push("btv-performance".into());
+
+    let err = validate_all(&cfg, &board, &profiles).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("OpenRC conflict")));
+}
+
+#[test]
+fn rejects_duplicate_led_role() {
+    let root = repo_root();
+    let cfg: UserConfig = load_toml(&root.join("btv.example.toml")).unwrap();
+    let mut board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
+    let profiles = load_profiles(&root.join("profiles"), &cfg.profiles).unwrap();
+    board.leds.push(LedSpec {
+        role: LedRole::PowerOk,
+        label: "dup".into(),
+        chip: "gpiochip0".into(),
+        line: 15,
+        active_low: false,
+        default_trigger: "none".into(),
+    });
+    let err = validate_all(&cfg, &board, &profiles).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("Duplicate LED role")));
+}
+
+#[test]
+fn renders_runtime_configs_overlay_and_schemas() {
+    let root = repo_root();
+    let cfg: UserConfig = load_toml(&root.join("btv.example.toml")).unwrap();
+    let board = load_board(&root.join("boards"), &cfg.board).unwrap();
+    let profiles = load_profiles(&root.join("profiles"), &cfg.profiles).unwrap();
+    let plan = ResolvedPlan::resolve(&cfg, &board, &profiles);
+
+    let env_txt = plan.render_runtime_env();
+    assert!(env_txt.contains("BTV_HOSTNAME=\"box\""));
+    assert!(env_txt.contains("BTV_BROWSER=\"firefox-esr\""));
+    assert!(env_txt.contains("BTV_ZRAM_SIZE_MB=\"384\""));
+
+    let leds_txt = plan.render_leds_conf();
+    assert!(leds_txt.contains("[led.power_ok]"));
+    assert!(leds_txt.contains("chip = gpiochip3"));
+    assert!(leds_txt.contains("line = 21"));
+
+    let dts = plan.render_leds_dts_overlay();
+    assert!(dts.contains("/dts-v1/;"));
+    assert!(dts.contains("compatible = \"gpio-leds\";"));
+    assert!(dts.contains("gpios = <&gpio3 21 0>;"));
+    assert!(dts.contains("gpios = <&gpio0 0 1>;"));
+    assert!(dts.contains("linux,default-trigger = \"netdev\";"));
+
+    let sysctl = plan.render_sysctl_conf();
+    assert!(sysctl.contains("vm.oom_kill_allocating_task=0"));
+    assert!(sysctl.contains("vm.swappiness=35"));
+
+    let extlinux = plan.render_extlinux_conf("1111-2222", None);
+    assert!(extlinux.contains("fdt /rk322x-box.dtb"));
+    assert!(extlinux.contains("video=HDMI-A-1:e"));
+
+    let plan_json = plan.to_build_plan_json().unwrap();
+    assert!(plan_json.contains("\"btv-e9-xt-mx5\""));
+
+    let tmp_dir = std::env::temp_dir().join("btv_schema_export_test");
+    let _ = fs::remove_dir_all(&tmp_dir);
+    let written = export_json_schemas(&tmp_dir).unwrap();
+    assert_eq!(written.len(), 4);
+    for p in &written {
+        let raw = fs::read_to_string(p).unwrap();
+        let val: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert!(val.get("$schema").is_some());
+    }
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn validates_and_renders_led_states_truth_table() {
+    let root = repo_root();
+    let cfg: UserConfig = load_toml(&root.join("btv.example.toml")).unwrap();
+    let profiles = load_profiles(&root.join("profiles"), &cfg.profiles).unwrap();
+    let mut board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
+
+    // Protected pin inside led_states must be rejected (gpiochip2:11 is HDMI PHY regulator)
+    board.led_states.push(LedStatePreset {
+        name: "bad_hdmi".into(),
+        description: String::new(),
+        pins: vec![LedPinDrive {
+            chip: "gpiochip2".into(),
+            line: 11,
+            state: PinDriveState::Low,
+        }],
+    });
+    let err = validate_all(&cfg, &board, &profiles).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("protected_gpios")));
+
+    // Duplicate pin inside same preset must be rejected
+    board.led_states.pop();
+    board.led_states.push(LedStatePreset {
+        name: "dup_pin".into(),
+        description: String::new(),
+        pins: vec![
+            LedPinDrive {
+                chip: "gpiochip3".into(),
+                line: 21,
+                state: PinDriveState::High,
+            },
+            LedPinDrive {
+                chip: "gpiochip3".into(),
+                line: 21,
+                state: PinDriveState::Hiz,
+            },
+        ],
+    });
+    let err = validate_all(&cfg, &board, &profiles).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("Duplicate pin")));
+
+    // Duplicate state name must be rejected
+    board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
+    let dup = board.led_states[0].clone();
+    board.led_states.push(dup);
+    let err = validate_all(&cfg, &board, &profiles).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("Duplicate LED state name")));
+
+    // Render check with clean board
+    board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
+    let plan = ResolvedPlan::resolve(&cfg, &board, &profiles);
+    let leds_txt = plan.render_leds_conf();
+    assert!(leds_txt.contains("[state.lime]"));
+    assert!(leds_txt.contains("gpiochip0:0=hiz"));
+}

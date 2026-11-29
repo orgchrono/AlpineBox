@@ -1,0 +1,61 @@
+#!/bin/sh
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+[ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
+
+export LANG="${BTV_LOCALE:-pt_BR.UTF-8}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export MOZ_LEGACY_PROFILES=1
+export MOZ_DISABLE_GMP_SANDBOX=1
+export MOZ_DISABLE_CONTENT_SANDBOX=1
+export MOZ_WEBRENDER=0
+if [ "${BTV_XORG_DRIVER:-fbdev}" = "fbdev" ]; then
+    export LIBGL_ALWAYS_SOFTWARE=1
+fi
+
+run_session() {
+    if [ "$(id -u)" -eq 0 ]; then
+        /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
+    else
+        sudo -n /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
+    fi
+    xset s off -dpms >/dev/null 2>&1 || true
+    if [ -f /usr/share/backgrounds/nura_cyber_hd.ppm ] && command -v feh >/dev/null 2>&1; then
+        feh --bg-scale /usr/share/backgrounds/nura_cyber_hd.ppm >/dev/null 2>&1 &
+    fi
+    ( sleep 3; /usr/local/bin/btv-theme-switcher ) >/dev/null 2>&1 &
+    if command -v pcmanfm >/dev/null 2>&1; then
+        ( sleep 1; pcmanfm --desktop >/dev/null 2>&1 ) &
+    fi
+    if command -v tint2 >/dev/null 2>&1; then
+        ( sleep 1; tint2 >/dev/null 2>&1 ) &
+    fi
+    /usr/local/bin/btv-streaming-validator >/dev/null 2>&1 &
+    exec e16
+}
+
+if command -v dbus-run-session >/dev/null 2>&1; then
+    exec dbus-run-session -- sh -c '
+        [ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
+        if [ "$(id -u)" -eq 0 ]; then
+            /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
+        else
+            sudo -n /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
+        fi
+        xset s off -dpms >/dev/null 2>&1 || true
+        if [ -f /usr/share/backgrounds/nura_cyber_hd.ppm ] && command -v feh >/dev/null 2>&1; then
+            feh --bg-scale /usr/share/backgrounds/nura_cyber_hd.ppm >/dev/null 2>&1 &
+        fi
+        ( sleep 3; /usr/local/bin/btv-theme-switcher ) >/dev/null 2>&1 &
+        if command -v pcmanfm >/dev/null 2>&1; then
+            ( sleep 1; pcmanfm --desktop >/dev/null 2>&1 ) &
+        fi
+        if command -v tint2 >/dev/null 2>&1; then
+            ( sleep 1; tint2 >/dev/null 2>&1 ) &
+        fi
+        /usr/local/bin/btv-streaming-validator >/dev/null 2>&1 &
+        exec e16
+    '
+elif command -v dbus-launch >/dev/null 2>&1; then
+    eval "$(dbus-launch --sh-syntax --exit-with-session)"
+fi
+run_session

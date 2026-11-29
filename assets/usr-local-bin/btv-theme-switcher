@@ -1,0 +1,45 @@
+#!/bin/sh
+[ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
+
+export DISPLAY="${DISPLAY:-:0}"
+BTV_USER="${BTV_USER:-box}"
+USER_HOME=$(awk -F: -v u="$BTV_USER" '$1==u {print $6; exit}' /etc/passwd 2>/dev/null)
+[ -z "$USER_HOME" ] && USER_HOME="/home/$BTV_USER"
+
+THEMES_DIR="/usr/share/e16/themes"
+STATE_TH="$USER_HOME/.e16_active_theme"
+
+ensure_custom_themes() {
+    [ ! -d "$THEMES_DIR/winter" ] && return 0
+    for tname in "Nura-CyberDark" "Nura-Nordic-Blue" "Nura-MacOS-Glass"; do
+        if [ ! -d "$THEMES_DIR/$tname" ]; then
+            cp -a "$THEMES_DIR/winter" "$THEMES_DIR/$tname" 2>/dev/null || true
+            if [ -d "$THEMES_DIR/$tname" ]; then
+                find "$THEMES_DIR/$tname" -name "*.cfg" -exec sed -i 's/255 255 255/220 235 255/g' {} + 2>/dev/null || true
+            fi
+        fi
+    done
+}
+
+ensure_custom_themes
+CHOICE="${1:-}"
+if [ "$CHOICE" = "--next" ]; then
+    CUR=$(cat "$STATE_TH" 2>/dev/null || echo "${BTV_THEME:-Nura-CyberDark}")
+    case "$CUR" in
+        Nura-CyberDark) CHOICE="Nura-Nordic-Blue" ;;
+        Nura-Nordic-Blue) CHOICE="Nura-MacOS-Glass" ;;
+        Nura-MacOS-Glass) CHOICE="winter" ;;
+        *) CHOICE="Nura-CyberDark" ;;
+    esac
+fi
+
+[ -z "$CHOICE" ] && CHOICE="${BTV_THEME:-Nura-CyberDark}"
+echo "$CHOICE" > "$STATE_TH" 2>/dev/null || true
+
+if command -v eesh >/dev/null 2>&1; then
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 3 eesh -e "theme use $CHOICE" 2>/dev/null || true
+    else
+        eesh -e "theme use $CHOICE" 2>/dev/null || true
+    fi
+fi

@@ -1,0 +1,171 @@
+id = "btv-e9-xt-mx5"
+name = "BTV E9 / R29 (XT-MX5_V01)"
+soc = "RK3229"
+arch = "armv7"
+ram_mb = 1024
+mac_oui = ["ec:2c:e9"]
+dtb_hints = ["BTV", "XT-MX5", "R29"]
+led_profile_name = "led-conf7"
+
+[storage]
+kind = "emmc"
+overlay = "emmc"
+sector_bytes = 512
+lba_idbloader = 64
+lba_uboot_fit = 16384
+lba_trust = 24576
+lba_boot_part = 32768
+
+[boot]
+dtb = "rk322x-box.dtb"
+fallback_dtb = "rk3229-xms6.dtb"
+boot_mode = "extlinux"
+hdmi_mode = "video=HDMI-A-1:e"
+xorg_driver = "fbdev"
+uart_earlycon = "uart8250,mmio32,0x11030000"
+uart_console = "ttyS2,115200n8"
+
+[wifi]
+chip = "ssv6051p"
+blacklist_modules = ["ssv6051", "uio", "uio_pdrv_genirq"]
+blacklist_cpufreq = false
+
+[memory]
+default_zram_mb = 384
+zram_algo = "lz4"
+swappiness = 35
+disable_emmc_swap = true
+
+[buttons]
+enabled = true
+saradc_threshold = 120
+short_press_action = "restart_desktop"
+long_press_action = "enter_usb_loader"
+maskrom_hold_sec = 5
+
+[ir]
+keymap = "btv_e9.toml"
+protocol = "nec"
+power_scancodes = [0x140, 0x145, 0x00ff40, 0xfe0140, 0xfb0408]
+
+[[protected_gpios]]
+chip = "gpiochip1"
+line = 3
+reason = "spk-en-gpio (Audio Amplifier)"
+
+[[protected_gpios]]
+chip = "gpiochip1"
+line = 11
+reason = "rockchip-ir-receiver"
+
+[[protected_gpios]]
+chip = "gpiochip1"
+line = 17
+reason = "mmc cd-gpios"
+
+[[protected_gpios]]
+chip = "gpiochip2"
+line = 11
+reason = "vdd-hdmi-phy-regulator (HDMI PHY Power, active-low)"
+
+[[protected_gpios]]
+chip = "gpiochip2"
+line = 26
+reason = "sdio-pwrseq reset-gpios"
+
+[[protected_gpios]]
+chip = "gpiochip3"
+line = 20
+reason = "vcc-host-regulator (USB 5V)"
+
+[[protected_gpios]]
+chip = "gpiochip3"
+line = 22
+reason = "vcc-otg-regulator (USB OTG 5V)"
+
+[[protected_gpios]]
+chip = "gpiochip3"
+line = 25
+reason = "reset-key (Physical Recovery Button)"
+
+[[leds]]
+role = "power_ok"
+label = "btv:green:power"
+chip = "gpiochip3"
+line = 21
+active_low = false
+default_trigger = "default-on"
+
+[[leds]]
+role = "power_standby"
+label = "btv:red:standby"
+chip = "gpiochip0"
+line = 0
+active_low = true
+default_trigger = "none"
+
+[[leds]]
+role = "net_link"
+label = "btv:green:net"
+chip = "gpiochip2"
+line = 9
+active_low = false
+default_trigger = "netdev"
+
+[[leds]]
+role = "net_err"
+label = "btv:red:net"
+chip = "gpiochip2"
+line = 14
+active_low = false
+default_trigger = "none"
+
+[[led_states]]
+name = "green"
+description = "Verde puro: canal verde ativo e canal vermelho bloqueado em HIGH"
+pins = [
+  { chip = "gpiochip3", line = 21, state = "high" },
+  { chip = "gpiochip0", line = 0, state = "high" },
+]
+
+[[led_states]]
+name = "lime"
+description = "Lima: verde ativo com canal vermelho em Hi-Z (fuga fraca via pull-up)"
+pins = [
+  { chip = "gpiochip3", line = 21, state = "high" },
+  { chip = "gpiochip0", line = 0, state = "hiz" },
+]
+
+[[led_states]]
+name = "orange"
+description = "Laranja: mistura 1:1 com verde ativo e vermelho forte ativos"
+pins = [
+  { chip = "gpiochip3", line = 21, state = "high" },
+  { chip = "gpiochip0", line = 0, state = "low" },
+]
+
+[[led_states]]
+name = "red_weak"
+description = "Vermelho fraco: verde desligado e vermelho apenas via Hi-Z/pull-up"
+pins = [
+  { chip = "gpiochip3", line = 21, state = "low" },
+  { chip = "gpiochip0", line = 0, state = "hiz" },
+]
+
+[[led_states]]
+name = "red_strong"
+description = "Vermelho forte: verde desligado e canal vermelho em Output LOW"
+pins = [
+  { chip = "gpiochip3", line = 21, state = "low" },
+  { chip = "gpiochip0", line = 0, state = "low" },
+]
+
+[[led_states]]
+name = "off"
+description = "LEDs de status apagados em nivel logico controlado"
+pins = [
+  { chip = "gpiochip3", line = 21, state = "low" },
+  { chip = "gpiochip0", line = 0, state = "high" },
+  { chip = "gpiochip2", line = 9, state = "low" },
+  { chip = "gpiochip2", line = 14, state = "low" },
+]

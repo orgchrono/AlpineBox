@@ -1,0 +1,164 @@
+use std::fs;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use walkdir::WalkDir;
+
+use crate::context::AppContext;
+use crate::ssh::expand_tilde;
+
+fn copy_file_ensure_dir(src: &Path, dst: &Path) -> Result<()> {
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::copy(src, dst)
+        .with_context(|| format!("Copy '{}' -> '{}'", src.display(), dst.display()))?;
+    Ok(())
+}
+
+fn copy_dir_flat_files(src_dir: &Path, dst_dir: &Path) -> Result<()> {
+    if !src_dir.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(dst_dir)?;
+    for entry in WalkDir::new(src_dir).max_depth(1).min_depth(1) {
+        let entry = entry?;
+        if entry.file_type().is_file() {
+            let name = entry.file_name();
+            copy_file_ensure_dir(entry.path(), &dst_dir.join(name))?;
+        }
+    }
+    Ok(())
+}
+
+pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
+    let assets = ctx.root.join("assets");
+    let rootfs = out_dir.join("rootfs");
+    if out_dir.exists() {
+        fs::remove_dir_all(out_dir)?;
+    }
+    fs::create_dir_all(&rootfs)?;
+
+    let user = &ctx.config.device.user;
+    let user_home = rootfs.join("home").join(user);
+    let root_home = rootfs.join("root");
+
+    // 1. Binarios e servicos OpenRC
+    copy_dir_flat_files(&assets.join("usr-local-bin"), &rootfs.join("usr/local/bin"))?;
+    copy_dir_flat_files(&assets.join("init.d"), &rootfs.join("etc/init.d"))?;
+
+    // 2. Configs /etc estaticas
+    copy_file_ensure_dir(
+        &assets.join("etc/firefox/policies/policies.json"),
+        &rootfs.join("etc/firefox/policies/policies.json"),
+    )?;
+    copy_dir_flat_files(&assets.join("etc/rc_keymaps"), &rootfs.join("etc/rc_keymaps"))?;
+    copy_file_ensure_dir(
+        &assets.join("etc/X11/Xwrapper.config"),
+        &rootfs.join("etc/X11/Xwrapper.config"),
+    )?;
+    copy_file_ensure_dir(
+        &assets.join("etc/X11/00-keyboard.conf"),
+        &rootfs.join("etc/X11/xorg.conf.d/00-keyboard.conf"),
+    )?;
+    copy_dir_flat_files(&assets.join("etc/udev"), &rootfs.join("etc/udev/rules.d"))?;
+    copy_dir_flat_files(
+        &assets.join("etc/NetworkManager"),
+        &rootfs.join("etc/NetworkManager/conf.d"),
+    )?;
+    copy_dir_flat_files(&assets.join("etc/conf.d"), &rootfs.join("etc/conf.d"))?;
+    copy_dir_flat_files(&assets.join("etc/network"), &rootfs.join("etc/network"))?;
+    copy_dir_flat_files(
+        &assets.join("etc/modules-load.d"),
+        &rootfs.join("etc/modules-load.d"),
+    )?;
+
+    // 3. Desktop configs e perfis de navegador
+    let desk = assets.join("desktop");
+    for home in [&user_home, &root_home] {
+        copy_file_ensure_dir(&desk.join("xinitrc"), &home.join(".xinitrc"))?;
+        copy_file_ensure_dir(&desk.join("profile"), &home.join(".profile"))?;
+        copy_file_ensure_dir(&desk.join("tint2rc"), &home.join(".config/tint2/tint2rc"))?;
+        copy_file_ensure_dir(&desk.join("e16-file.menu"), &home.join(".e16/menus/file.menu"))?;
+        copy_file_ensure_dir(&desk.join("mpv.conf"), &home.join(".config/mpv/mpv.conf"))?;
+        copy_file_ensure_dir(&desk.join("netsurf-choices"), &home.join(".config/netsurf/Choices"))?;
+    }
+    copy_file_ensure_dir(
+        &desk.join("xinitrc"),
+        &rootfs.join("etc/btv/xinitrc"),
+    )?;
+    copy_file_ensure_dir(
+        &desk.join("gtk3-settings.ini"),
+        &user_home.join(".config/gtk-3.0/settings.ini"),
+    )?;
+    copy_file_ensure_dir(
+        &desk.join("pcmanfm-desktop.conf"),
+        &user_home.join(".config/pcmanfm/default/desktop-items-0.conf"),
+    )?;
+    copy_file_ensure_dir(
+        &desk.join("firefox-profiles.ini"),
+        &user_home.join(".mozilla/firefox/profiles.ini"),
+    )?;
+    copy_file_ensure_dir(
+        &desk.join("firefox-user.js"),
+        &user_home.join(".mozilla/firefox/nura.default/user.js"),
+    )?;
+
+    // 4. Icones SVG e atalhos .desktop
+    copy_dir_flat_files(&desk.join("icons"), &rootfs.join("usr/share/pixmaps"))?;
+    copy_dir_flat_files(&desk.join("desktop-entries"), &user_home.join("Desktop"))?;
+    copy_dir_flat_files(
+        &desk.join("desktop-entries"),
+        &rootfs.join("usr/share/applications"),
+    )?;
+
+    // 5. Chave SSH publica (se configurada)
+    if !ctx.config.device.ssh_pubkey_path.trim().is_empty() {
+        let pub_path = expand_tilde(&ctx.config.device.ssh_pubkey_path);
+        if pub_path.is_file() {
+            let pubkey = fs::read_to_string(&pub_path)?;
+            for ak_dir in [user_home.join(".ssh"), root_home.join(".ssh")] {
+                fs::create_dir_all(&ak_dir)?;
+                fs::write(ak_dir.join("authorized_keys"), &pubkey)?;
+            }
+        }
+    }
+
+    // 6. Arquivos renderizados do SSOT (unico ponto de verdade)
+    let btv_etc = rootfs.join("etc/btv");
+    fs::create_dir_all(&btv_etc)?;
+    fs::write(btv_etc.join("runtime.env"), ctx.plan.render_runtime_env())?;
+    fs::write(btv_etc.join("leds.conf"), ctx.plan.render_leds_conf())?;
+    fs::write(
+        btv_etc.join("btv-leds-overlay.dts"),
+        ctx.plan.render_leds_dts_overlay(),
+    )?;
+
+    fs::create_dir_all(rootfs.join("etc/modprobe.d"))?;
+    fs::write(
+        rootfs.join("etc/modprobe.d/btv-rk3229.conf"),
+        ctx.plan.render_modprobe_blacklist(),
+    )?;
+    fs::write(rootfs.join("etc/sysctl.conf"), ctx.plan.render_sysctl_conf())?;
+    fs::write(
+        rootfs.join("etc/hostname"),
+        format!("{}\n", ctx.config.device.hostname),
+    )?;
+    fs::write(
+        rootfs.join("etc/locale.conf"),
+        format!("LANG={}\n", ctx.config.desktop.locale),
+    )?;
+    fs::write(
+        rootfs.join("etc/vconsole.conf"),
+        format!("KEYMAP=\"{}\"\n", ctx.config.desktop.keymap_console),
+    )?;
+
+    let plan_json = ctx.plan.to_build_plan_json()?;
+    fs::write(out_dir.join("build-plan.json"), plan_json + "\n")?;
+    fs::write(
+        out_dir.join("extlinux.conf.sample"),
+        ctx.plan.render_extlinux_conf("${ROOT_UUID}", Some("${BOOT_UUID}")),
+    )?;
+
+    Ok(())
+}

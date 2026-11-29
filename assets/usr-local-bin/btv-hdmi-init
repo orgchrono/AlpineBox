@@ -1,0 +1,54 @@
+#!/bin/sh
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+[ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
+
+for mod in phy_rockchip_inno_hdmi rockchip_inno_hdmi inno_hdmi dw_hdmi dw_hdmi_rockchip rockchipdrm drm_kms_helper lima rockchip_rga rockchip_vdec hantro_vpu fbcon; do
+    modprobe "$mod" 2>/dev/null || true
+done
+
+for status_file in /sys/class/drm/card*-HDMI-A-*/status; do
+    [ -e "$status_file" ] && echo "on" > "$status_file" 2>/dev/null || true
+done
+
+for fb_blank in /sys/class/graphics/fb*/blank; do
+    [ -e "$fb_blank" ] && echo 0 > "$fb_blank" 2>/dev/null || true
+done
+
+mkdir -p /etc/X11/xorg.conf.d /etc/X11
+rm -f /etc/X11/xorg.conf.d/20-lima-gpu.conf 2>/dev/null || true
+cat << 'EOF_XWRAP' > /etc/X11/Xwrapper.config
+allowed_users=anybody
+needs_root_rights=yes
+EOF_XWRAP
+
+XORG_DRV="${BTV_XORG_DRIVER:-fbdev}"
+if [ "$XORG_DRV" = "modesetting" ]; then
+    cat << 'EOF_XORG_KMS' > /etc/X11/xorg.conf.d/20-rockchip-display.conf
+Section "Device"
+    Identifier "Rockchip-KMS-HDMI"
+    Driver "modesetting"
+    Option "SWcursor" "true"
+EndSection
+
+Section "Screen"
+    Identifier "DefaultScreen"
+    Device "Rockchip-KMS-HDMI"
+    DefaultDepth 24
+EndSection
+EOF_XORG_KMS
+else
+    cat << 'EOF_XORG_FB' > /etc/X11/xorg.conf.d/20-rockchip-display.conf
+Section "Device"
+    Identifier "Rockchip-FBDEV-HDMI"
+    Driver "fbdev"
+    Option "fbdev" "/dev/fb0"
+    Option "ShadowFB" "true"
+EndSection
+
+Section "Screen"
+    Identifier "DefaultScreen"
+    Device "Rockchip-FBDEV-HDMI"
+    DefaultDepth 24
+EndSection
+EOF_XORG_FB
+fi

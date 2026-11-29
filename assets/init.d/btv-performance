@@ -1,0 +1,114 @@
+#!/sbin/openrc-run
+description="BTV E9 RK3229 Network, HDMI, /dev/shm, LEDs, zRAM & Web Hub"
+
+depend() {
+    need localmount
+    before networking xdm
+}
+
+start() {
+    ebegin "Inicializando BTV E9 (Rede, /dev/shm, HDMI, LEDs, zRAM, Web Hub)"
+    [ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
+
+    if [ "$(date +%Y%m%d 2>/dev/null || echo 19700101)" -lt 20261129 ]; then
+        date -u -s "2026-11-29 00:00:00" >/dev/null 2>&1 || true
+    fi
+
+    if command -v mountpoint >/dev/null 2>&1 && ! mountpoint -q /dev/shm; then
+        mkdir -p /dev/shm 2>/dev/null || true
+        mount -t tmpfs -o rw,nosuid,nodev,size=128M tmpfs /dev/shm 2>/dev/null || true
+    fi
+
+    for mod in ${BTV_BLACKLIST_MODULES:-ssv6051}; do
+        rmmod "$mod" 2>/dev/null || modprobe -r "$mod" 2>/dev/null || true
+    done
+
+    [ -x /usr/local/bin/btv-expand-rootfs ] && /usr/local/bin/btv-expand-rootfs >/dev/null 2>&1 || true
+    [ -x /usr/local/bin/btv-hdmi-init ] && /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
+
+    BTV_HOST="${BTV_HOSTNAME:-box}"
+    hostname "$BTV_HOST" 2>/dev/null || true
+    if [ ! -f /etc/resolv.conf.head ] || ! grep -q "1.1.1.1" /etc/resolv.conf.head 2>/dev/null; then
+        printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" > /etc/resolv.conf.head 2>/dev/null || true
+    fi
+    if ! grep -qE '^nameserver[[:space:]]+[0-9]+\.' /etc/resolv.conf 2>/dev/null; then
+        printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" > /etc/resolv.conf 2>/dev/null || true
+    fi
+    for nic_path in /sys/class/net/end* /sys/class/net/eth* /sys/class/net/en*; do
+        [ ! -e "$nic_path" ] && continue
+        nic=$(basename "$nic_path")
+        ip link set "$nic" up 2>/dev/null || true
+        if command -v dhcpcd >/dev/null 2>&1; then
+            dhcpcd -h "$BTV_HOST" -b "$nic" >/dev/null 2>&1 || true
+        elif command -v udhcpc >/dev/null 2>&1; then
+            udhcpc -i "$nic" -x "hostname:$BTV_HOST" -b >/dev/null 2>&1 || true
+        fi
+    done
+
+    if [ -x /usr/local/bin/btv-led-ctl ]; then
+        printf "wake\n" > /run/btv_power_state 2>/dev/null || true
+        if ls /sys/class/leds/btv:* >/dev/null 2>&1; then
+            /usr/bin/python3 /usr/local/bin/btv-led-ctl --wake >/dev/null 2>&1 || true
+        else
+            start-stop-daemon --start --background --make-pidfile --pidfile /run/btv-led-ctl.pid \
+                --exec /usr/bin/python3 -- /usr/local/bin/btv-led-ctl --daemon >/dev/null 2>&1 || true
+        fi
+    fi
+
+    for gov in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+        [ -f "$gov" ] && echo "performance" > "$gov" 2>/dev/null || true
+    done
+    for q in /sys/block/mmcblk*/queue/scheduler; do
+        [ -f "$q" ] && echo "mq-deadline" > "$q" 2>/dev/null || true
+    done
+
+    for bad_sw in $(awk 'NR>1 && $1 !~ /zram/ {print $1}' /proc/swaps 2>/dev/null); do
+        swapoff "$bad_sw" 2>/dev/null || true
+    done
+    [ -f /etc/fstab ] && sed -i '/[[:space:]]swap[[:space:]]/d' /etc/fstab 2>/dev/null || true
+
+    ZRAM_MB="${BTV_ZRAM_SIZE_MB:-384}"
+    ZRAM_ALGO="${BTV_ZRAM_ALGO:-lz4}"
+    ZRAM_BYTES=$((ZRAM_MB * 1024 * 1024))
+    modprobe lz4_compress 2>/dev/null || true
+    modprobe zram 2>/dev/null || true
+    if [ -b /dev/zram0 ] && ! grep -q "/dev/zram0" /proc/swaps 2>/dev/null; then
+        echo 1 > /sys/block/zram0/reset 2>/dev/null || true
+        for alg in "$ZRAM_ALGO" lz4 lzo-rle lzo zstd; do
+            if grep -qw "$alg" /sys/block/zram0/comp_algorithm 2>/dev/null; then
+                echo "$alg" > /sys/block/zram0/comp_algorithm 2>/dev/null || true
+                break
+            fi
+        done
+        echo "$ZRAM_BYTES" > /sys/block/zram0/disksize 2>/dev/null || true
+        mkswap -L nura_zram0 /dev/zram0 >/dev/null 2>&1 && swapon -p 32767 /dev/zram0 2>/dev/null || true
+    fi
+
+    sysctl -w vm.swappiness="${BTV_SWAPPINESS:-35}" >/dev/null 2>&1 || true
+    sysctl -w vm.page-cluster=0 >/dev/null 2>&1 || true
+    sysctl -w vm.vfs_cache_pressure=100 >/dev/null 2>&1 || true
+    sysctl -w vm.dirty_background_ratio=3 >/dev/null 2>&1 || true
+    sysctl -w vm.dirty_ratio=8 >/dev/null 2>&1 || true
+    sysctl -w vm.min_free_kbytes=16384 >/dev/null 2>&1 || true
+    sysctl -w vm.oom_kill_allocating_task=0 >/dev/null 2>&1 || true
+
+    if [ -x /usr/local/bin/btv-web-hub ]; then
+        start-stop-daemon --start --background --make-pidfile --pidfile /run/btv-web-hub.pid \
+            --exec /usr/bin/python3 -- /usr/local/bin/btv-web-hub >/dev/null 2>&1 || true
+    fi
+
+    if command -v amixer >/dev/null 2>&1; then
+        amixer sset 'Master' 90% unmute >/dev/null 2>&1 || true
+        amixer sset 'PCM' 90% unmute >/dev/null 2>&1 || true
+    fi
+    ( sleep 5; ntpd -d -q -n -p pool.ntp.org 2>/dev/null || chronyc makestep 2>/dev/null || true ) &
+    eend 0
+}
+
+stop() {
+    ebegin "Parando Web Hub e ativando Standby nos LEDs"
+    start-stop-daemon --stop --pidfile /run/btv-web-hub.pid 2>/dev/null || true
+    start-stop-daemon --stop --pidfile /run/btv-led-ctl.pid 2>/dev/null || true
+    [ -x /usr/local/bin/btv-led-ctl ] && /usr/bin/python3 /usr/local/bin/btv-led-ctl --standby 2>/dev/null || true
+    eend 0
+}

@@ -1,0 +1,24 @@
+#!/bin/sh
+echo "============================================================"
+echo " ATENCAO: REINICIAR EM MODO USB MASKROM (APAGA SETOR 64 eMMC)"
+echo "============================================================"
+echo "Isso apagara o bootloader na eMMC interna e reiniciara em USB Maskrom."
+echo "Use apenas quando for regravar a placa via cabo USB Macho-Macho."
+printf "Digite YES em maiusculas para confirmar: "
+read -r CONFIRM
+if [ "$CONFIRM" != "YES" ]; then
+    echo "Cancelado."
+    sleep 1
+    exit 0
+fi
+
+for blk in /sys/block/mmcblk*; do
+    [ ! -e "$blk/device/type" ] && continue
+    if [ "$(cat "$blk/device/type" 2>/dev/null)" = "MMC" ]; then
+        DEV="/dev/$(basename "$blk")"
+        echo "Limpando setor 64 em $DEV..."
+        sudo dd if=/dev/zero of="$DEV" bs=512 seek=64 count=64 conv=fsync 2>/dev/null || true
+    fi
+done
+sudo sync
+sudo reboot -f

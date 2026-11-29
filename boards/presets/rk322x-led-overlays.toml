@@ -1,0 +1,58 @@
+# Catalogo deterministico dos overlays RK322x extraidos de /boot/dtb/overlay/rk322x-led-conf*.dtbo
+# Referencia para poda e priorizacao de hipoteses no `btv leds calibrate` (nao e carregado como BoardSpec).
+
+[overlays.default]
+description = "Overlay padrao Armbian rk322x-led-conf-default"
+working = "gpiochip3:21 (active_high)"
+
+[overlays.led_conf1]
+description = "Chiptrip (rk322x-led-conf1)"
+working = "gpiochip3:21 (active_high)"
+auxiliary = "gpiochip0:1 (active_high)"
+reset = "gpiochip3:25 (active_low)"
+
+[overlays.led_conf2]
+description = "R329Q / MXQ_RK3229 (rk322x-led-conf2)"
+working = "gpiochip3:21 (active_low)"
+auxiliary = "gpiochip1:7 (active_low)"
+reset = "gpiochip3:25 (active_low)"
+
+[overlays.led_conf3]
+description = "R28-MXQ (rk322x-led-conf3)"
+working = "gpiochip3:21 (active_high)"
+auxiliary = "gpiochip0:8 (active_high)"
+reset = "gpiochip3:25 (active_low)"
+
+[overlays.led_conf4]
+description = "T066 (rk322x-led-conf4)"
+working = "gpiochip1:2 (active_high)"
+auxiliary = "gpiochip0:7 / pinctrl gpiochip1:7 (active_high)"
+reset = "gpiochip3:25 (active_low)"
+wifi_reset = "gpiochip2:27 (active_low)"
+
+[overlays.led_conf5]
+description = "IPB900 AEMS PVT (rk322x-led-conf5)"
+working = "gpiochip1:7 (active_low)"
+auxiliary = "gpiochip3:21 (active_low)"
+reset = "gpiochip3:25 (active_low)"
+
+[overlays.led_conf6]
+description = "MXQ_PRO_V72 / eMCP (rk322x-led-conf6)"
+reset = "gpiochip3:25 (active_low)"
+wifi_reset = "gpiochip2:26 (active_low)"
+
+[overlays.led_conf7]
+description = "R29_MXQ / R2B_MXQ / H20 / BTV E9 XT-MX5 (rk322x-led-conf7)"
+working = "gpiochip1:7 (active_high)"
+auxiliary = "gpiochip3:21 (active_high)"
+ethled = "gpiochip2:8"
+reset = "gpiochip3:25 (active_low)"
+vdd_hdmi_phy = "gpiochip2:11 (active_low, PROTEGIDO)"
+
+[overlays.led_conf8]
+description = "H20_221_V1.71 (rk322x-led-conf8)"
+working = "gpiochip1:7 (active_high)"
+auxiliary = "gpiochip3:21 (active_high)"
+ethled = "gpiochip2:8"
+reset = "gpiochip3:25 (active_low)"
+vdd_hdmi_phy = "gpiochip2:11 (active_low, PROTEGIDO)"

@@ -1,0 +1,281 @@
+use std::collections::HashSet;
+use std::fmt::Write;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use schemars::schema_for;
+use serde::{Deserialize, Serialize};
+
+use crate::board::{BoardSpec, XorgDriver};
+use crate::config::{SourcesManifest, UserConfig};
+use crate::profile::{HubLink, OpenRcSpec, PackageList, ProfileSpec};
+use crate::SchemaError;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResolvedPlan {
+    pub board: BoardSpec,
+    pub config: UserConfig,
+    pub xorg_driver: XorgDriver,
+    pub zram_mb: u32,
+    pub zram_algo: String,
+    pub swappiness: u32,
+    pub packages: PackageList,
+    pub openrc: OpenRcSpec,
+    pub hub_links: Vec<HubLink>,
+}
+
+fn push_unique(dst: &mut Vec<String>, seen: &mut HashSet<String>, items: &[String]) {
+    for item in items {
+        if seen.insert(item.clone()) {
+            dst.push(item.clone());
+        }
+    }
+}
+
+impl ResolvedPlan {
+    pub fn resolve(config: &UserConfig, board: &BoardSpec, profiles: &[ProfileSpec]) -> Self {
+        let mut packages = PackageList::default();
+        let mut seen_alp_req = HashSet::new();
+        let mut seen_alp_opt = HashSet::new();
+        let mut seen_deb_req = HashSet::new();
+        let mut seen_deb_opt = HashSet::new();
+
+        let mut openrc = OpenRcSpec::default();
+        let mut seen_sysinit = HashSet::new();
+        let mut seen_boot = HashSet::new();
+        let mut seen_default = HashSet::new();
+
+        let mut hub_links = Vec::new();
+        let mut seen_links = HashSet::new();
+
+        for p in profiles {
+            push_unique(&mut packages.alpine_required, &mut seen_alp_req, &p.packages.alpine_required);
+            push_unique(&mut packages.alpine_optional, &mut seen_alp_opt, &p.packages.alpine_optional);
+            push_unique(&mut packages.debian_required, &mut seen_deb_req, &p.packages.debian_required);
+            push_unique(&mut packages.debian_optional, &mut seen_deb_opt, &p.packages.debian_optional);
+
+            push_unique(&mut openrc.sysinit, &mut seen_sysinit, &p.openrc.sysinit);
+            push_unique(&mut openrc.boot, &mut seen_boot, &p.openrc.boot);
+            push_unique(&mut openrc.default, &mut seen_default, &p.openrc.default);
+
+            for lnk in &p.hub_links {
+                if seen_links.insert((lnk.name.clone(), lnk.port)) {
+                    hub_links.push(lnk.clone());
+                }
+            }
+        }
+
+        packages.alpine_optional.retain(|p| !seen_alp_req.contains(p));
+        packages.debian_optional.retain(|p| !seen_deb_req.contains(p));
+
+        Self {
+            board: board.clone(),
+            config: config.clone(),
+            xorg_driver: config.desktop.xorg_driver.unwrap_or(board.boot.xorg_driver),
+            zram_mb: config.memory.zram_mb.unwrap_or(board.memory.default_zram_mb),
+            zram_algo: config
+                .memory
+                .zram_algo
+                .clone()
+                .unwrap_or_else(|| board.memory.zram_algo.clone()),
+            swappiness: config.memory.swappiness.unwrap_or(board.memory.swappiness),
+            packages,
+            openrc,
+            hub_links,
+        }
+    }
+
+    pub fn render_runtime_env(&self) -> String {
+        let mut links_str = String::new();
+        for (idx, l) in self.hub_links.iter().enumerate() {
+            if idx > 0 {
+                links_str.push(';');
+            }
+            let _ = write!(links_str, "{}|{}|{}", l.name, l.port, l.path);
+        }
+
+        let power_codes: Vec<String> = self
+            .board
+            .ir
+            .power_scancodes
+            .iter()
+            .map(|c| format!("0x{c:x}"))
+            .collect();
+
+        let mut mods = self.board.wifi.blacklist_modules.clone();
+        if self.board.wifi.blacklist_cpufreq && !mods.iter().any(|m| m == "cpufreq_dt") {
+            mods.push("cpufreq_dt".to_string());
+        }
+
+        format!(
+            "# Gerado automaticamente pelo btv-schema (SSOT)\n\
+BTV_BOARD_ID=\"{}\"\n\
+BTV_HOSTNAME=\"{}\"\n\
+BTV_USER=\"{}\"\n\
+BTV_LOCALE=\"{}\"\n\
+BTV_KEYMAP_CONSOLE=\"{}\"\n\
+BTV_KEYMAP_X11=\"{}\"\n\
+BTV_THEME=\"{}\"\n\
+BTV_BROWSER=\"{}\"\n\
+BTV_XORG_DRIVER=\"{}\"\n\
+BTV_WEB_HUB_PORT=\"{}\"\n\
+BTV_WEB_HUB_LINKS=\"{}\"\n\
+BTV_ZRAM_SIZE_MB=\"{}\"\n\
+BTV_ZRAM_ALGO=\"{}\"\n\
+BTV_SWAPPINESS=\"{}\"\n\
+BTV_BLACKLIST_MODULES=\"{}\"\n\
+BTV_SARADC_THRESHOLD=\"{}\"\n\
+BTV_MASKROM_HOLD_SEC=\"{}\"\n\
+BTV_POWER_SCANCODES=\"{}\"\n",
+            self.board.id,
+            self.config.device.hostname,
+            self.config.device.user,
+            self.config.desktop.locale,
+            self.config.desktop.keymap_console,
+            self.config.desktop.keymap_x11,
+            self.config.desktop.theme,
+            self.config.desktop.browser,
+            self.xorg_driver.as_str(),
+            self.config.desktop.web_hub_port,
+            links_str,
+            self.zram_mb,
+            self.zram_algo,
+            self.swappiness,
+            mods.join(" "),
+            self.board.buttons.saradc_threshold,
+            self.board.buttons.maskrom_hold_sec,
+            power_codes.join(","),
+        )
+    }
+
+    pub fn render_leds_conf(&self) -> String {
+        let protected: Vec<String> = self
+            .board
+            .protected_gpios
+            .iter()
+            .map(|g| format!("{}:{}", g.chip, g.line))
+            .collect();
+
+        let mut out = format!(
+            "[global]\npower_mode = {}\nnet_mode = {}\nintensity_pct = {}\n\n[protected]\npins = {}\n",
+            self.config.leds.power_mode.as_str(),
+            self.config.leds.net_mode.as_str(),
+            self.config.leds.intensity_pct,
+            protected.join(",")
+        );
+
+        for led in &self.board.leds {
+            let _ = write!(
+                out,
+                "\n[led.{}]\nlabel = {}\nchip = {}\nline = {}\nactive_low = {}\ndefault_trigger = {}\n",
+                led.role.as_str(),
+                led.label,
+                led.chip,
+                led.line,
+                led.active_low,
+                led.default_trigger
+            );
+        }
+
+        for preset in &self.board.led_states {
+            let pins_spec: Vec<String> = preset
+                .pins
+                .iter()
+                .map(|p| format!("{}:{}={}", p.chip, p.line, p.state.as_str()))
+                .collect();
+            let _ = write!(
+                out,
+                "\n[state.{}]\npins = {}\n",
+                preset.name,
+                pins_spec.join(",")
+            );
+        }
+        out
+    }
+
+    pub fn render_leds_dts_overlay(&self) -> String {
+        let mut out = String::from(
+            "/dts-v1/;\n/plugin/;\n\n/ {\n\tfragment@0 {\n\t\ttarget-path = \"/\";\n\t\t__overlay__ {\n\t\t\tbtv-leds {\n\t\t\t\tcompatible = \"gpio-leds\";\n\t\t\t\tstatus = \"okay\";\n",
+        );
+
+        for led in &self.board.leds {
+            let bank = led.chip.trim_start_matches("gpiochip");
+            let flag = if led.active_low { 1 } else { 0 };
+            let node_name = led.role.as_str().replace('_', "-");
+            let _ = write!(
+                out,
+                "\n\t\t\t\t{} {{\n\t\t\t\t\tlabel = \"{}\";\n\t\t\t\t\tgpios = <&gpio{} {} {}>;\n\t\t\t\t\tlinux,default-trigger = \"{}\";\n\t\t\t\t}};\n",
+                node_name, led.label, bank, led.line, flag, led.default_trigger
+            );
+        }
+
+        out.push_str("\t\t\t};\n\t\t};\n\t};\n};\n");
+        out
+    }
+
+    pub fn render_sysctl_conf(&self) -> String {
+        format!(
+            "vm.swappiness={}\nvm.page-cluster=0\nvm.vfs_cache_pressure=100\nvm.dirty_background_ratio=3\nvm.dirty_ratio=8\nvm.min_free_kbytes=16384\nvm.oom_kill_allocating_task=0\n",
+            self.swappiness
+        )
+    }
+
+    pub fn render_modprobe_blacklist(&self) -> String {
+        let mut mods = self.board.wifi.blacklist_modules.clone();
+        if self.board.wifi.blacklist_cpufreq && !mods.iter().any(|m| m == "cpufreq_dt") {
+            mods.push("cpufreq_dt".to_string());
+        }
+        let mut out = String::new();
+        for m in &mods {
+            let _ = writeln!(out, "blacklist {m}");
+        }
+        for m in &mods {
+            let _ = writeln!(out, "install {m} /bin/true");
+        }
+        out
+    }
+
+    pub fn render_extlinux_conf(&self, root_uuid: &str, boot_uuid: Option<&str>) -> String {
+        let mut extra_uuids = String::new();
+        if let Some(b_uuid) = boot_uuid {
+            let _ = write!(
+                extra_uuids,
+                " PMOS_FORCE_PARTITION_RESIZE pmos_boot_uuid={b_uuid} pmos_root_uuid={root_uuid}"
+            );
+        }
+        let cmdline = format!(
+            "net.ifnames=0 biosdevname=0 earlycon={} console={} console=tty1 root=UUID={} rootfstype=ext4 rootwait rw init=/sbin/init {} fbcon=map:0 loglevel=4{}",
+            self.board.boot.uart_earlycon,
+            self.board.boot.uart_console,
+            root_uuid,
+            self.board.boot.hdmi_mode,
+            extra_uuids
+        );
+        format!(
+            "timeout 1\ndefault AlpineBTV\n\nlabel AlpineBTV\n\tkernel /vmlinuz\n\tfdt /{}\n\tinitrd /initramfs\n\tappend {}\n\nlabel AlpineBTV_Fallback\n\tkernel /vmlinuz\n\tfdt /{}\n\tinitrd /initramfs\n\tappend {}\n",
+            self.board.boot.dtb, cmdline, self.board.boot.fallback_dtb, cmdline
+        )
+    }
+
+    pub fn to_build_plan_json(&self) -> Result<String, SchemaError> {
+        Ok(serde_json::to_string_pretty(self)?)
+    }
+}
+
+pub fn export_json_schemas(out_dir: &Path) -> Result<Vec<PathBuf>, SchemaError> {
+    fs::create_dir_all(out_dir)?;
+    let schemas = [
+        ("board.schema.json", serde_json::to_string_pretty(&schema_for!(BoardSpec))?),
+        ("profile.schema.json", serde_json::to_string_pretty(&schema_for!(ProfileSpec))?),
+        ("config.schema.json", serde_json::to_string_pretty(&schema_for!(UserConfig))?),
+        ("sources.schema.json", serde_json::to_string_pretty(&schema_for!(SourcesManifest))?),
+    ];
+
+    let mut written = Vec::with_capacity(schemas.len());
+    for (fname, content) in schemas {
+        let path = out_dir.join(fname);
+        fs::write(&path, content + "\n")?;
+        written.push(path);
+    }
+    Ok(written)
+}

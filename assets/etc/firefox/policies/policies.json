@@ -1,0 +1,24 @@
+{
+  "policies": {
+    "DisableTelemetry": true,
+    "DisablePocket": true,
+    "DisableFirefoxStudies": true,
+    "DontCheckDefaultBrowser": true,
+    "Homepage": {
+      "URL": "http://localhost:8080",
+      "StartPage": "homepage"
+    },
+    "Preferences": {
+      "javascript.enabled": { "Value": true, "Status": "default" },
+      "gfx.webrender.software": { "Value": true, "Status": "default" },
+      "layers.acceleration.force-enabled": { "Value": false, "Status": "default" },
+      "dom.ipc.processCount": { "Value": 1, "Status": "default" },
+      "browser.cache.disk.enable": { "Value": false, "Status": "default" },
+      "browser.cache.memory.enable": { "Value": true, "Status": "default" },
+      "browser.cache.memory.capacity": { "Value": 32768, "Status": "default" },
+      "browser.tabs.unloadOnLowMemory": { "Value": true, "Status": "default" },
+      "browser.sessionhistory.max_total_viewers": { "Value": 1, "Status": "default" },
+      "security.sandbox.content.level": { "Value": 0, "Status": "default" }
+    }
+  }
+}

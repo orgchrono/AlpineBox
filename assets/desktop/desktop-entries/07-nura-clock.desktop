@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Relogio Nixie & Kiosk
+Comment=Relogio de Parede Nixie-Digital
+Exec=/usr/local/bin/btv-open-url http://localhost:8080/clock
+Icon=/usr/share/pixmaps/nura_clock.svg
+Terminal=false
+Categories=Utility;Application;

@@ -1,0 +1,123 @@
+id = "base-desktop"
+name = "Base Desktop E16 + OpenRC"
+description = "Ambiente gráfico leve E16 + Tint2 + MPV + SSH + OpenRC sem systemd"
+
+[packages]
+alpine_required = [
+  "su-exec",
+  "dbus",
+  "dbus-x11",
+  "e16",
+  "tint2",
+  "xorg-server",
+  "xinit",
+  "xf86-video-fbdev",
+  "xf86-input-libinput",
+  "eudev",
+  "udev-init-scripts",
+  "udev-init-scripts-openrc",
+  "kmod",
+  "openssh",
+  "openssh-server",
+  "dhcpcd",
+  "iproute2",
+  "ca-certificates",
+  "ca-certificates-bundle",
+  "chrony",
+  "python3",
+  "libgpiod",
+  "xdotool",
+  "mpv",
+  "pcmanfm",
+  "feh",
+  "xterm",
+  "font-dejavu",
+  "e2fsprogs-extra",
+  "alsa-ucm-conf",
+  "nss",
+  "nspr",
+  "openssl",
+  "bash"
+]
+alpine_optional = [
+  "firefox-esr",
+  "netsurf",
+  "xf86-video-modesetting",
+  "xf86-input-evdev",
+  "mousepad",
+  "galculator",
+  "adwaita-icon-theme",
+  "alsa-utils",
+  "pulseaudio",
+  "pulseaudio-utils",
+  "v4l-utils",
+  "evtest",
+  "htop",
+  "tmux",
+  "networkmanager",
+  "networkmanager-wifi",
+  "wireless-tools",
+  "wpa_supplicant",
+  "bluez",
+  "ffmpeg",
+  "mesa-dri-gallium",
+  "mesa-gl",
+  "mesa-egl",
+  "mesa-gles",
+  "font-liberation",
+  "font-noto",
+  "xrandr",
+  "kbd",
+  "bash-completion",
+  "coreutils",
+  "findutils",
+  "diffutils",
+  "grep",
+  "sed",
+  "gawk",
+  "tar",
+  "gzip",
+  "xz",
+  "util-linux",
+  "procps-ng",
+  "shadow",
+  "curl",
+  "wget",
+  "less",
+  "jq",
+  "nano"
+]
+debian_required = [
+  "dbus-x11",
+  "xorg",
+  "xinit",
+  "xserver-xorg-video-fbdev",
+  "e16",
+  "tint2",
+  "pcmanfm",
+  "feh",
+  "mpv",
+  "xterm",
+  "xdotool",
+  "python3",
+  "fonts-dejavu",
+  "sudo"
+]
+debian_optional = [
+  "firefox-esr",
+  "netsurf-gtk",
+  "mousepad",
+  "galculator",
+  "alsa-utils",
+  "pulseaudio",
+  "evtest",
+  "ir-keytable",
+  "adwaita-icon-theme"
+]
+
+[openrc]
+sysinit = ["udev", "udev-trigger", "udev-settle", "swclock"]
+boot = ["modules", "dbus", "networking", "btv-performance"]
+default = ["sshd", "chronyd", "networkmanager", "dhcpcd", "bluetooth", "btv-ir-remote"]
+
+hub_links = []

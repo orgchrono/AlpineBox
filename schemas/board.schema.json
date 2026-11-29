@@ -1,0 +1,401 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BoardSpec",
+  "type": "object",
+  "required": [
+    "arch",
+    "boot",
+    "buttons",
+    "id",
+    "ir",
+    "memory",
+    "name",
+    "ram_mb",
+    "soc",
+    "storage",
+    "wifi"
+  ],
+  "properties": {
+    "arch": {
+      "type": "string"
+    },
+    "boot": {
+      "$ref": "#/definitions/BootSpec"
+    },
+    "buttons": {
+      "$ref": "#/definitions/ButtonSpec"
+    },
+    "dtb_hints": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "id": {
+      "type": "string"
+    },
+    "ir": {
+      "$ref": "#/definitions/IrSpec"
+    },
+    "led_profile_name": {
+      "default": "",
+      "type": "string"
+    },
+    "led_states": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/LedStatePreset"
+      }
+    },
+    "leds": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/LedSpec"
+      }
+    },
+    "mac_oui": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "memory": {
+      "$ref": "#/definitions/BoardMemoryDefaults"
+    },
+    "name": {
+      "type": "string"
+    },
+    "protected_gpios": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/GpioPin"
+      }
+    },
+    "ram_mb": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "soc": {
+      "type": "string"
+    },
+    "storage": {
+      "$ref": "#/definitions/StorageSpec"
+    },
+    "wifi": {
+      "$ref": "#/definitions/WifiSpec"
+    }
+  },
+  "definitions": {
+    "BoardMemoryDefaults": {
+      "type": "object",
+      "required": [
+        "default_zram_mb",
+        "swappiness",
+        "zram_algo"
+      ],
+      "properties": {
+        "default_zram_mb": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "disable_emmc_swap": {
+          "default": true,
+          "type": "boolean"
+        },
+        "swappiness": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "zram_algo": {
+          "type": "string"
+        }
+      }
+    },
+    "BootSpec": {
+      "type": "object",
+      "required": [
+        "boot_mode",
+        "dtb",
+        "fallback_dtb",
+        "hdmi_mode",
+        "uart_console",
+        "uart_earlycon",
+        "xorg_driver"
+      ],
+      "properties": {
+        "boot_mode": {
+          "type": "string"
+        },
+        "dtb": {
+          "type": "string"
+        },
+        "fallback_dtb": {
+          "type": "string"
+        },
+        "hdmi_mode": {
+          "type": "string"
+        },
+        "uart_console": {
+          "type": "string"
+        },
+        "uart_earlycon": {
+          "type": "string"
+        },
+        "xorg_driver": {
+          "$ref": "#/definitions/XorgDriver"
+        }
+      }
+    },
+    "ButtonSpec": {
+      "type": "object",
+      "required": [
+        "enabled",
+        "long_press_action",
+        "maskrom_hold_sec",
+        "saradc_threshold",
+        "short_press_action"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "long_press_action": {
+          "type": "string"
+        },
+        "maskrom_hold_sec": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "saradc_threshold": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "short_press_action": {
+          "type": "string"
+        }
+      }
+    },
+    "GpioPin": {
+      "type": "object",
+      "required": [
+        "chip",
+        "line"
+      ],
+      "properties": {
+        "chip": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "reason": {
+          "default": "",
+          "type": "string"
+        }
+      }
+    },
+    "IrSpec": {
+      "type": "object",
+      "required": [
+        "keymap",
+        "protocol"
+      ],
+      "properties": {
+        "keymap": {
+          "type": "string"
+        },
+        "power_scancodes": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0.0
+          }
+        },
+        "protocol": {
+          "type": "string"
+        }
+      }
+    },
+    "LedPinDrive": {
+      "type": "object",
+      "required": [
+        "chip",
+        "line",
+        "state"
+      ],
+      "properties": {
+        "chip": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "state": {
+          "$ref": "#/definitions/PinDriveState"
+        }
+      }
+    },
+    "LedRole": {
+      "type": "string",
+      "enum": [
+        "power_ok",
+        "power_standby",
+        "net_link",
+        "net_err"
+      ]
+    },
+    "LedSpec": {
+      "type": "object",
+      "required": [
+        "chip",
+        "label",
+        "line",
+        "role"
+      ],
+      "properties": {
+        "active_low": {
+          "default": false,
+          "type": "boolean"
+        },
+        "chip": {
+          "type": "string"
+        },
+        "default_trigger": {
+          "default": "none",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "role": {
+          "$ref": "#/definitions/LedRole"
+        }
+      }
+    },
+    "LedStatePreset": {
+      "type": "object",
+      "required": [
+        "name",
+        "pins"
+      ],
+      "properties": {
+        "description": {
+          "default": "",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "pins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LedPinDrive"
+          }
+        }
+      }
+    },
+    "PinDriveState": {
+      "type": "string",
+      "enum": [
+        "high",
+        "low",
+        "hiz"
+      ]
+    },
+    "StorageSpec": {
+      "type": "object",
+      "required": [
+        "kind",
+        "lba_boot_part",
+        "lba_idbloader",
+        "lba_trust",
+        "lba_uboot_fit",
+        "overlay",
+        "sector_bytes"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "lba_boot_part": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "lba_idbloader": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "lba_trust": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "lba_uboot_fit": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "overlay": {
+          "type": "string"
+        },
+        "sector_bytes": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      }
+    },
+    "WifiSpec": {
+      "type": "object",
+      "required": [
+        "chip"
+      ],
+      "properties": {
+        "blacklist_cpufreq": {
+          "default": false,
+          "type": "boolean"
+        },
+        "blacklist_modules": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "chip": {
+          "type": "string"
+        }
+      }
+    },
+    "XorgDriver": {
+      "type": "string",
+      "enum": [
+        "fbdev",
+        "modesetting"
+      ]
+    }
+  }
+}

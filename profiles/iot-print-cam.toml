@@ -1,0 +1,19 @@
+id = "iot-print-cam"
+name = "Bridge IoT, Impressora AirPrint & Webcam"
+description = "Servidor de impressão CUPS + Avahi AirPrint, captura V4L2 e MQTT"
+
+[packages]
+alpine_required = []
+alpine_optional = ["cups", "cups-filters", "avahi", "dbus", "v4l-utils", "mosquitto"]
+debian_required = []
+debian_optional = ["cups", "cups-filters", "avahi-daemon", "v4l-utils", "mosquitto"]
+
+[openrc]
+sysinit = []
+boot = []
+default = ["avahi-daemon", "cupsd", "mosquitto"]
+
+[[hub_links]]
+name = "AirPrint CUPS"
+port = 631
+path = "/"

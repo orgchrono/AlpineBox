@@ -1,0 +1,135 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ProfileSpec",
+  "type": "object",
+  "required": [
+    "id",
+    "name"
+  ],
+  "properties": {
+    "description": {
+      "default": "",
+      "type": "string"
+    },
+    "hub_links": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/HubLink"
+      }
+    },
+    "id": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "openrc": {
+      "default": {
+        "boot": [],
+        "default": [],
+        "sysinit": []
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/OpenRcSpec"
+        }
+      ]
+    },
+    "packages": {
+      "default": {
+        "alpine_optional": [],
+        "alpine_required": [],
+        "debian_optional": [],
+        "debian_required": []
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/PackageList"
+        }
+      ]
+    }
+  },
+  "definitions": {
+    "HubLink": {
+      "type": "object",
+      "required": [
+        "name",
+        "port"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "default": "/",
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        }
+      }
+    },
+    "OpenRcSpec": {
+      "type": "object",
+      "properties": {
+        "boot": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "default": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sysinit": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "PackageList": {
+      "type": "object",
+      "properties": {
+        "alpine_optional": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "alpine_required": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "debian_optional": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "debian_required": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

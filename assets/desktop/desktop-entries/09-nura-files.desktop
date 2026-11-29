@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Meus Arquivos
+Comment=Gerenciador de Arquivos PCManFM
+Exec=pcmanfm
+Icon=/usr/share/pixmaps/nura_files.svg
+Terminal=false
+Categories=Utility;Application;

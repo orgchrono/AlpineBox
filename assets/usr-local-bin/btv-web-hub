@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Portal Web Local BTV E9 Nura Hub (POST + Token CSRF + Links dinamicos LAN)."""
+
+import html
+import http.server
+import os
+import secrets
+import subprocess
+import urllib.parse
+
+TOKEN_FILE = "/run/btv-web-hub.token"
+
+
+def load_runtime_env():
+    env = {"BTV_WEB_HUB_PORT": "8080", "BTV_WEB_HUB_LINKS": "", "BTV_USER": "box"}
+    p = "/etc/btv/runtime.env"
+    if os.path.exists(p):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                for raw in f:
+                    ln = raw.strip()
+                    if not ln or ln.startswith("#") or "=" not in ln:
+                        continue
+                    k, v = ln.split("=", 1)
+                    env[k.strip()] = v.strip().strip('"').strip("'")
+        except OSError:
+            pass
+    return env
+
+
+CFG = load_runtime_env()
+PORT = int(CFG["BTV_WEB_HUB_PORT"])
+BTV_USER = CFG["BTV_USER"]
+CSRF_TOKEN = secrets.token_hex(16)
+try:
+    with open(TOKEN_FILE, "w", encoding="utf-8") as tf:
+        tf.write(CSRF_TOKEN + "\n")
+    os.chmod(TOKEN_FILE, 0o600)
+except OSError:
+    pass
+
+
+def get_telemetry():
+    mem_total, mem_avail, swap_total, swap_used = 1024, 512, 384, 0
+    try:
+        info = {}
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for ln in f:
+                parts = ln.split(":")
+                if len(parts) == 2:
+                    info[parts[0].strip()] = int(parts[1].strip().split()[0]) // 1024
+        mem_total = info.get("MemTotal", 1024)
+        mem_avail = info.get("MemAvailable", 512)
+        swap_total = info.get("SwapTotal", 384)
+        swap_used = max(0, swap_total - info.get("SwapFree", 384))
+    except OSError:
+        pass
+    zram_algo = "lz4"
+    try:
+        raw = open("/sys/block/zram0/comp_algorithm", "r", encoding="utf-8").read().strip()
+        for tok in raw.split():
+            if tok.startswith("[") and tok.endswith("]"):
+                zram_algo = tok[1:-1]
+    except OSError:
+        pass
+    swappiness = "35"
+    try:
+        swappiness = open("/proc/sys/vm/swappiness", "r", encoding="utf-8").read().strip()
+    except OSError:
+        pass
+    uptime = "Ativo"
+    try:
+        sec = int(float(open("/proc/uptime", "r", encoding="utf-8").read().split()[0]))
+        uptime = f"{sec // 3600}h {(sec % 3600) // 60}m"
+    except OSError:
+        pass
+    return {
+        "mem_total": mem_total,
+        "mem_used": max(0, mem_total - mem_avail),
+        "mem_avail": mem_avail,
+        "swap_total": swap_total,
+        "swap_used": swap_used,
+        "zram_algo": html.escape(zram_algo),
+        "swappiness": html.escape(swappiness),
+        "uptime": html.escape(uptime),
+    }
+
+
+def render_extra_links():
+    raw = CFG.get("BTV_WEB_HUB_LINKS", "")
+    items = []
+    for entry in raw.split(";"):
+        entry = entry.strip()
+        if not entry or "|" not in entry:
+            continue
+        parts = entry.split("|")
+        if len(parts) >= 2:
+            name = html.escape(parts[0])
+            port = html.escape(parts[1])
+            path = html.escape(parts[2] if len(parts) > 2 else "/")
+            items.append(f'<a class="btn btn-sec" data-port="{port}" data-path="{path}" href="#">{name} (:{port})</a>')
+    return "\n    ".join(items)
+
+
+def run_gui_as_user(cmd):
+    env = os.environ.copy()
+    env["DISPLAY"] = ":0"
+    env["XAUTHORITY"] = f"/home/{BTV_USER}/.Xauthority"
+    prefix = ["su-exec", BTV_USER] if os.path.exists("/usr/bin/su-exec") or os.path.exists("/sbin/su-exec") else []
+    subprocess.Popen(prefix + cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+HTML_DASH = """<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BTV E9 Nura Hub</title>
+<style>
+:root{{--bg:#0d1117;--card:#161b22;--accent:#38bdf8;--green:#22c55e;--text:#e6edf3;--muted:#8b949e}}
+*{{box-sizing:border-box;margin:0;padding:0}}
+body{{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);padding:20px;line-height:1.5}}
+.header{{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #30363d;padding-bottom:14px;margin-bottom:20px;flex-wrap:wrap;gap:10px}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-bottom:24px}}
+.card{{background:var(--card);border:1px solid #30363d;border-radius:12px;padding:16px}}
+.card h3{{color:var(--accent);font-size:16px;margin-bottom:8px}}
+.stat{{font-size:24px;font-weight:700;color:var(--green)}}
+.sub{{font-size:13px;color:var(--muted);margin-top:4px}}
+.btn{{display:inline-block;background:#238636;color:#fff;text-decoration:none;padding:8px 14px;border-radius:8px;font-size:13px;font-weight:600;margin-top:10px;margin-right:6px;border:none;cursor:pointer}}
+.btn-sec{{background:#1f6feb}}
+form{{display:inline}}
+</style>
+</head>
+<body>
+<div class="header">
+  <div>
+    <h1>BTV E9 Nura Appliance Hub</h1>
+    <p class="sub">Alpine Linux + OpenRC | Zero Swap em eMMC</p>
+  </div>
+  <div>
+    <a class="btn btn-sec" href="/clock">Relogio Nixie</a>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="theme_next"><button class="btn" type="submit">Trocar Tema E16</button></form>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h3>Memoria RAM</h3>
+    <div class="stat">{mem_used} MB / {mem_total} MB</div>
+    <div class="sub">Livre: {mem_avail} MB (Uptime: {uptime})</div>
+  </div>
+  <div class="card">
+    <h3>zRAM ({zram_algo})</h3>
+    <div class="stat">{swap_used} MB / {swap_total} MB</div>
+    <div class="sub">Swappiness: {swappiness} | eMMC Swap: 0 MB</div>
+  </div>
+  <div class="card">
+    <h3>Temas E16</h3>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="theme_cyber"><button class="btn btn-sec" type="submit">CyberDark</button></form>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="theme_nordic"><button class="btn btn-sec" type="submit">NordicBlue</button></form>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="theme_macos"><button class="btn btn-sec" type="submit">MacOS</button></form>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h3>Servicos na Rede</h3>
+    <div class="sub">Links resolvidos dinamicamente pelo host atual:</div>
+    <a class="btn btn-sec" data-port="8384" data-path="/" href="#">Syncthing</a>
+    <a class="btn btn-sec" data-port="9091" data-path="/" href="#">Transmission</a>
+    <a class="btn btn-sec" data-port="631" data-path="/" href="#">CUPS AirPrint</a>
+    {extra_links}
+  </div>
+  <div class="card">
+    <h3>Perfis de Appliance</h3>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="install"><input type="hidden" name="profile" value="hub_sala"><button class="btn" type="submit">Hub Sala</button></form>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="install"><input type="hidden" name="profile" value="jukebox"><button class="btn" type="submit">Jukebox</button></form>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="install"><input type="hidden" name="profile" value="cloud_seedbox"><button class="btn" type="submit">Cloud/NAS</button></form>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="photoframe"><button class="btn btn-sec" type="submit">Photoframe</button></form>
+  </div>
+</div>
+<script>
+document.querySelectorAll('a[data-port]').forEach(function(el) {{
+  var p = el.getAttribute('data-port');
+  var path = el.getAttribute('data-path') || '/';
+  el.href = window.location.protocol + '//' + window.location.hostname + ':' + p + path;
+  el.target = '_blank';
+}});
+</script>
+</body>
+</html>"""
+
+HTML_CLOCK = """<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>BTV E9 — Relogio Nixie</title>
+<style>
+body{background:#05070a;color:#ff7b00;font-family:'Courier New',monospace;display:flex;flex-direction:column;justify-content:center;align-items:center;height:100vh;margin:0;overflow:hidden}
+.clock{font-size:15vw;font-weight:900;text-shadow:0 0 35px #ff5500,0 0 80px #ff2200;letter-spacing:6px}
+.date{font-size:3.2vw;color:#38bdf8;margin-top:10px}
+.bar{position:fixed;bottom:20px;font-size:1.4vw;color:#64748b}
+a{color:#94a3b8;text-decoration:none;border:1px solid #334155;padding:6px 14px;border-radius:8px;margin-left:12px}
+</style>
+</head>
+<body>
+<div class="clock" id="clk">00:00:00</div>
+<div class="date" id="dt">Carregando...</div>
+<div class="bar">BTV E9 RK3229 <a href="/">Voltar ao Hub</a></div>
+<script>
+function tick(){
+  var now=new Date();
+  document.getElementById('clk').textContent=now.toLocaleTimeString('pt-BR');
+  document.getElementById('dt').textContent=now.toLocaleDateString('pt-BR',{weekday:'long',day:'2-digit',month:'long',year:'numeric'});
+}
+setInterval(tick,1000);tick();
+</script>
+</body>
+</html>"""
+
+ALLOWED_PROFILES = {"hub_sala", "jukebox", "cloud_seedbox", "produtividade_kiosk", "iot_print_cam"}
+
+
+class ReusableServer(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+
+
+class HubHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+    def do_HEAD(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/clock":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(HTML_CLOCK.encode("utf-8"))
+            return
+        t = get_telemetry()
+        t["token"] = CSRF_TOKEN
+        t["extra_links"] = render_extra_links()
+        body = HTML_DASH.format(**t)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(body.encode("utf-8"))
+
+    def do_POST(self):
+        if self.path != "/action":
+            self.send_error(404)
+            return
+        length = min(4096, int(self.headers.get("Content-Length", "0") or 0))
+        raw = self.rfile.read(length).decode("utf-8", errors="ignore")
+        form = urllib.parse.parse_qs(raw)
+        tok = form.get("token", [""])[0]
+        if not secrets.compare_digest(tok, CSRF_TOKEN):
+            self.send_error(403, "Invalid CSRF token")
+            return
+        op = form.get("op", [""])[0]
+        if op == "theme_cyber":
+            run_gui_as_user(["/usr/local/bin/btv-theme-switcher", "Nura-CyberDark"])
+        elif op == "theme_nordic":
+            run_gui_as_user(["/usr/local/bin/btv-theme-switcher", "Nura-Nordic-Blue"])
+        elif op == "theme_macos":
+            run_gui_as_user(["/usr/local/bin/btv-theme-switcher", "Nura-MacOS-Glass"])
+        elif op == "theme_next":
+            run_gui_as_user(["/usr/local/bin/btv-theme-switcher", "--next"])
+        elif op == "photoframe":
+            run_gui_as_user(["feh", "-F", "-Z", "-D", "8", "/usr/share/backgrounds"])
+        elif op == "install":
+            prof = form.get("profile", [""])[0]
+            if prof in ALLOWED_PROFILES:
+                subprocess.Popen(["/usr/local/bin/btv-appliance-ctl", "install", prof])
+        self.send_response(303)
+        self.send_header("Location", "/")
+        self.end_headers()
+
+
+if __name__ == "__main__":
+    ReusableServer(("0.0.0.0", PORT), HubHandler).serve_forever()

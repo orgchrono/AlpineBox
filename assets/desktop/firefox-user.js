@@ -1,0 +1,13 @@
+user_pref("javascript.enabled", true);
+user_pref("browser.startup.homepage", "http://localhost:8080");
+user_pref("browser.startup.page", 1);
+user_pref("dom.ipc.processCount", 1);
+user_pref("browser.tabs.unloadOnLowMemory", true);
+user_pref("browser.cache.disk.enable", false);
+user_pref("browser.cache.memory.enable", true);
+user_pref("browser.cache.memory.capacity", 32768);
+user_pref("browser.sessionhistory.max_total_viewers", 1);
+user_pref("layers.acceleration.force-enabled", false);
+user_pref("gfx.webrender.software", true);
+user_pref("security.sandbox.content.level", 0);
+user_pref("general.smoothScroll", true);

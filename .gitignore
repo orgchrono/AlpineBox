@@ -1,0 +1,16 @@
+/target
+.btv/
+btv.toml
+__pycache__/
+*.py[cod]
+*.log
+*.img
+*.img.xz
+*.img.gz
+*.tar.gz
+*.dtb
+*.dtbo
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

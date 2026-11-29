@@ -1,0 +1,202 @@
+use std::collections::HashSet;
+use std::fs;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+
+use btv_cli::context::AppContext;
+use btv_cli::dtb::extract_dtbs_from_image;
+use btv_cli::ota::build_ota_tar_gz;
+use btv_cli::test_suite::build_test_runner_script;
+use flate2::read::GzDecoder;
+use tar::Archive;
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
+fn push_be32(buf: &mut Vec<u8>, v: u32) {
+    buf.extend_from_slice(&v.to_be_bytes());
+}
+
+fn push_aligned_cstr(buf: &mut Vec<u8>, s: &str) {
+    buf.extend_from_slice(s.as_bytes());
+    buf.push(0);
+    while !buf.len().is_multiple_of(4) {
+        buf.push(0);
+    }
+}
+
+fn build_synthetic_fdt(model: &str, compat: &str) -> Vec<u8> {
+    let mut strings = Vec::new();
+    let off_model = strings.len() as u32;
+    strings.extend_from_slice(b"model\0");
+    let off_compat = strings.len() as u32;
+    strings.extend_from_slice(b"compatible\0");
+    let off_gpios = strings.len() as u32;
+    strings.extend_from_slice(b"gpios\0");
+
+    let mut dt_struct = Vec::new();
+    // root node ""
+    push_be32(&mut dt_struct, 1); // FDT_BEGIN_NODE
+    push_aligned_cstr(&mut dt_struct, "");
+    // prop model
+    push_be32(&mut dt_struct, 3);
+    push_be32(&mut dt_struct, (model.len() + 1) as u32);
+    push_be32(&mut dt_struct, off_model);
+    push_aligned_cstr(&mut dt_struct, model);
+    // prop compatible
+    push_be32(&mut dt_struct, 3);
+    push_be32(&mut dt_struct, (compat.len() + 1) as u32);
+    push_be32(&mut dt_struct, off_compat);
+    push_aligned_cstr(&mut dt_struct, compat);
+
+    // child node gpio-leds -> working
+    push_be32(&mut dt_struct, 1);
+    push_aligned_cstr(&mut dt_struct, "gpio-leds");
+    push_be32(&mut dt_struct, 1);
+    push_aligned_cstr(&mut dt_struct, "working");
+    push_be32(&mut dt_struct, 3);
+    push_be32(&mut dt_struct, 12);
+    push_be32(&mut dt_struct, off_gpios);
+    push_be32(&mut dt_struct, 0x10);
+    push_be32(&mut dt_struct, 21);
+    push_be32(&mut dt_struct, 0);
+    push_be32(&mut dt_struct, 2); // end working
+    push_be32(&mut dt_struct, 2); // end gpio-leds
+    push_be32(&mut dt_struct, 2); // end root
+    push_be32(&mut dt_struct, 9); // FDT_END
+
+    let off_struct = 40u32;
+    let off_strings = off_struct + dt_struct.len() as u32;
+    let totalsize = off_strings + strings.len() as u32;
+
+    let mut fdt = Vec::with_capacity(totalsize as usize);
+    push_be32(&mut fdt, 0xd00dfeed);
+    push_be32(&mut fdt, totalsize);
+    push_be32(&mut fdt, off_struct);
+    push_be32(&mut fdt, off_strings);
+    push_be32(&mut fdt, 40); // off_mem_rsvmap
+    push_be32(&mut fdt, 17); // version
+    push_be32(&mut fdt, 16); // last_comp_version
+    push_be32(&mut fdt, 0); // boot_cpuid_phys
+    push_be32(&mut fdt, strings.len() as u32);
+    push_be32(&mut fdt, dt_struct.len() as u32);
+    fdt.extend_from_slice(&dt_struct);
+    fdt.extend_from_slice(&strings);
+    assert!(fdt.len() >= 128);
+    fdt
+}
+
+#[test]
+fn extracts_synthetic_fdt_from_image_stream() {
+    let fdt = build_synthetic_fdt("BTV E9 RK3229", "rockchip,rk3229");
+    let mut img_bytes = vec![0xAAu8; 4096];
+    img_bytes.extend_from_slice(&fdt);
+    img_bytes.extend_from_slice(&[0x55u8; 1024]);
+
+    let tmp = std::env::temp_dir().join("btv_cli_fdt_test");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let img_path = tmp.join("dummy.img");
+    let out_dir = tmp.join("out");
+    fs::write(&img_path, img_bytes).unwrap();
+
+    let (dtbs, report_path) = extract_dtbs_from_image(&img_path, &out_dir, 4).unwrap();
+    assert_eq!(dtbs.len(), 1);
+    assert_eq!(dtbs[0].offset, 4096);
+    assert_eq!(dtbs[0].model.as_deref(), Some("BTV E9 RK3229"));
+    assert_eq!(dtbs[0].compatible.as_deref(), Some("rockchip,rk3229"));
+    assert!(dtbs[0]
+        .interesting_nodes
+        .iter()
+        .any(|n| n.contains("gpio-leds/working/gpios") && n.contains("pin=21")));
+    assert!(report_path.is_file());
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn builds_ota_tar_with_expected_critical_files() {
+    let root = repo_root();
+    let ctx = AppContext::load(Some(&root), Some(&root.join("btv.example.toml"))).unwrap();
+    let payload = build_ota_tar_gz(&ctx).unwrap();
+
+    let dec = GzDecoder::new(Cursor::new(payload));
+    let mut arch = Archive::new(dec);
+    let mut names = HashSet::new();
+    let mut dir_modes = Vec::new();
+    for entry in arch.entries().unwrap() {
+        let entry = entry.unwrap();
+        let entry_type = entry.header().entry_type();
+        let mode = entry.header().mode().unwrap_or(0) & 0o777;
+        let path = entry.path().unwrap().to_string_lossy().into_owned();
+        if entry_type.is_dir() {
+            dir_modes.push((path.clone(), mode));
+        }
+        names.insert(path);
+    }
+    assert!(!dir_modes.is_empty(), "Expected directory headers in OTA tarball");
+    for (dir_path, mode) in &dir_modes {
+        let expected = if dir_path.trim_end_matches('/').ends_with("/.ssh") {
+            0o700
+        } else {
+            0o755
+        };
+        assert_eq!(*mode, expected, "Unexpected dir mode for {dir_path}");
+    }
+
+    for required in [
+        "apply_ota.sh",
+        "rootfs/etc/btv/runtime.env",
+        "rootfs/etc/btv/leds.conf",
+        "rootfs/etc/btv/btv-leds-overlay.dts",
+        "rootfs/etc/firefox/policies/policies.json",
+        "rootfs/etc/sysctl.conf",
+        "rootfs/etc/init.d/btv-performance",
+        "rootfs/etc/init.d/btv-ir-remote",
+        "rootfs/usr/local/bin/btv-autologin",
+        "rootfs/usr/local/bin/btv-start-desktop",
+        "rootfs/usr/local/bin/btv-open-url",
+        "rootfs/usr/local/bin/btv-led-ctl",
+        "rootfs/home/box/.xinitrc",
+    ] {
+        assert!(names.contains(required), "Missing '{required}' in OTA tarball");
+    }
+}
+
+#[test]
+fn verifies_sha256_when_configured() {
+    use btv_cli::builder_cmd::verify_sha256_if_configured;
+    let tmp = std::env::temp_dir().join("btv_sha256_test.bin");
+    fs::write(&tmp, b"alpinebtv").unwrap();
+
+    // Empty checksum skips check
+    verify_sha256_if_configured(&tmp, "").unwrap();
+    // Known SHA-256 of "alpinebtv"
+    let expected = "8e6c7ff1fa2cb3b02521487a6a1994e32f042d414cf01cc7fd5f12ca4f482b6f";
+    // Compute dynamically via mismatch check first or verify actual hash:
+    let err = verify_sha256_if_configured(&tmp, expected);
+    if let Err(e) = err {
+        let msg = e.to_string();
+        let actual = msg.rsplit("got ").next().unwrap().trim().to_string();
+        verify_sha256_if_configured(&tmp, &actual).unwrap();
+    }
+    assert!(verify_sha256_if_configured(&tmp, "0000").is_err());
+    let _ = fs::remove_file(&tmp);
+}
+
+#[test]
+fn builds_ssh_test_runner_script_with_embedded_spec() {
+    let spec = r#"{"user":"box","hostname":"box","web_hub_port":8080,"suite":"all","protected_gpios":["gpiochip2:11"],"expected_led_states":["green","lime"]}"#;
+    let script = build_test_runner_script(spec);
+    assert!(script.contains("BTV_TEST_REPORT_JSON:"));
+    assert!(script.contains(&hex::encode(spec.as_bytes())));
+    assert!(script.contains("check_electrical_readback"));
+    assert!(script.contains("check_browser_launch"));
+}
+

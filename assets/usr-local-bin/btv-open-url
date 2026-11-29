@@ -1,0 +1,78 @@
+#!/bin/sh
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+[ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
+
+URL="${1:-http://localhost:${BTV_WEB_HUB_PORT:-8080}}"
+LOG_FILE="/tmp/btv-browser.log"
+
+if [ -f "$LOG_FILE" ] && [ "$(wc -l < "$LOG_FILE" 2>/dev/null || echo 0)" -gt 200 ]; then
+    tail -n 100 "$LOG_FILE" > "${LOG_FILE}.tmp" 2>/dev/null && mv -f "${LOG_FILE}.tmp" "$LOG_FILE" 2>/dev/null || true
+fi
+
+export DISPLAY="${DISPLAY:-:0}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export MOZ_LEGACY_PROFILES=1
+export MOZ_DISABLE_GMP_SANDBOX=1
+export MOZ_DISABLE_CONTENT_SANDBOX=1
+export MOZ_WEBRENDER=0
+if [ "${BTV_XORG_DRIVER:-fbdev}" = "fbdev" ]; then
+    export LIBGL_ALWAYS_SOFTWARE=1
+fi
+
+if [ "$(id -u)" -ne 0 ] && [ -n "${HOME:-}" ] && [ ! -w "$HOME/.mozilla" ] && [ -e "$HOME/.mozilla" ]; then
+    sudo -n chown -R "$(id -u):$(id -g)" "$HOME/.mozilla" "$HOME/.cache" "$HOME/.config" 2>/dev/null || true
+fi
+
+log_browser() {
+    printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo now)" "$*" >> "$LOG_FILE" 2>/dev/null || true
+}
+
+try_launch() {
+    CAND="$1"
+    if ! command -v "$CAND" >/dev/null 2>&1; then
+        return 1
+    fi
+    log_browser "Tentando abrir '$URL' com '$CAND' (uid=$(id -u), DISPLAY=$DISPLAY)"
+    case "$CAND" in
+        chromium|chromium-browser)
+            "$CAND" --no-sandbox --disable-gpu --disable-dev-shm-usage "$URL" >> "$LOG_FILE" 2>&1 &
+            ;;
+        *)
+            "$CAND" "$URL" >> "$LOG_FILE" 2>&1 &
+            ;;
+    esac
+    BPID=$!
+    sleep 2
+    if kill -0 "$BPID" 2>/dev/null; then
+        log_browser "'$CAND' iniciado com sucesso (pid=$BPID)."
+        return 0
+    fi
+    wait "$BPID"
+    RC=$?
+    if [ "$RC" -eq 0 ]; then
+        log_browser "'$CAND' concluiu com codigo 0."
+        return 0
+    fi
+    log_browser "FALHA: '$CAND' encerrou imediatamente com codigo $RC."
+    return 1
+}
+
+PREF="${BTV_BROWSER:-firefox-esr}"
+CANDIDATES="$PREF firefox-esr firefox chromium chromium-browser netsurf-gtk3 netsurf dillo"
+TRIED=" "
+
+for b in $CANDIDATES; do
+    case "$TRIED" in
+        *" $b "*) continue ;;
+    esac
+    TRIED="${TRIED}${b} "
+    if try_launch "$b"; then
+        exit 0
+    fi
+done
+
+log_browser "ERRO: Nenhum navegador funcionou para abrir '$URL'."
+if command -v xterm >/dev/null 2>&1; then
+    exec xterm -fa "DejaVu Sans Mono" -fs 10 -title "Erro ao abrir navegador" -e sh -c "echo '=== Falha ao abrir navegador ==='; tail -n 30 '$LOG_FILE' 2>/dev/null; echo ''; echo 'Instale com: sudo apk add firefox-esr netsurf'; read -p 'Pressione Enter para fechar...' _"
+fi
+exit 1

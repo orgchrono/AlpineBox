@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Probe & Status LEDs
+Comment=Rastrear e Alternar LEDs via GPIO ioctl seguro
+Exec=xterm -fa Monospace -fs 11 -e sudo /usr/local/bin/btv-led-ctl --probe
+Icon=/usr/share/pixmaps/nura_leds.svg
+Terminal=false
+Categories=Utility;Application;

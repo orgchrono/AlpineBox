@@ -1,0 +1,109 @@
+#-------------------------------------
+# BTV E9 NURA TASKBAR (TINT2 CYBERDARK)
+#-------------------------------------
+rounded = 6
+border_width = 1
+border_sides = TBLR
+background_color = #111827 92
+border_color = #38bdf8 60
+
+rounded = 4
+border_width = 1
+border_sides = TBLR
+background_color = #1e293b 90
+border_color = #38bdf8 90
+
+# Panel
+panel_items = PPPPPPPTSC
+panel_size = 100% 34
+panel_margin = 0 0
+panel_padding = 6 2 6
+panel_background_id = 1
+wm_menu = 1
+panel_dock = 0
+panel_position = bottom center horizontal
+panel_layer = top
+panel_monitor = all
+autohide = 0
+
+# Push Buttons
+button = new
+button_text = Hub Nura
+button_lclick_command = /usr/local/bin/btv-open-url http://localhost:8080
+button_font = DejaVu Sans Bold 9
+button_font_color = #38bdf8 100
+button_padding = 8 2
+button_background_id = 2
+
+button = new
+button_text = Navegador
+button_lclick_command = /usr/local/bin/btv-open-url https://www.google.com.br
+button_font = DejaVu Sans Bold 9
+button_font_color = #f8fafc 100
+button_padding = 6 2
+button_background_id = 0
+
+button = new
+button_text = Media/IPTV
+button_lclick_command = mpv --player-operation-mode=pseudo-gui
+button_font = DejaVu Sans 9
+button_font_color = #f8fafc 100
+button_padding = 6 2
+button_background_id = 0
+
+button = new
+button_text = Arquivos
+button_lclick_command = pcmanfm
+button_font = DejaVu Sans 9
+button_font_color = #f8fafc 100
+button_padding = 6 2
+button_background_id = 0
+
+button = new
+button_text = Notas
+button_lclick_command = mousepad
+button_font = DejaVu Sans 9
+button_font_color = #f8fafc 100
+button_padding = 6 2
+button_background_id = 0
+
+button = new
+button_text = Terminal
+button_lclick_command = xterm -fa "DejaVu Sans Mono" -fs 11 -bg "#0f172a" -fg "#e2e8f0"
+button_font = DejaVu Sans 9
+button_font_color = #f8fafc 100
+button_padding = 6 2
+button_background_id = 0
+
+button = new
+button_text = Tema
+button_lclick_command = /usr/local/bin/btv-theme-switcher --next
+button_font = DejaVu Sans 9
+button_font_color = #fbbf24 100
+button_padding = 6 2
+button_background_id = 0
+
+# Taskbar
+taskbar_mode = single_desktop
+taskbar_padding = 4 2 4
+taskbar_background_id = 0
+taskbar_active_background_id = 2
+task_text = 1
+task_icon = 1
+task_centered = 1
+task_maximum_size = 180 30
+task_font = DejaVu Sans 9
+task_font_color = #cbd5e1 100
+task_active_font_color = #38bdf8 100
+mouse_left = toggle_iconify
+mouse_right = close
+
+# System Tray & Clock
+systray_padding = 4 2 4
+systray_background_id = 0
+systray_icon_size = 18
+time1_format = %H:%M  %d/%m
+time1_font = DejaVu Sans Bold 10
+clock_font_color = #22c55e 100
+clock_padding = 8 2
+clock_lclick_command = /usr/local/bin/btv-open-url http://localhost:8080/clock

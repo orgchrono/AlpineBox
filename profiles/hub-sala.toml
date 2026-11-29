@@ -1,0 +1,31 @@
+id = "hub-sala"
+name = "Hub da Sala (IPTV + AirPlay + AdBlock DNS + MQTT + VPN)"
+description = "Transforma a TV Box em central multimídia, receptor AirPlay, DNS AdBlock e broker MQTT"
+
+[packages]
+alpine_required = []
+alpine_optional = [
+  "mpv",
+  "shairport-sync",
+  "dnsmasq",
+  "mosquitto",
+  "mosquitto-clients",
+  "wireguard-tools",
+  "yt-dlp"
+]
+debian_required = []
+debian_optional = [
+  "mpv",
+  "shairport-sync",
+  "dnsmasq",
+  "mosquitto",
+  "mosquitto-clients",
+  "wireguard-tools"
+]
+
+[openrc]
+sysinit = []
+boot = []
+default = ["dnsmasq", "shairport-sync", "mosquitto"]
+
+hub_links = []

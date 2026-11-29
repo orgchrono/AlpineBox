@@ -1,0 +1,16 @@
+id = "jukebox"
+name = "Jukebox Audiófilo & Rádio Despertador"
+description = "Player MPD/MPC leve com AirPlay para áudio 24/7"
+
+[packages]
+alpine_required = []
+alpine_optional = ["mpd", "mpc", "shairport-sync", "alsa-utils"]
+debian_required = []
+debian_optional = ["mpd", "mpc", "shairport-sync", "alsa-utils"]
+
+[openrc]
+sysinit = []
+boot = []
+default = ["mpd", "shairport-sync"]
+
+hub_links = []

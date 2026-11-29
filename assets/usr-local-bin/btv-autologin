@@ -1,0 +1,41 @@
+#!/bin/sh
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+[ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
+
+BTV_USER="${BTV_USER:-box}"
+USER_UID=$(id -u "$BTV_USER" 2>/dev/null || echo 1000)
+USER_GID=$(id -g "$BTV_USER" 2>/dev/null || echo 1000)
+USER_HOME=$(awk -F: -v u="$BTV_USER" '$1==u {print $6; exit}' /etc/passwd 2>/dev/null)
+[ -z "$USER_HOME" ] && USER_HOME="/home/$BTV_USER"
+
+export USER="$BTV_USER"
+export LOGNAME="$BTV_USER"
+export HOME="$USER_HOME"
+export XDG_RUNTIME_DIR="/run/user/$USER_UID"
+
+if [ -x /bin/bash ]; then
+    export SHELL="/bin/bash"
+else
+    export SHELL="/bin/sh"
+fi
+
+mkdir -p "$XDG_RUNTIME_DIR" "$USER_HOME/.mozilla" "$USER_HOME/.config" "$USER_HOME/.cache" 2>/dev/null || true
+chown -R "${USER_UID}:${USER_GID}" "$XDG_RUNTIME_DIR" "$USER_HOME" 2>/dev/null || true
+[ -e /dev/tty1 ] && chown "${USER_UID}:${USER_GID}" /dev/tty1 2>/dev/null || true
+chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+cd "$USER_HOME" 2>/dev/null || cd /
+
+if [ -z "${DISPLAY:-}" ] && [ "$(tty 2>/dev/null)" = "/dev/tty1" ]; then
+    if command -v su-exec >/dev/null 2>&1; then
+        su-exec "$BTV_USER" /usr/local/bin/btv-start-desktop || true
+    elif [ "$(id -u)" -eq 0 ]; then
+        su -s /bin/sh "$BTV_USER" -c "USER='$BTV_USER' HOME='$USER_HOME' XDG_RUNTIME_DIR='$XDG_RUNTIME_DIR' /usr/local/bin/btv-start-desktop" || true
+    else
+        /usr/local/bin/btv-start-desktop || true
+    fi
+fi
+
+if [ "$(id -u)" -eq 0 ] && command -v su-exec >/dev/null 2>&1; then
+    exec su-exec "$BTV_USER" "$SHELL" -l
+fi
+exec "$SHELL" -l

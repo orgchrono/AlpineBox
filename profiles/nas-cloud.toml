@@ -1,0 +1,24 @@
+id = "nas-cloud"
+name = "Personal Cloud, Seedbox & NAS"
+description = "Syncthing, Transmission Torrent, Samba NAS, Restic Backup e Git"
+
+[packages]
+alpine_required = []
+alpine_optional = ["syncthing", "transmission-daemon", "samba", "rsync", "restic", "git"]
+debian_required = []
+debian_optional = ["syncthing", "transmission-daemon", "samba", "rsync", "restic", "git"]
+
+[openrc]
+sysinit = []
+boot = []
+default = ["syncthing", "transmission-daemon", "samba"]
+
+[[hub_links]]
+name = "Syncthing"
+port = 8384
+path = "/"
+
+[[hub_links]]
+name = "Transmission"
+port = 9091
+path = "/"

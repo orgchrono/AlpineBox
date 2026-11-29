@@ -1,0 +1,24 @@
+#!/sbin/openrc-run
+description="BTV E9 Infrared Remote Control Soft-Standby/Wake & X11 Mouse Service"
+command="/usr/bin/python3"
+command_args="/usr/local/bin/btv-ir-mouse-daemon"
+command_background="yes"
+pidfile="/run/btv-ir-mouse.pid"
+
+depend() {
+    need localmount
+    after bootmisc modules udev
+}
+
+start_pre() {
+    modprobe rockchip_ir 2>/dev/null || true
+    [ ! -e /sys/class/rc/rc0 ] && modprobe gpio_ir_recv 2>/dev/null || true
+    modprobe ir_nec_decoder 2>/dev/null || true
+    modprobe uinput 2>/dev/null || true
+    for proto in /sys/class/rc/rc*/protocols; do
+        [ -e "$proto" ] && echo "+nec +rc-5 +rc-6 +sony +jvc" > "$proto" 2>/dev/null || true
+    done
+    if command -v ir-keytable >/dev/null 2>&1 && [ -e /sys/class/rc/rc0 ] && [ -f /etc/rc_keymaps/btv_e9.toml ]; then
+        ir-keytable -s rc0 -c -p nec -w /etc/rc_keymaps/btv_e9.toml 2>/dev/null || true
+    fi
+}

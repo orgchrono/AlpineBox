@@ -1,0 +1,557 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use chrono::Local;
+use clap::ValueEnum;
+use serde::{Deserialize, Serialize};
+
+use crate::context::AppContext;
+use crate::discover::discover_box;
+use crate::ssh::{resolve_ssh_target, stream_bytes_ssh};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum TestSuiteKind {
+    All,
+    System,
+    Desktop,
+    Services,
+    Leds,
+}
+
+impl TestSuiteKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::System => "system",
+            Self::Desktop => "desktop",
+            Self::Services => "services",
+            Self::Leds => "leds",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TestCheckResult {
+    pub suite: String,
+    pub name: String,
+    pub passed: bool,
+    pub detail: String,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SshTestReport {
+    pub host: String,
+    pub board: String,
+    pub timestamp: String,
+    pub passed: usize,
+    pub failed: usize,
+    pub checks: Vec<TestCheckResult>,
+}
+
+#[derive(Debug, Serialize)]
+struct RemoteTestSpec {
+    user: String,
+    hostname: String,
+    web_hub_port: u16,
+    suite: String,
+    protected_gpios: Vec<String>,
+    expected_led_states: Vec<String>,
+}
+
+pub fn build_test_runner_script(spec_json: &str) -> String {
+    let spec_hex = hex::encode(spec_json.as_bytes());
+    format!(
+        r#"#!/usr/bin/env python3
+import http.client
+import json
+import os
+import pwd
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import time
+
+SPEC = json.loads(bytes.fromhex("{spec_hex}").decode("utf-8"))
+RESULTS = []
+
+
+def run_cmd(cmd, timeout=15):
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
+
+
+def read_text(path):
+    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        return f.read()
+
+
+def record(suite_name, name, fn):
+    t0 = time.monotonic()
+    try:
+        ok, detail = fn()
+        ok = bool(ok)
+    except Exception as exc:
+        ok = False
+        detail = f"exception: {{exc}}"
+    ms = int((time.monotonic() - t0) * 1000)
+    RESULTS.append({{
+        "suite": suite_name,
+        "name": name,
+        "passed": ok,
+        "detail": str(detail),
+        "duration_ms": ms,
+    }})
+
+
+def get_ps_lines():
+    res = run_cmd(["ps", "-eo", "pid=,user=,args="])
+    lines = []
+    for raw in res.stdout.splitlines():
+        parts = raw.strip().split(None, 2)
+        if len(parts) == 3:
+            lines.append((parts[0], parts[1], parts[2]))
+    return lines
+
+
+def check_passwd_bash():
+    user = SPEC["user"]
+    pw = pwd.getpwnam(user)
+    ok = pw.pw_shell == "/bin/bash" and os.access("/bin/bash", os.X_OK)
+    return ok, f"uid={{pw.pw_uid}} shell={{pw.pw_shell}}"
+
+
+def check_gnu_toolchain():
+    missing = []
+    versions = []
+    for tool, expect in (("bash", "GNU bash"), ("ls", "GNU coreutils"), ("grep", "GNU grep")):
+        p = shutil.which(tool)
+        if not p:
+            missing.append(tool)
+            continue
+        r = run_cmd([tool, "--version"])
+        first = (r.stdout or r.stderr).splitlines()[0] if (r.stdout or r.stderr) else ""
+        if expect not in first:
+            missing.append(f"{{tool}}(not {{expect}}: {{first}})")
+        else:
+            versions.append(first)
+    for req_bin in ("su-exec", "sudo"):
+        if not shutil.which(req_bin):
+            missing.append(req_bin)
+    if missing:
+        return False, "missing/mismatch: " + ", ".join(missing)
+    return True, "; ".join(versions[:2])
+
+
+def check_dir_permissions():
+    bad = []
+    for d in ("/etc/X11", "/etc/X11/xorg.conf.d", "/etc/init.d"):
+        if not os.path.isdir(d):
+            bad.append(f"{{d}}:missing")
+            continue
+        mode = stat.S_IMODE(os.stat(d).st_mode)
+        if (mode & 0o755) != 0o755:
+            bad.append(f"{{d}}:mode={{oct(mode)}}")
+    return len(bad) == 0, ("all >= 0755" if not bad else ", ".join(bad))
+
+
+def check_home_ownership():
+    user = SPEC["user"]
+    pw = pwd.getpwnam(user)
+    home = pw.pw_dir
+    st_home = os.stat(home)
+    issues = []
+    if st_home.st_uid != pw.pw_uid or st_home.st_gid != pw.pw_gid:
+        issues.append(f"{{home}} uid={{st_home.st_uid}} gid={{st_home.st_gid}}")
+    xauth = os.path.join(home, ".Xauthority")
+    if os.path.exists(xauth):
+        st_x = os.stat(xauth)
+        if st_x.st_uid != pw.pw_uid:
+            issues.append(f".Xauthority uid={{st_x.st_uid}}")
+    return len(issues) == 0, (f"{{home}} uid={{pw.pw_uid}}" if not issues else "; ".join(issues))
+
+
+def check_kernel_memory():
+    oom = read_text("/proc/sys/vm/oom_kill_allocating_task").strip()
+    swaps = read_text("/proc/swaps")
+    ok = (oom == "0") and ("zram" in swaps)
+    return ok, f"oom_kill_allocating_task={{oom}}, zram_swap={{'zram' in swaps}}"
+
+
+def check_openrc_clean():
+    boot_ok = os.path.exists("/etc/runlevels/boot/btv-performance")
+    default_conflict = os.path.exists("/etc/runlevels/default/btv-performance")
+    st = run_cmd(["rc-service", "btv-performance", "status"])
+    started = st.returncode == 0 and "started" in (st.stdout + st.stderr)
+    ok = boot_ok and (not default_conflict) and started
+    return ok, f"boot={{boot_ok}} default_conflict={{default_conflict}} status_rc={{st.returncode}}"
+
+
+def check_clock_valid():
+    lt = time.gmtime()
+    ok = lt.tm_year >= 2026
+    return ok, time.strftime("%Y-%m-%dT%H:%M:%SZ", lt)
+
+
+def check_xwrapper_readable():
+    res = run_cmd(["su-exec", SPEC["user"], "cat", "/etc/X11/Xwrapper.config"])
+    ok = res.returncode == 0 and "allowed_users=anybody" in res.stdout
+    return ok, ("readable as " + SPEC["user"] if ok else f"rc={{res.returncode}} err={{res.stderr.strip()}}")
+
+
+def check_xorg_running():
+    ps_rows = get_ps_lines()
+    has_xorg = any("Xorg" in args for _, _, args in ps_rows)
+    sock = "/tmp/.X11-unix/X0"
+    has_sock = os.path.exists(sock) and stat.S_ISSOCK(os.stat(sock).st_mode)
+    return (has_xorg and has_sock), f"xorg={{has_xorg}} socket_X0={{has_sock}}"
+
+
+def check_wm_non_root():
+    user = SPEC["user"]
+    ps_rows = get_ps_lines()
+    found = {{}}
+    for _, u, args in ps_rows:
+        exe = args.split()[0] if args else ""
+        base = os.path.basename(exe)
+        if base == "e16":
+            found.setdefault("e16", []).append(u)
+        elif base == "tint2":
+            found.setdefault("tint2", []).append(u)
+        elif "dbus-daemon" in base and "--session" in args:
+            found.setdefault("dbus-session", []).append(u)
+    missing = [k for k in ("e16", "tint2", "dbus-session") if k not in found]
+    wrong_user = [f"{{k}}={{us}}" for k, us in found.items() if any(u != user for u in us)]
+    ok = (not missing) and (not wrong_user)
+    detail = ", ".join(f"{{k}}={{us}}" for k, us in sorted(found.items()))
+    if missing:
+        detail = f"missing={{missing}} " + detail
+    if wrong_user:
+        detail = f"wrong_user={{wrong_user}} " + detail
+    return ok, detail.strip()
+
+
+def find_browser_pids():
+    pids = set()
+    for pid_s, _, args in get_ps_lines():
+        if any(b in args for b in ("firefox-esr", "firefox", "chromium", "netsurf")):
+            try:
+                pids.add(int(pid_s))
+            except ValueError:
+                pass
+    return pids
+
+
+def check_browser_launch():
+    user = SPEC["user"]
+    pw = pwd.getpwnam(user)
+    port = SPEC["web_hub_port"]
+    log_path = "/tmp/btv-browser.log"
+    pre_len = os.path.getsize(log_path) if os.path.exists(log_path) else 0
+    pre_pids = find_browser_pids()
+
+    env_cmd = [
+        "su-exec", user, "env",
+        "DISPLAY=:0",
+        f"XAUTHORITY={{pw.pw_dir}}/.Xauthority",
+        f"XDG_RUNTIME_DIR=/run/user/{{pw.pw_uid}}",
+        f"HOME={{pw.pw_dir}}",
+        "/usr/local/bin/btv-open-url",
+        f"http://127.0.0.1:{{port}}/clock",
+    ]
+    res = run_cmd(env_cmd, timeout=25)
+    time.sleep(3.0)
+    post_pids = find_browser_pids()
+    new_pids = sorted(post_pids - pre_pids)
+
+    new_log = ""
+    if os.path.exists(log_path):
+        with open(log_path, "r", encoding="utf-8", errors="ignore") as f:
+            if os.path.getsize(log_path) >= pre_len:
+                f.seek(pre_len)
+            new_log = f.read()
+
+    for npid in new_pids:
+        try:
+            os.kill(npid, signal.SIGTERM)
+        except OSError:
+            pass
+    if new_pids:
+        time.sleep(0.5)
+
+    ok = (
+        res.returncode == 0
+        and ("iniciado com sucesso" in new_log or "concluiu com codigo 0" in new_log)
+        and "FALHA:" not in new_log
+        and "ERRO:" not in new_log
+    )
+    last_line = new_log.strip().splitlines()[-1] if new_log.strip() else "(no new log)"
+    return ok, f"rc={{res.returncode}} new_pids={{new_pids}} | {{last_line}}"
+
+
+def check_web_hub_head_get():
+    port = SPEC["web_hub_port"]
+    statuses = []
+    for method, path in (("HEAD", "/"), ("GET", "/"), ("GET", "/clock")):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+        conn.request(method, path)
+        resp = conn.getresponse()
+        resp.read()
+        statuses.append((method, path, resp.status))
+        conn.close()
+    ok = all(s == 200 for _, _, s in statuses)
+    return ok, ", ".join(f"{{m}} {{p}}={{s}}" for m, p, s in statuses)
+
+
+def check_web_hub_csrf():
+    port = SPEC["web_hub_port"]
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+    conn.request("POST", "/action", body="op=theme_next", headers={{"Content-Type": "application/x-www-form-urlencoded"}})
+    resp = conn.getresponse()
+    resp.read()
+    conn.close()
+    ok = resp.status == 403
+    return ok, f"POST /action without CSRF -> HTTP {{resp.status}}"
+
+
+def check_ir_daemon():
+    ps_rows = get_ps_lines()
+    has_proc = any("btv-ir-mouse-daemon" in args for _, _, args in ps_rows)
+    st = run_cmd(["rc-service", "btv-ir-remote", "status"])
+    ok = has_proc and st.returncode == 0
+    return ok, f"proc={{has_proc}} rc_status={{st.returncode}}"
+
+
+def check_hdmi_connected():
+    p = "/sys/class/drm/card0-HDMI-A-1/status"
+    if not os.path.exists(p):
+        return False, "missing " + p
+    st = read_text(p).strip()
+    return st == "connected", f"card0-HDMI-A-1={{st}}"
+
+
+def check_led_daemon():
+    ps_rows = get_ps_lines()
+    has_proc = any("btv-led-ctl --daemon" in args for _, _, args in ps_rows)
+    pid_ok = False
+    if os.path.exists("/run/btv-led-ctl.pid"):
+        pid_txt = read_text("/run/btv-led-ctl.pid").strip()
+        pid_ok = pid_txt.isdigit() and os.path.exists(f"/proc/{{pid_txt}}")
+    return (has_proc and pid_ok), f"proc={{has_proc}} pidfile_alive={{pid_ok}}"
+
+
+def check_protected_gpios():
+    raw = read_text("/sys/kernel/debug/gpio")
+    cur_chip = None
+    violations = []
+    protected = set(SPEC["protected_gpios"])
+    for line in raw.splitlines():
+        hm = re.match(r"^(gpiochip\d+):", line.strip())
+        if hm:
+            cur_chip = hm.group(1)
+            continue
+        lm = re.match(r"^\s*gpio-(\d+)\s+\([^|]*\|([^)]*)\)", line)
+        if cur_chip and lm:
+            pin_key = f"{{cur_chip}}:{{int(lm.group(1))}}"
+            cons = lm.group(2).strip()
+            if pin_key in protected and cons == "btv-led":
+                violations.append(pin_key)
+    return len(violations) == 0, ("protected untouched" if not violations else "violations: " + ", ".join(violations))
+
+
+def check_pinmux_pruning():
+    res = run_cmd(["/usr/bin/python3", "/usr/local/bin/btv-led-ctl", "--inspect-json"])
+    if res.returncode != 0:
+        return False, f"rc={{res.returncode}} {{res.stderr.strip()}}"
+    data = json.loads(res.stdout)
+    protected = set(SPEC["protected_gpios"])
+    leaked = []
+    for bucket in ("known_led_candidates", "free_unclaimed"):
+        for item in data.get(bucket, []):
+            key = f"{{item['chip']}}:{{item['line']}}"
+            if key in protected:
+                leaked.append(key)
+    cand_count = len(data.get("known_led_candidates", []))
+    ok = (cand_count > 0) and (not leaked)
+    return ok, f"known_candidates={{cand_count}} mux_pruned={{len(data.get('mux_claimed', []))}} leaked={{leaked}}"
+
+
+def check_electrical_readback():
+    res = run_cmd(["/usr/bin/python3", "/usr/local/bin/btv-led-ctl", "--verify-electrical"], timeout=30)
+    data = json.loads(res.stdout.strip()) if res.stdout.strip() else {{}}
+    checked_names = {{s["state"] for s in data.get("states_checked", [])}}
+    missing = [n for n in SPEC["expected_led_states"] if n not in checked_names]
+    ok = res.returncode == 0 and bool(data.get("ok")) and (not missing)
+    detail = f"checked={{sorted(checked_names)}}"
+    if missing:
+        detail += f" missing={{missing}}"
+    if data.get("errors"):
+        detail += f" errors={{data['errors']}}"
+    return ok, detail
+
+
+SUITES = {{
+    "system": [
+        ("passwd_bash", check_passwd_bash),
+        ("gnu_toolchain", check_gnu_toolchain),
+        ("dir_permissions", check_dir_permissions),
+        ("home_ownership", check_home_ownership),
+        ("kernel_memory", check_kernel_memory),
+        ("openrc_clean", check_openrc_clean),
+        ("clock_valid", check_clock_valid),
+    ],
+    "desktop": [
+        ("xwrapper_readable", check_xwrapper_readable),
+        ("xorg_running", check_xorg_running),
+        ("wm_non_root", check_wm_non_root),
+        ("browser_launch", check_browser_launch),
+    ],
+    "services": [
+        ("web_hub_head_get", check_web_hub_head_get),
+        ("web_hub_csrf", check_web_hub_csrf),
+        ("ir_daemon_running", check_ir_daemon),
+        ("hdmi_connected", check_hdmi_connected),
+    ],
+    "leds": [
+        ("led_daemon_running", check_led_daemon),
+        ("protected_gpios_untouched", check_protected_gpios),
+        ("pinmux_pruning_available", check_pinmux_pruning),
+        ("electrical_readback", check_electrical_readback),
+    ],
+}}
+
+target = SPEC["suite"]
+order = ["system", "desktop", "services", "leds"] if target == "all" else [target]
+for sname in order:
+    for cname, fn in SUITES[sname]:
+        record(sname, cname, fn)
+
+print("BTV_TEST_REPORT_JSON:" + json.dumps(RESULTS))
+"#
+    )
+}
+
+pub fn run_ssh_tests(
+    ctx: &mut AppContext,
+    host_opt: Option<&str>,
+    suite: TestSuiteKind,
+    json_out: bool,
+    out_opt: Option<&Path>,
+) -> Result<SshTestReport> {
+    let target_ip = match host_opt {
+        Some(h) if !h.trim().is_empty() => h.trim().to_string(),
+        _ => discover_box(ctx, None)?
+            .unwrap_or_else(|| resolve_ssh_target(None, &ctx.config.device, &ctx.state.last_discovered_ip)),
+    };
+
+    let spec = RemoteTestSpec {
+        user: ctx.config.device.user.clone(),
+        hostname: ctx.config.device.hostname.clone(),
+        web_hub_port: ctx.config.desktop.web_hub_port,
+        suite: suite.as_str().to_string(),
+        protected_gpios: ctx
+            .board
+            .protected_gpios
+            .iter()
+            .map(|p| format!("{}:{}", p.chip, p.line))
+            .collect(),
+        expected_led_states: ctx
+            .board
+            .led_states
+            .iter()
+            .map(|s| s.name.clone())
+            .collect(),
+    };
+    let spec_json = serde_json::to_string(&spec)?;
+    let runner = build_test_runner_script(&spec_json).replace("\r\n", "\n");
+
+    let remote_exec = if ctx.config.device.user == "root" {
+        "cat > /tmp/btv_test_runner.py && python3 /tmp/btv_test_runner.py; rc=$?; rm -f /tmp/btv_test_runner.py; exit $rc".to_string()
+    } else {
+        let pw = ctx.config.device.ssh_password.replace('\'', "'\\''");
+        format!(
+            "cat > /tmp/btv_test_runner.py && printf '%s\\n' '{pw}' | sudo -S python3 /tmp/btv_test_runner.py; rc=$?; rm -f /tmp/btv_test_runner.py; exit $rc"
+        )
+    };
+
+    if !json_out {
+        println!(
+            "[test] Executando suite '{}' em {}@{}...",
+            suite.as_str(),
+            ctx.config.device.user,
+            target_ip
+        );
+    }
+
+    let output = stream_bytes_ssh(&target_ip, &ctx.config.device, runner.as_bytes(), &remote_exec)?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    let json_line = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("BTV_TEST_REPORT_JSON:"))
+        .with_context(|| {
+            format!(
+                "Test runner did not emit BTV_TEST_REPORT_JSON (status={}):\nstdout={stdout}\nstderr={stderr}",
+                output.status
+            )
+        })?;
+
+    let checks: Vec<TestCheckResult> = serde_json::from_str(json_line)
+        .context("Failed to parse remote BTV_TEST_REPORT_JSON")?;
+    let passed = checks.iter().filter(|c| c.passed).count();
+    let failed = checks.len().saturating_sub(passed);
+
+    let report = SshTestReport {
+        host: target_ip.clone(),
+        board: ctx.board.id.clone(),
+        timestamp: Local::now().to_rfc3339(),
+        passed,
+        failed,
+        checks,
+    };
+
+    let report_path: PathBuf = match out_opt {
+        Some(p) => {
+            if let Some(parent) = p.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            p.to_path_buf()
+        }
+        None => {
+            let dir = ctx.root.join(".btv").join("reports");
+            fs::create_dir_all(&dir)?;
+            let ts = Local::now().format("%Y%m%d_%H%M%S");
+            dir.join(format!("ssh_test_{ts}.json"))
+        }
+    };
+    fs::write(&report_path, serde_json::to_string_pretty(&report)?)?;
+
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        for c in &report.checks {
+            let tag = if c.passed { "PASS" } else { "FAIL" };
+            println!(
+                "  [{tag}] {:8} | {:26} | {:4}ms | {}",
+                c.suite, c.name, c.duration_ms, c.detail
+            );
+        }
+        println!(
+            "[test] Resumo: {} passou, {} falhou. Relatorio: '{}'",
+            report.passed,
+            report.failed,
+            report_path.display()
+        );
+    }
+
+    if report.failed > 0 {
+        bail!("{} SSH test check(s) failed (see '{}')", report.failed, report_path.display());
+    }
+
+    ctx.state.last_discovered_ip = target_ip;
+    let _ = ctx.save_state();
+    Ok(report)
+}

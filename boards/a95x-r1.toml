@@ -1,0 +1,111 @@
+id = "a95x-r1"
+name = "A95X R1 / Nexbox (RK3229)"
+soc = "RK3229"
+arch = "armv7"
+ram_mb = 1024
+mac_oui = []
+dtb_hints = ["a95x", "nexbox"]
+led_profile_name = "led-conf4"
+
+[storage]
+kind = "emmc"
+overlay = "emmc"
+sector_bytes = 512
+lba_idbloader = 64
+lba_uboot_fit = 16384
+lba_trust = 24576
+lba_boot_part = 32768
+
+[boot]
+dtb = "rk322x-box.dtb"
+fallback_dtb = "rk322x-box-a95xr1.dtb"
+boot_mode = "extlinux"
+hdmi_mode = "video=HDMI-A-1:e"
+xorg_driver = "fbdev"
+uart_earlycon = "uart8250,mmio32,0x11030000"
+uart_console = "ttyS2,115200n8"
+
+[wifi]
+chip = "generic-sdio"
+blacklist_modules = ["uio", "uio_pdrv_genirq"]
+blacklist_cpufreq = false
+
+[memory]
+default_zram_mb = 384
+zram_algo = "lz4"
+swappiness = 35
+disable_emmc_swap = true
+
+[buttons]
+enabled = true
+saradc_threshold = 120
+short_press_action = "restart_desktop"
+long_press_action = "enter_usb_loader"
+maskrom_hold_sec = 5
+
+[ir]
+keymap = "btv_e9.toml"
+protocol = "nec"
+power_scancodes = [0x140, 0x145, 0x00ff40, 0xfe0140, 0xfb0408]
+
+[[protected_gpios]]
+chip = "gpiochip1"
+line = 3
+reason = "spk-en-gpio (Audio Amplifier)"
+
+[[protected_gpios]]
+chip = "gpiochip1"
+line = 11
+reason = "rockchip-ir-receiver"
+
+[[protected_gpios]]
+chip = "gpiochip1"
+line = 17
+reason = "mmc cd-gpios"
+
+[[protected_gpios]]
+chip = "gpiochip2"
+line = 26
+reason = "sdio-pwrseq reset-gpios"
+
+[[protected_gpios]]
+chip = "gpiochip3"
+line = 20
+reason = "vcc-host-regulator (USB 5V)"
+
+[[protected_gpios]]
+chip = "gpiochip3"
+line = 22
+reason = "vcc-otg-regulator (USB OTG 5V)"
+
+[[leds]]
+role = "power_ok"
+label = "btv:green:power"
+chip = "gpiochip3"
+line = 21
+active_low = false
+default_trigger = "default-on"
+
+[[leds]]
+role = "power_standby"
+label = "btv:red:standby"
+chip = "gpiochip0"
+line = 17
+active_low = false
+default_trigger = "none"
+
+[[leds]]
+role = "net_link"
+label = "btv:green:net"
+chip = "gpiochip1"
+line = 7
+active_low = false
+default_trigger = "netdev"
+
+[[leds]]
+role = "net_err"
+label = "btv:red:net"
+chip = "gpiochip0"
+line = 8
+active_low = false
+default_trigger = "none"

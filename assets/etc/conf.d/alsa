@@ -1,0 +1,2 @@
+RESTORE_ON_START="no"
+SAVE_ON_STOP="no"

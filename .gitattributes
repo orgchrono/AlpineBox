@@ -1,0 +1,18 @@
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.py text eol=lf
+*.toml text eol=lf
+*.rs text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.dts text eol=lf
+assets/** text eol=lf
+builder/** text eol=lf
+
+*.img binary
+*.xz binary
+*.gz binary
+*.dtb binary
+*.dtbo binary
+*.png binary

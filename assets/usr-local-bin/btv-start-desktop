@@ -1,0 +1,49 @@
+#!/bin/sh
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+[ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
+
+BTV_USER="${BTV_USER:-box}"
+export HOME="${HOME:-/home/$BTV_USER}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+
+if [ "$(id -u)" -eq 0 ]; then
+    /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
+    rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
+else
+    sudo -n /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
+    sudo -n rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
+fi
+
+XINITRC="$HOME/.xinitrc"
+if [ ! -f "$XINITRC" ] && [ -f /etc/btv/xinitrc ]; then
+    XINITRC="/etc/btv/xinitrc"
+fi
+
+if [ -x /usr/bin/startx ]; then
+    exec /usr/bin/startx "$XINITRC" -- :0 vt1 -keeptty -nolisten tcp
+elif command -v startx >/dev/null 2>&1; then
+    exec startx "$XINITRC" -- :0 vt1 -keeptty -nolisten tcp
+fi
+
+for xbin in /usr/libexec/Xorg /usr/lib/xorg/Xorg /usr/bin/Xorg /usr/bin/X; do
+    if [ -x "$xbin" ]; then
+        "$xbin" :0 vt1 -keeptty -nolisten tcp -noreset >/tmp/btv_xorg_direct.log 2>&1 &
+        XPID=$!
+        i=0
+        while [ "$i" -lt 25 ]; do
+            [ -S /tmp/.X11-unix/X0 ] && break
+            sleep 0.2
+            i=$((i + 1))
+        done
+        export DISPLAY=":0"
+        if [ -f "$XINITRC" ]; then
+            exec sh "$XINITRC"
+        elif command -v e16 >/dev/null 2>&1; then
+            exec e16
+        fi
+        wait "$XPID" 2>/dev/null || true
+        break
+    fi
+done
+
+echo "[btv-desktop] Aviso: Xorg/startx nao encontrado neste rootfs. Execute 'btv ota' ou instale xorg-server + xinit + e16."
