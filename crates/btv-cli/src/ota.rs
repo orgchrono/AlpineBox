@@ -1,19 +1,142 @@
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{bail, Context, Result};
 use chrono::Utc;
 use flate2::write::GzEncoder;
 use flate2::Compression;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tar::{Builder, Header};
 use walkdir::WalkDir;
 
 use crate::context::AppContext;
 use crate::discover::discover_box;
-use crate::ssh::{resolve_ssh_target, stream_bytes_ssh};
+use crate::ssh::{resolve_ssh_target, run_ssh_command, stream_bytes_ssh};
 use crate::stage::render_to_dir;
 
-fn build_apply_ota_script(ctx: &AppContext) -> String {
+#[derive(Debug, Clone)]
+pub struct OtaOptions {
+    pub skip_packages: bool,
+    pub backup: bool,
+    pub force_x_restart: bool,
+}
+
+impl Default for OtaOptions {
+    fn default() -> Self {
+        Self {
+            skip_packages: false,
+            backup: true,
+            force_x_restart: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OtaManifest {
+    pub version: String,
+    pub board: String,
+    pub profiles: Vec<String>,
+    pub manifest_sha256: String,
+    pub files: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ManifestDiff {
+    pub added: Vec<String>,
+    pub modified: Vec<String>,
+    pub unchanged: usize,
+    pub x11_changed: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct OtaRunResult {
+    pub host: String,
+    pub backup_path: Option<String>,
+    pub stdout: String,
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hex::encode(hasher.finalize())
+}
+
+pub fn compute_stage_manifest(ctx: &AppContext, rootfs_dir: &Path) -> Result<OtaManifest> {
+    let mut files = BTreeMap::new();
+    for entry in WalkDir::new(rootfs_dir).min_depth(1).sort_by_file_name() {
+        let entry = entry?;
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let rel = entry.path().strip_prefix(rootfs_dir)?;
+        let rel_unix = format!("/{}", rel.to_string_lossy().replace('\\', "/"));
+        if rel_unix == "/etc/btv/manifest.json" {
+            continue;
+        }
+        let data = fs::read(entry.path())
+            .with_context(|| format!("Reading staged file '{}'", entry.path().display()))?;
+        files.insert(rel_unix, sha256_hex(&data));
+    }
+
+    let mut summary = String::new();
+    let _ = writeln!(summary, "board={}", ctx.board.id);
+    let _ = writeln!(summary, "profiles={}", ctx.config.profiles.join(","));
+    for (k, v) in &files {
+        let _ = writeln!(summary, "{k}:{v}");
+    }
+
+    Ok(OtaManifest {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        board: ctx.board.id.clone(),
+        profiles: ctx.config.profiles.clone(),
+        manifest_sha256: sha256_hex(summary.as_bytes()),
+        files,
+    })
+}
+
+fn path_touches_x11_session(path: &str) -> bool {
+    path.ends_with("/.xinitrc")
+        || path.ends_with("/Xwrapper.config")
+        || path.ends_with("/00-keyboard.conf")
+        || path.ends_with("/btv-autologin")
+        || path.ends_with("/btv-start-desktop")
+}
+
+pub fn diff_manifests(remote: Option<&OtaManifest>, local: &OtaManifest) -> ManifestDiff {
+    let mut diff = ManifestDiff::default();
+    let Some(rem) = remote else {
+        diff.added = local.files.keys().cloned().collect();
+        diff.x11_changed = diff.added.iter().any(|p| path_touches_x11_session(p));
+        return diff;
+    };
+
+    for (path, local_hash) in &local.files {
+        match rem.files.get(path) {
+            None => {
+                if path_touches_x11_session(path) {
+                    diff.x11_changed = true;
+                }
+                diff.added.push(path.clone());
+            }
+            Some(rem_hash) if rem_hash != local_hash => {
+                if path_touches_x11_session(path) {
+                    diff.x11_changed = true;
+                }
+                diff.modified.push(path.clone());
+            }
+            Some(_) => {
+                diff.unchanged += 1;
+            }
+        }
+    }
+    diff
+}
+
+fn build_apply_ota_script(ctx: &AppContext, opts: &OtaOptions) -> String {
     let user = &ctx.config.device.user;
     let hostname = &ctx.config.device.hostname;
     let alp_req = ctx.plan.packages.alpine_required.join(" ");
@@ -27,6 +150,9 @@ fn build_apply_ota_script(ctx: &AppContext) -> String {
     let branch = &ctx.sources.alpine.branch;
     let host_epoch = Utc::now().timestamp();
     let host_utc = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let skip_pkgs = if opts.skip_packages { 1 } else { 0 };
+    let do_backup = if opts.backup { 1 } else { 0 };
+    let force_x = if opts.force_x_restart { 1 } else { 0 };
 
     format!(
         r#"#!/bin/sh
@@ -34,10 +160,30 @@ set -u
 umask 022
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 STAGE="/tmp/btv_ota/rootfs"
+LOCK_DIR="/run/btv-ota.lock"
 BTV_USER="{user}"
 BTV_HOST="{hostname}"
 HOST_EPOCH="{host_epoch}"
 HOST_UTC="{host_utc}"
+SKIP_PKGS="{skip_pkgs}"
+DO_BACKUP="{do_backup}"
+FORCE_X_RESTART="{force_x}"
+
+cleanup_ota() {{
+    rm -rf "$LOCK_DIR" /tmp/btv_ota 2>/dev/null || true
+}}
+trap cleanup_ota EXIT
+
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+    OLD_PID=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+    if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+        echo "[OTA_LOCK_BUSY] outro OTA em execucao (pid=$OLD_PID)" >&2
+        exit 1
+    fi
+    rm -rf "$LOCK_DIR" 2>/dev/null || true
+    mkdir "$LOCK_DIR"
+fi
+echo "$$" > "$LOCK_DIR/pid"
 
 ps_all() {{
     ps -eo "$@" 2>/dev/null || ps -o "$@" 2>/dev/null
@@ -48,6 +194,29 @@ for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
 done
 
 mount -o remount,rw / 2>/dev/null || true
+
+if [ "$DO_BACKUP" -eq 1 ]; then
+    mkdir -p /var/backups/btv
+    BACKUP_PATH="/var/backups/btv/pre_$(date -u +%Y%m%d_%H%M%S 2>/dev/null || echo 0).tar.gz"
+    ITEMS=""
+    for p in etc/btv etc/X11 etc/asound.conf etc/sysctl.conf etc/init.d/btv-performance etc/init.d/btv-ir-remote \
+             usr/local/bin/btv-autologin usr/local/bin/btv-start-desktop usr/local/bin/btv-open-url \
+             usr/local/bin/btv-hdmi-init usr/local/bin/btv-led-ctl usr/local/bin/btv-web-hub \
+             usr/local/bin/btv-ir-mouse-daemon usr/local/bin/btv-theme-switcher \
+             usr/local/bin/btv-streaming-validator usr/local/bin/btv-expand-rootfs usr/local/bin/btv-appliance-ctl; do
+        [ -e "/$p" ] && ITEMS="$ITEMS $p"
+    done
+    if [ -n "$ITEMS" ]; then
+        tar -czf "$BACKUP_PATH" -C / $ITEMS 2>/dev/null || true
+        echo "[OTA_BACKUP_PATH] $BACKUP_PATH"
+    fi
+    BCOUNT=0
+    for bf in $(ls -1t /var/backups/btv/pre_*.tar.gz 2>/dev/null); do
+        BCOUNT=$((BCOUNT + 1))
+        [ "$BCOUNT" -gt 3 ] && rm -f "$bf" 2>/dev/null || true
+    done
+fi
+
 rmmod ssv6051 2>/dev/null || modprobe -r ssv6051 2>/dev/null || true
 start-stop-daemon --stop --pidfile /run/btv-led-ctl.pid 2>/dev/null || true
 start-stop-daemon --stop --pidfile /run/btv-web-hub.pid 2>/dev/null || true
@@ -55,13 +224,14 @@ start-stop-daemon --stop --pidfile /run/btv-web-hub.pid 2>/dev/null || true
 echo ">>> [1/6] Instalando binarios e scripts em /usr/local/bin..."
 mkdir -p /usr/local/bin /etc/btv /etc/init.d /etc/conf.d /etc/X11/xorg.conf.d /etc/firefox/policies /etc/rc_keymaps /etc/modprobe.d /etc/modules-load.d /etc/udev/rules.d /etc/NetworkManager/conf.d /etc/sudoers.d
 cp -rf "$STAGE/usr/local/bin/." /usr/local/bin/ 2>/dev/null || true
+chown root:root /usr/local/bin/btv-* 2>/dev/null || true
 chmod 755 /usr/local/bin/btv-* 2>/dev/null || true
 
 if [ -x /usr/local/bin/btv-expand-rootfs ]; then
     /usr/bin/python3 /usr/local/bin/btv-expand-rootfs 2>/dev/null || true
 fi
 
-echo ">>> [2/6] Aplicando configuracoes SSOT (runtime.env, leds.conf, X11, Firefox policies, desktop)..."
+echo ">>> [2/6] Aplicando configuracoes SSOT (runtime.env, leds.conf, asound.conf, X11, desktop)..."
 echo "$BTV_HOST" > /etc/hostname
 hostname "$BTV_HOST" 2>/dev/null || true
 cp -rf "$STAGE/etc/btv/." /etc/btv/ 2>/dev/null || true
@@ -74,9 +244,14 @@ cp -rf "$STAGE/etc/udev/." /etc/udev/ 2>/dev/null || true
 cp -rf "$STAGE/etc/NetworkManager/." /etc/NetworkManager/ 2>/dev/null || true
 cp -rf "$STAGE/etc/conf.d/." /etc/conf.d/ 2>/dev/null || true
 cp -rf "$STAGE/etc/sysctl.conf" /etc/sysctl.conf 2>/dev/null || true
+[ -f "$STAGE/etc/asound.conf" ] && cp -f "$STAGE/etc/asound.conf" /etc/asound.conf 2>/dev/null || true
 [ -d "$STAGE/usr/share/pixmaps" ] && cp -rf "$STAGE/usr/share/pixmaps/." /usr/share/pixmaps/ 2>/dev/null || true
 [ -d "$STAGE/usr/share/applications" ] && cp -rf "$STAGE/usr/share/applications/." /usr/share/applications/ 2>/dev/null || true
-chmod 755 /etc/X11 /etc/X11/xorg.conf.d /etc/btv /etc/firefox /etc/firefox/policies \
+
+chown -R root:root /etc/btv /etc/X11 /etc/firefox 2>/dev/null || true
+chown root:root /etc/asound.conf /etc/sysctl.conf 2>/dev/null || true
+chmod 644 /etc/btv/leds.conf /etc/btv/runtime.env /etc/btv/btv-leds-overlay.dts /etc/btv/manifest.json /etc/asound.conf /etc/sysctl.conf 2>/dev/null || true
+chmod 755 /etc/X11 /etc/X11/xorg.conf.d /etc/btv /etc/btv/xinitrc /etc/firefox /etc/firefox/policies \
           /etc/init.d /etc/udev /etc/udev/rules.d /etc/rc_keymaps /etc/modprobe.d \
           /etc/modules-load.d /etc/NetworkManager /etc/conf.d \
           /usr/local/bin /usr/share/pixmaps /usr/share/applications 2>/dev/null || true
@@ -100,12 +275,12 @@ chmod 440 "/etc/sudoers.d/$BTV_USER" 2>/dev/null || true
 
 USER_UID=$(id -u "$BTV_USER" 2>/dev/null || echo 1000)
 USER_GID=$(id -g "$BTV_USER" 2>/dev/null || echo 1000)
-NEED_X_RESTART=0
+NEED_X_RESTART="$FORCE_X_RESTART"
 WM_OWNER=$(ps_all user,args | awk '/(e16|tint2)/ && !/awk/ {{print $1; exit}}')
 if [ -n "$WM_OWNER" ] && [ "$WM_OWNER" != "$BTV_USER" ]; then
     NEED_X_RESTART=1
 fi
-TTY1_ROOT=$(ps_all user,tty,args | awk '$1=="root" && ($2=="tty1" || $2=="/dev/tty1") && $3 !~ /getty/ {{print $1; exit}}')
+TTY1_ROOT=$(ps_all user,tty,args | awk '$1=="root" && ($2=="tty1" || $2=="/dev/tty1") && $3 ~ /(^|\/)(sh|ash|bash)$/ && $0 !~ /btv-autologin|startx|xinit/ {{print $1; exit}}')
 if [ -n "$TTY1_ROOT" ]; then
     NEED_X_RESTART=1
 fi
@@ -122,6 +297,7 @@ chown -R "${{USER_UID}}:${{USER_GID}}" "/home/$BTV_USER" 2>/dev/null || true
 if command -v apk >/dev/null 2>&1; then
     echo ">>> [3/6] Configurando repositorios Alpine + OpenRC..."
     cp -rf "$STAGE/etc/init.d/." /etc/init.d/ 2>/dev/null || true
+    chown root:root /etc/init.d/btv-* 2>/dev/null || true
     chmod 755 /etc/init.d 2>/dev/null || true
     chmod +x /etc/init.d/btv-* 2>/dev/null || true
     [ -f /etc/inittab ] && sed -i 's|^tty1::respawn:.*|tty1::respawn:/sbin/getty -n -l /usr/local/bin/btv-autologin 38400 tty1 linux|g' /etc/inittab 2>/dev/null || true
@@ -136,6 +312,19 @@ if command -v apk >/dev/null 2>&1; then
     for s in {svc_boot}; do [ -f "/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "/etc/runlevels/boot/$s" 2>/dev/null || true; done
     for s in {svc_default}; do [ -f "/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "/etc/runlevels/default/$s" 2>/dev/null || true; done
 
+    case " {svc_default} " in
+        *" networkmanager "*)
+            rm -f /etc/runlevels/default/dhcpcd /etc/runlevels/boot/dhcpcd 2>/dev/null || true
+            killall -KILL dhcpcd >/dev/null 2>&1 || true
+            rm -rf /run/dhcpcd 2>/dev/null || true
+            if ip -4 addr show dev eth0 2>/dev/null | grep -qE 'inet (10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)'; then
+                for apipa in $(ip -4 addr show dev eth0 2>/dev/null | awk '/inet 169\.254\./ {{print $2}}'); do
+                    ip addr del "$apipa" dev eth0 2>/dev/null || true
+                done
+            fi
+            ;;
+    esac
+
     printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" > /etc/resolv.conf.head 2>/dev/null || true
     if ! grep -qE '^nameserver[[:space:]]+[0-9]+\.' /etc/resolv.conf 2>/dev/null; then
         printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" > /etc/resolv.conf 2>/dev/null || true
@@ -146,42 +335,50 @@ if command -v apk >/dev/null 2>&1; then
         grep -q "{branch}/community" /etc/apk/repositories || echo "{mirror}/{branch}/community" >> /etc/apk/repositories
     fi
 
-    echo ">>> [4/6] Instalando pacotes obrigatorios e opcionais..."
-    if [ "$(date +%s 2>/dev/null || echo 0)" -lt "$HOST_EPOCH" ]; then
-        echo ">>> [clock] Ajustando relogio do aparelho para $HOST_UTC UTC..."
-        date -u -s "$HOST_UTC" >/dev/null 2>&1 || true
-        command -v chronyc >/dev/null 2>&1 && chronyc makestep >/dev/null 2>&1 || true
-    fi
-    apk update || true
-    apk fix >/dev/null 2>&1 || true
-    if [ -n "{alp_req}" ]; then
-        if ! apk add {alp_req}; then
-            for req in {alp_req}; do
-                apk add "$req" >/dev/null || echo "  [aviso] falha pacote obrigatorio: $req"
-            done
+    if [ "$SKIP_PKGS" -eq 1 ]; then
+        echo ">>> [4/6] Pacotes ignorados (--skip-packages)"
+    else
+        echo ">>> [4/6] Instalando pacotes obrigatorios e opcionais..."
+        if [ "$(date +%s 2>/dev/null || echo 0)" -lt "$HOST_EPOCH" ]; then
+            echo ">>> [clock] Ajustando relogio do aparelho para $HOST_UTC UTC..."
+            date -u -s "$HOST_UTC" >/dev/null 2>&1 || true
+            command -v chronyc >/dev/null 2>&1 && chronyc makestep >/dev/null 2>&1 || true
         fi
-    fi
-    if ! command -v sudo >/dev/null 2>&1; then
-        apk add sudo >/dev/null 2>&1 || true
-    fi
-    if [ -n "{alp_opt}" ]; then
-        if ! apk add {alp_opt} >/dev/null 2>&1; then
-            for opt in {alp_opt}; do
-                apk add "$opt" >/dev/null 2>&1 || echo "  [aviso] pacote opcional indisponivel em armv7: $opt"
-            done
+        apk update || true
+        apk fix >/dev/null 2>&1 || true
+        if [ -n "{alp_req}" ]; then
+            if ! apk add {alp_req}; then
+                for req in {alp_req}; do
+                    apk add "$req" >/dev/null || echo "  [aviso] falha pacote obrigatorio: $req"
+                done
+            fi
         fi
+        if ! command -v sudo >/dev/null 2>&1; then
+            apk add sudo >/dev/null 2>&1 || true
+        fi
+        if [ -n "{alp_opt}" ]; then
+            if ! apk add {alp_opt} >/dev/null 2>&1; then
+                for opt in {alp_opt}; do
+                    apk add "$opt" >/dev/null 2>&1 || echo "  [aviso] pacote opcional indisponivel em armv7: $opt"
+                done
+            fi
+        fi
+        rm -rf /var/cache/apk/* 2>/dev/null || true
     fi
-    rm -rf /var/cache/apk/* 2>/dev/null || true
     find /etc/init.d /etc/runlevels /etc/conf.d -exec touch -d "2025-01-01 00:00:00" {{}} + 2>/dev/null || true
 elif command -v apt-get >/dev/null 2>&1; then
-    echo ">>> [3/6] Instalando pacotes Debian/Armbian..."
-    apt-get update || true
-    if [ -n "{deb_req}" ]; then
-        DEBIAN_FRONTEND=noninteractive apt-get install -y {deb_req} || true
+    if [ "$SKIP_PKGS" -eq 1 ]; then
+        echo ">>> [4/6] Pacotes Debian ignorados (--skip-packages)"
+    else
+        echo ">>> [3/6] Instalando pacotes Debian/Armbian..."
+        apt-get update || true
+        if [ -n "{deb_req}" ]; then
+            DEBIAN_FRONTEND=noninteractive apt-get install -y {deb_req} || true
+        fi
+        for opt in {deb_opt}; do
+            DEBIAN_FRONTEND=noninteractive apt-get install -y "$opt" >/dev/null 2>&1 || echo "  [aviso] opcional indisponivel: $opt"
+        done
     fi
-    for opt in {deb_opt}; do
-        DEBIAN_FRONTEND=noninteractive apt-get install -y "$opt" >/dev/null 2>&1 || echo "  [aviso] opcional indisponivel: $opt"
-    done
 fi
 
 if [ -x /bin/bash ]; then
@@ -272,18 +469,29 @@ fn append_bytes_to_tar<W: std::io::Write>(
     Ok(())
 }
 
-pub fn build_ota_tar_gz(ctx: &AppContext) -> Result<Vec<u8>> {
-    let tmp_stage = std::env::temp_dir().join(format!("btv_ota_stage_{}", std::process::id()));
+static OTA_STAGE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+pub fn build_ota_tar_gz_with_manifest(
+    ctx: &AppContext,
+    opts: &OtaOptions,
+) -> Result<(Vec<u8>, OtaManifest)> {
+    let seq = OTA_STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_stage = std::env::temp_dir().join(format!("btv_ota_stage_{}_{}", std::process::id(), seq));
     render_to_dir(ctx, &tmp_stage)?;
 
-    let apply_sh = build_apply_ota_script(ctx).replace("\r\n", "\n");
+    let rootfs = tmp_stage.join("rootfs");
+    let manifest = compute_stage_manifest(ctx, &rootfs)?;
+    let manifest_json = serde_json::to_string_pretty(&manifest)? + "\n";
+    fs::create_dir_all(rootfs.join("etc/btv"))?;
+    fs::write(rootfs.join("etc/btv/manifest.json"), manifest_json.as_bytes())?;
+
+    let apply_sh = build_apply_ota_script(ctx, opts).replace("\r\n", "\n");
     let encoder = GzEncoder::new(Vec::new(), Compression::default());
     let mut tar = Builder::new(encoder);
 
     append_bytes_to_tar(&mut tar, "apply_ota.sh", apply_sh.as_bytes(), 0o755)?;
 
-    let rootfs = tmp_stage.join("rootfs");
-    for entry in WalkDir::new(&rootfs).min_depth(1) {
+    for entry in WalkDir::new(&rootfs).min_depth(1).sort_by_file_name() {
         let entry = entry?;
         let rel = entry.path().strip_prefix(&tmp_stage)?;
         let rel_unix = rel.to_string_lossy().replace('\\', "/");
@@ -314,16 +522,103 @@ pub fn build_ota_tar_gz(ctx: &AppContext) -> Result<Vec<u8>> {
     let gz = tar.into_inner()?;
     let bytes = gz.finish()?;
     let _ = fs::remove_dir_all(&tmp_stage);
+    Ok((bytes, manifest))
+}
+
+pub fn build_ota_tar_gz(ctx: &AppContext) -> Result<Vec<u8>> {
+    let (bytes, _) = build_ota_tar_gz_with_manifest(ctx, &OtaOptions::default())?;
     Ok(bytes)
 }
 
-pub fn run_ota(
+pub fn fetch_remote_manifest(host: &str, cfg: &btv_schema::DeviceConfig) -> Option<OtaManifest> {
+    let out = run_ssh_command(host, cfg, "cat /etc/btv/manifest.json 2>/dev/null || true").ok()?;
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    serde_json::from_str(trimmed).ok()
+}
+
+pub fn create_remote_snapshot(host: &str, cfg: &btv_schema::DeviceConfig) -> Result<Option<String>> {
+    let snap_sh = r#"mkdir -p /var/backups/btv
+BACKUP_PATH="/var/backups/btv/pre_$(date -u +%Y%m%d_%H%M%S 2>/dev/null || echo 0).tar.gz"
+ITEMS=""
+for p in etc/btv etc/X11 etc/asound.conf etc/sysctl.conf etc/init.d/btv-performance etc/init.d/btv-ir-remote \
+         usr/local/bin/btv-autologin usr/local/bin/btv-start-desktop usr/local/bin/btv-open-url \
+         usr/local/bin/btv-hdmi-init usr/local/bin/btv-led-ctl usr/local/bin/btv-web-hub \
+         usr/local/bin/btv-ir-mouse-daemon usr/local/bin/btv-theme-switcher \
+         usr/local/bin/btv-streaming-validator usr/local/bin/btv-expand-rootfs usr/local/bin/btv-appliance-ctl; do
+    [ -e "/$p" ] && ITEMS="$ITEMS $p"
+done
+if [ -n "$ITEMS" ]; then
+    tar -czf "$BACKUP_PATH" -C / $ITEMS 2>/dev/null || exit 1
+    echo "[OTA_BACKUP_PATH] $BACKUP_PATH"
+fi
+BCOUNT=0
+for bf in $(ls -1t /var/backups/btv/pre_*.tar.gz 2>/dev/null); do
+    BCOUNT=$((BCOUNT + 1))
+    [ "$BCOUNT" -gt 3 ] && rm -f "$bf" 2>/dev/null || true
+done"#;
+    let cmd = if cfg.user == "root" {
+        snap_sh.to_string()
+    } else {
+        let pw = cfg.ssh_password.replace('\'', "'\\''");
+        format!("printf '%s\\n' '{pw}' | sudo -S sh -c '{}'", snap_sh.replace('\'', "'\\''"))
+    };
+    let out = run_ssh_command(host, cfg, &cmd)?;
+    if !out.status.success() {
+        bail!(
+            "Failed to create remote backup snapshot on {host}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let path = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("[OTA_BACKUP_PATH] "))
+        .map(|s| s.trim().to_string());
+    Ok(path)
+}
+
+pub fn rollback_remote_backup(
+    host: &str,
+    cfg: &btv_schema::DeviceConfig,
+    backup_path: &str,
+) -> Result<()> {
+    let trimmed = backup_path.trim();
+    if !trimmed.starts_with("/var/backups/btv/pre_")
+        || !trimmed.ends_with(".tar.gz")
+        || trimmed.contains("..")
+        || trimmed.contains('\'')
+    {
+        bail!("Refusing invalid backup path for rollback: '{trimmed}'");
+    }
+    let inner = format!(
+        "tar -xzf '{trimmed}' -C / && sysctl -p /etc/sysctl.conf >/dev/null 2>&1 || true; [ -x /etc/init.d/btv-performance ] && /etc/init.d/btv-performance restart >/dev/null 2>&1 || true; [ -x /etc/init.d/btv-ir-remote ] && /etc/init.d/btv-ir-remote restart >/dev/null 2>&1 || true; sync"
+    );
+    let cmd = if cfg.user == "root" {
+        inner
+    } else {
+        let pw = cfg.ssh_password.replace('\'', "'\\''");
+        format!("printf '%s\\n' '{pw}' | sudo -S sh -c '{}'", inner.replace('\'', "'\\''"))
+    };
+    let out = run_ssh_command(host, cfg, &cmd)?;
+    if !out.status.success() {
+        bail!("Rollback failed: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    Ok(())
+}
+
+pub fn run_ota_with_options(
     ctx: &mut AppContext,
     host_opt: Option<&str>,
     dry_run: bool,
     out_opt: Option<&Path>,
-) -> Result<()> {
-    let payload = build_ota_tar_gz(ctx)?;
+    opts: &OtaOptions,
+    quiet: bool,
+) -> Result<OtaRunResult> {
+    let (payload, manifest) = build_ota_tar_gz_with_manifest(ctx, opts)?;
     if dry_run {
         let out_path = out_opt
             .map(PathBuf::from)
@@ -332,12 +627,19 @@ pub fn run_ota(
             fs::create_dir_all(parent)?;
         }
         fs::write(&out_path, &payload)?;
-        println!(
-            "[ota-dry-run] Pacote OTA gerado ({} bytes) em '{}'",
-            payload.len(),
-            out_path.display()
-        );
-        return Ok(());
+        if !quiet {
+            println!(
+                "[ota-dry-run] Pacote OTA gerado ({} bytes, manifest={}) em '{}'",
+                payload.len(),
+                &manifest.manifest_sha256[..12],
+                out_path.display()
+            );
+        }
+        return Ok(OtaRunResult {
+            host: String::new(),
+            backup_path: None,
+            stdout: String::new(),
+        });
     }
 
     let target_ip = match host_opt {
@@ -351,12 +653,14 @@ pub fn run_ota(
         }
     };
 
-    println!(
-        "[ota] Enviando pacote OTA ({} bytes) para {}@{}...",
-        payload.len(),
-        ctx.config.device.user,
-        target_ip
-    );
+    if !quiet {
+        println!(
+            "[ota] Enviando pacote OTA ({} bytes) para {}@{}...",
+            payload.len(),
+            ctx.config.device.user,
+            target_ip
+        );
+    }
 
     let remote_exec = if ctx.config.device.user == "root" {
         "cat > /tmp/btv_ota_payload.tar.gz && rm -rf /tmp/btv_ota && mkdir -p /tmp/btv_ota && tar -xzf /tmp/btv_ota_payload.tar.gz -C /tmp/btv_ota && rm -f /tmp/btv_ota_payload.tar.gz && sh /tmp/btv_ota/apply_ota.sh".to_string()
@@ -368,23 +672,45 @@ pub fn run_ota(
     };
 
     let output = stream_bytes_ssh(&target_ip, &ctx.config.device, &payload, &remote_exec)?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    println!("{stdout}");
-    if !stderr.trim().is_empty() {
-        eprintln!("{stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    if !quiet {
+        println!("{stdout}");
+        if !stderr.trim().is_empty() {
+            eprintln!("{stderr}");
+        }
     }
 
     if !stdout.contains("OTA_COMMIT_SUCCESS") {
         bail!("OTA did not reach [OTA_COMMIT_SUCCESS] (exit status: {})", output.status);
     }
 
-    ctx.state.last_discovered_ip = target_ip;
+    let backup_path = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("[OTA_BACKUP_PATH] "))
+        .map(|s| s.trim().to_string());
+
+    ctx.state.last_discovered_ip = target_ip.clone();
     ctx.state.last_ota_at = Utc::now().to_rfc3339();
     ctx.state.last_board = ctx.board.id.clone();
+    ctx.state.last_manifest_sha256 = manifest.manifest_sha256;
     ctx.save_state()?;
-    println!("[ota] OTA aplicado e confirmado com sucesso!");
-    Ok(())
+    if !quiet {
+        println!("[ota] OTA aplicado e confirmado com sucesso!");
+    }
+    Ok(OtaRunResult {
+        host: target_ip,
+        backup_path,
+        stdout,
+    })
 }
 
-use std::path::PathBuf;
+pub fn run_ota(
+    ctx: &mut AppContext,
+    host_opt: Option<&str>,
+    dry_run: bool,
+    out_opt: Option<&Path>,
+) -> Result<()> {
+    let _ = run_ota_with_options(ctx, host_opt, dry_run, out_opt, &OtaOptions::default(), false)?;
+    Ok(())
+}

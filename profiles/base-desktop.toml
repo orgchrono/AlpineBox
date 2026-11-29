@@ -118,6 +118,6 @@ debian_optional = [
 [openrc]
 sysinit = ["udev", "udev-trigger", "udev-settle", "swclock"]
 boot = ["modules", "dbus", "networking", "btv-performance"]
-default = ["sshd", "chronyd", "networkmanager", "dhcpcd", "bluetooth", "btv-ir-remote"]
+default = ["sshd", "chronyd", "networkmanager", "bluetooth", "btv-ir-remote"]
 
 hub_links = []

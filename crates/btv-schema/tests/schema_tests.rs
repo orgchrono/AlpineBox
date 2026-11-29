@@ -135,6 +135,12 @@ fn renders_runtime_configs_overlay_and_schemas() {
     assert!(env_txt.contains("BTV_HOSTNAME=\"box\""));
     assert!(env_txt.contains("BTV_BROWSER=\"firefox-esr\""));
     assert!(env_txt.contains("BTV_ZRAM_SIZE_MB=\"384\""));
+    assert!(env_txt.contains("BTV_AUDIO_OUTPUT=\"hdmi\""));
+    assert!(env_txt.contains("BTV_ALLOW_DESTRUCTIVE_MASKROM=\"0\""));
+
+    let asound = plan.render_asound_conf();
+    assert!(asound.contains("CARD=HDMI"));
+    assert!(asound.contains("card HDMI"));
 
     let leds_txt = plan.render_leds_conf();
     assert!(leds_txt.contains("[led.power_ok]"));

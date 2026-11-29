@@ -55,6 +55,7 @@ struct RemoteTestSpec {
     user: String,
     hostname: String,
     web_hub_port: u16,
+    audio_output: String,
     suite: String,
     protected_gpios: Vec<String>,
     expected_led_states: Vec<String>,
@@ -193,6 +194,48 @@ def check_clock_valid():
     lt = time.gmtime()
     ok = lt.tm_year >= 2026
     return ok, time.strftime("%Y-%m-%dT%H:%M:%SZ", lt)
+
+
+def check_asound_default():
+    path = "/etc/asound.conf"
+    card = SPEC.get("audio_output", "HDMI")
+    if not os.path.exists(path):
+        return False, "missing /etc/asound.conf"
+    raw = read_text(path)
+    ok = f"CARD={{card}}" in raw and f"card {{card}}" in raw
+    return ok, f"asound={{card}} found={{ok}}"
+
+
+def check_etc_btv_ownership():
+    bad = []
+    for p in ("/etc/btv/leds.conf", "/etc/btv/runtime.env", "/usr/local/bin/btv-led-ctl"):
+        if not os.path.exists(p):
+            bad.append(f"{{p}}:missing")
+            continue
+        st = os.stat(p)
+        if st.st_uid != 0 or st.st_gid != 0:
+            bad.append(f"{{p}}:uid={{st.st_uid}},gid={{st.st_gid}}")
+    return len(bad) == 0, ("root:root ok" if not bad else "; ".join(bad))
+
+
+def check_ota_tmp_clean():
+    leftovers = [p for p in ("/tmp/btv_ota", "/run/btv-ota.lock") if os.path.exists(p)]
+    return len(leftovers) == 0, ("clean" if not leftovers else "leftover=" + ",".join(leftovers))
+
+
+def check_eth0_no_apipa_conflict():
+    res = run_cmd(["ip", "-4", "-o", "addr", "show", "dev", "eth0"])
+    addrs = []
+    for ln in res.stdout.splitlines():
+        parts = ln.split()
+        if "inet" in parts:
+            idx = parts.index("inet")
+            if idx + 1 < len(parts):
+                addrs.append(parts[idx + 1])
+    has_lan = any(not a.startswith("169.254.") and not a.startswith("127.") for a in addrs)
+    has_apipa = any(a.startswith("169.254.") for a in addrs)
+    ok = not (has_lan and has_apipa)
+    return ok, ", ".join(addrs) if addrs else "no ipv4"
 
 
 def check_xwrapper_readable():
@@ -401,6 +444,10 @@ SUITES = {{
         ("kernel_memory", check_kernel_memory),
         ("openrc_clean", check_openrc_clean),
         ("clock_valid", check_clock_valid),
+        ("asound_default", check_asound_default),
+        ("etc_btv_ownership", check_etc_btv_ownership),
+        ("ota_tmp_clean", check_ota_tmp_clean),
+        ("eth0_no_apipa_conflict", check_eth0_no_apipa_conflict),
     ],
     "desktop": [
         ("xwrapper_readable", check_xwrapper_readable),
@@ -440,6 +487,17 @@ pub fn run_ssh_tests(
     json_out: bool,
     out_opt: Option<&Path>,
 ) -> Result<SshTestReport> {
+    run_ssh_tests_with_options(ctx, host_opt, suite, json_out, out_opt, false)
+}
+
+pub fn run_ssh_tests_with_options(
+    ctx: &mut AppContext,
+    host_opt: Option<&str>,
+    suite: TestSuiteKind,
+    json_out: bool,
+    out_opt: Option<&Path>,
+    quiet: bool,
+) -> Result<SshTestReport> {
     let target_ip = match host_opt {
         Some(h) if !h.trim().is_empty() => h.trim().to_string(),
         _ => discover_box(ctx, None)?
@@ -450,6 +508,7 @@ pub fn run_ssh_tests(
         user: ctx.config.device.user.clone(),
         hostname: ctx.config.device.hostname.clone(),
         web_hub_port: ctx.config.desktop.web_hub_port,
+        audio_output: ctx.config.desktop.audio_output.alsa_card().to_string(),
         suite: suite.as_str().to_string(),
         protected_gpios: ctx
             .board
@@ -476,7 +535,7 @@ pub fn run_ssh_tests(
         )
     };
 
-    if !json_out {
+    if !json_out && !quiet {
         println!(
             "[test] Executando suite '{}' em {}@{}...",
             suite.as_str(),
@@ -529,29 +588,35 @@ pub fn run_ssh_tests(
     };
     fs::write(&report_path, serde_json::to_string_pretty(&report)?)?;
 
-    if json_out {
-        println!("{}", serde_json::to_string_pretty(&report)?);
-    } else {
-        for c in &report.checks {
-            let tag = if c.passed { "PASS" } else { "FAIL" };
+    if !quiet {
+        if json_out {
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        } else {
+            for c in &report.checks {
+                let tag = if c.passed { "PASS" } else { "FAIL" };
+                println!(
+                    "  [{tag}] {:8} | {:26} | {:4}ms | {}",
+                    c.suite, c.name, c.duration_ms, c.detail
+                );
+            }
             println!(
-                "  [{tag}] {:8} | {:26} | {:4}ms | {}",
-                c.suite, c.name, c.duration_ms, c.detail
+                "[test] Resumo: {} passou, {} falhou. Relatorio: '{}'",
+                report.passed,
+                report.failed,
+                report_path.display()
             );
         }
-        println!(
-            "[test] Resumo: {} passou, {} falhou. Relatorio: '{}'",
-            report.passed,
-            report.failed,
-            report_path.display()
-        );
     }
+
+    ctx.state.last_discovered_ip = target_ip;
+    ctx.state.last_test_passed = report.passed;
+    ctx.state.last_test_failed = report.failed;
+    ctx.state.last_test_at = report.timestamp.clone();
+    let _ = ctx.save_state();
 
     if report.failed > 0 {
         bail!("{} SSH test check(s) failed (see '{}')", report.failed, report_path.display());
     }
 
-    ctx.state.last_discovered_ip = target_ip;
-    let _ = ctx.save_state();
     Ok(report)
 }

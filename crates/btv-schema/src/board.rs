@@ -95,6 +95,8 @@ pub struct ButtonSpec {
     pub short_press_action: String,
     pub long_press_action: String,
     pub maskrom_hold_sec: u32,
+    #[serde(default)]
+    pub allow_destructive_maskrom: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

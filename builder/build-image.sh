@@ -5,7 +5,7 @@ PLAN_FILE=""
 STAGE_DIR=""
 TARGET="fusion"
 BASE_IMG=""
-OUT_IMG=".btv/out/alpinebtv-rockchip-rk322x.img"
+OUT_IMG=".btv/out/alpinebox-rockchip-rk322x.img"
 ROOTFS_DIR="${HOME:-/root}/pmb_work/chroot_rootfs_rockchip-rk322x"
 PMOS_IMG="${HOME:-/root}/pmb_export/rockchip-rk322x.img"
 

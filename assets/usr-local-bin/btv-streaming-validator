@@ -2,7 +2,7 @@
 [ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
 
 YEAR=$(date +%Y 2>/dev/null || echo 1970)
-if [ "$YEAR" -lt 2025 ]; then
+if [ "$YEAR" -lt 2026 ]; then
     ntpd -d -q -n -p pool.ntp.org 2>/dev/null || chronyc makestep 2>/dev/null || true
 fi
 

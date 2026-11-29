@@ -54,10 +54,14 @@ AlpineBox/
    btv validate
    btv schema export
    ```
-4. Aplique as correções diretamente na Box ligada na rede via SSH (inclusive navegador, LEDs, `su-exec`, `dbus-run-session` e OpenRC):
+4. Execute a pipeline sequencial determinística na Box via SSH (Preflight -> Stage & Manifest SHA-256 -> Plan Diff -> Backup Snapshot -> Apply -> Verify Gate -> Commit/Rollback):
    ```sh
-   btv discover
-   btv ota
+   btv tui                            # Abre o dashboard TUI interativo (tambem via `btv` sem argumentos)
+   btv discover                       # Descobre IP/MAC da TV Box na rede
+   btv deploy --plan                  # Mostra diff real contra o manifest na Box sem alterar nada
+   btv deploy                         # Pipeline completa com backup, Verify Gate e rollback automatico
+   btv deploy --skip-packages         # Deploy relampago (~3s) quando apenas configs/scripts mudaram
+   btv ota                            # Aplica apenas o pacote OTA diretamente
    ```
 5. Outros comandos úteis:
    ```sh

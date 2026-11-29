@@ -81,9 +81,9 @@ fn sync_led_script_and_conf(ctx: &AppContext, host: &str) -> Result<()> {
     let pw = ctx.config.device.ssh_password.replace('\'', "'\\''");
 
     let push_script = if ctx.config.device.user == "root" {
-        "mkdir -p /usr/local/bin /etc/btv && cat > /usr/local/bin/btv-led-ctl && chmod 755 /usr/local/bin/btv-led-ctl".to_string()
+        "mkdir -p /usr/local/bin /etc/btv && cat > /usr/local/bin/btv-led-ctl && chown root:root /usr/local/bin/btv-led-ctl && chmod 755 /usr/local/bin/btv-led-ctl".to_string()
     } else {
-        format!("cat > /tmp/btv-led-ctl.new && printf '%s\\n' '{pw}' | sudo -S sh -c 'mkdir -p /usr/local/bin /etc/btv && mv -f /tmp/btv-led-ctl.new /usr/local/bin/btv-led-ctl && chmod 755 /usr/local/bin/btv-led-ctl'")
+        format!("cat > /tmp/btv-led-ctl.new && printf '%s\\n' '{pw}' | sudo -S sh -c 'mkdir -p /usr/local/bin /etc/btv && mv -f /tmp/btv-led-ctl.new /usr/local/bin/btv-led-ctl && chown root:root /usr/local/bin/btv-led-ctl && chmod 755 /usr/local/bin/btv-led-ctl'")
     };
     let out1 = stream_bytes_ssh(host, &ctx.config.device, &script, &push_script)?;
     if !out1.status.success() {
@@ -91,9 +91,9 @@ fn sync_led_script_and_conf(ctx: &AppContext, host: &str) -> Result<()> {
     }
 
     let push_conf = if ctx.config.device.user == "root" {
-        "cat > /etc/btv/leds.conf".to_string()
+        "cat > /etc/btv/leds.conf && chown root:root /etc/btv/leds.conf && chmod 644 /etc/btv/leds.conf".to_string()
     } else {
-        format!("cat > /tmp/btv-leds.conf.new && printf '%s\\n' '{pw}' | sudo -S mv -f /tmp/btv-leds.conf.new /etc/btv/leds.conf")
+        format!("cat > /tmp/btv-leds.conf.new && printf '%s\\n' '{pw}' | sudo -S sh -c 'mv -f /tmp/btv-leds.conf.new /etc/btv/leds.conf && chown root:root /etc/btv/leds.conf && chmod 644 /etc/btv/leds.conf'")
     };
     let out2 = stream_bytes_ssh(host, &ctx.config.device, leds_conf.as_bytes(), &push_conf)?;
     if !out2.status.success() {

@@ -56,11 +56,7 @@ fn to_wsl_path(p: &Path) -> String {
     }
 }
 
-pub fn verify_sha256_if_configured(path: &Path, expected_hex: &str) -> Result<()> {
-    let expected = expected_hex.trim().to_ascii_lowercase();
-    if expected.is_empty() {
-        return Ok(());
-    }
+pub fn compute_sha256(path: &Path) -> Result<String> {
     let mut f = File::open(path)
         .with_context(|| format!("Failed to open '{}' for SHA-256 check", path.display()))?;
     let mut hasher = Sha256::new();
@@ -72,7 +68,15 @@ pub fn verify_sha256_if_configured(path: &Path, expected_hex: &str) -> Result<()
         }
         hasher.update(&buf[..n]);
     }
-    let actual = hex::encode(hasher.finalize());
+    Ok(hex::encode(hasher.finalize()))
+}
+
+pub fn verify_sha256_if_configured(path: &Path, expected_hex: &str) -> Result<()> {
+    let expected = expected_hex.trim().to_ascii_lowercase();
+    if expected.is_empty() {
+        return Ok(());
+    }
+    let actual = compute_sha256(path)?;
     if actual != expected {
         bail!(
             "SHA-256 mismatch for '{}': expected {expected}, got {actual}",
@@ -115,6 +119,7 @@ pub fn run_build(
         other => other,
     };
 
+    let out_rel = ".btv/out/alpinebox-rockchip-rk322x.img";
     match effective_runner {
         RunnerKind::Native => {
             if !cfg!(target_os = "linux") {
@@ -128,13 +133,23 @@ pub fn run_build(
                 .arg("--stage")
                 .arg(&stage_dir)
                 .arg("--target")
-                .arg(target.as_str());
+                .arg(target.as_str())
+                .arg("--out")
+                .arg(out_rel);
             if let Some(img) = base_image {
                 cmd.arg("--base-image").arg(img);
             }
             let status = cmd.status().context("Failed to execute builder/build-image.sh")?;
             if !status.success() {
                 bail!("build-image.sh failed with {status}");
+            }
+            let check_st = Command::new("bash")
+                .arg(ctx.root.join("builder/check-image.sh"))
+                .arg(ctx.root.join(out_rel))
+                .status()
+                .context("Failed to execute builder/check-image.sh")?;
+            if !check_st.success() {
+                bail!("check-image.sh failed with {check_st}");
             }
         }
         RunnerKind::Wsl => {
@@ -145,7 +160,7 @@ pub fn run_build(
                 None => String::new(),
             };
             let wsl_cmd = format!(
-                "cd '{root_wsl}' && sudo bash builder/build-image.sh --plan '{stage_wsl}/build-plan.json' --stage '{stage_wsl}' --target '{}'{}",
+                "cd '{root_wsl}' && sudo bash builder/build-image.sh --plan '{stage_wsl}/build-plan.json' --stage '{stage_wsl}' --target '{}' --out '{out_rel}'{} && sudo bash builder/check-image.sh '{out_rel}'",
                 target.as_str(),
                 base_arg
             );
@@ -159,7 +174,7 @@ pub fn run_build(
             }
         }
         RunnerKind::Docker => {
-            let img_tag = "alpinebtv-builder:latest";
+            let img_tag = "alpinebox-builder:latest";
             let has_img = Command::new("docker")
                 .args(["image", "inspect", img_tag])
                 .output()
@@ -177,7 +192,16 @@ pub fn run_build(
                 }
             }
             let vol = format!("{}:/workspace", ctx.root.display());
-            let mut args = vec![
+            let mut build_cmd = format!(
+                "bash builder/build-image.sh --plan .btv/stage/build-plan.json --stage .btv/stage --target {} --out {out_rel}",
+                target.as_str()
+            );
+            if let Some(img) = base_image {
+                let p = img.to_string_lossy().replace('\\', "/");
+                build_cmd.push_str(&format!(" --base-image '{p}'"));
+            }
+            build_cmd.push_str(&format!(" && bash builder/check-image.sh {out_rel}"));
+            let args = vec![
                 "run".to_string(),
                 "--rm".to_string(),
                 "--privileged".to_string(),
@@ -187,18 +211,9 @@ pub fn run_build(
                 "/workspace".to_string(),
                 img_tag.to_string(),
                 "bash".to_string(),
-                "builder/build-image.sh".to_string(),
-                "--plan".to_string(),
-                ".btv/stage/build-plan.json".to_string(),
-                "--stage".to_string(),
-                ".btv/stage".to_string(),
-                "--target".to_string(),
-                target.as_str().to_string(),
+                "-c".to_string(),
+                build_cmd,
             ];
-            if let Some(img) = base_image {
-                args.push("--base-image".to_string());
-                args.push(img.to_string_lossy().replace('\\', "/"));
-            }
             let st = Command::new("docker").args(&args).status()?;
             if !st.success() {
                 bail!("Docker build failed with {st}");
@@ -206,11 +221,19 @@ pub fn run_build(
         }
         RunnerKind::Auto => unreachable!(),
     }
+
+    let out_img = ctx.root.join(out_rel);
+    if out_img.is_file() {
+        let digest = compute_sha256(&out_img)?;
+        let sha_path = ctx.root.join(format!("{out_rel}.sha256"));
+        std::fs::write(&sha_path, format!("{digest}  alpinebox-rockchip-rk322x.img\n"))?;
+        println!("[build] Checksum SHA-256 gravado em '{}'", sha_path.display());
+    }
     Ok(())
 }
 
 pub fn run_flash(ctx: &AppContext, image_opt: Option<&Path>) -> Result<()> {
-    let default_img = ctx.root.join(".btv/out/alpinebtv-rockchip-rk322x.img");
+    let default_img = ctx.root.join(".btv/out/alpinebox-rockchip-rk322x.img");
     let image = image_opt.unwrap_or(&default_img);
     if !image.is_file() {
         bail!(

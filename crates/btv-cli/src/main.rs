@@ -1,9 +1,9 @@
 use std::env;
+use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
-use inquire::Select;
+use clap::{CommandFactory, Parser, Subcommand};
 
 use btv_cli::builder_cmd::{run_build, run_flash, BuildTarget, RunnerKind};
 use btv_cli::context::AppContext;
@@ -12,14 +12,16 @@ use btv_cli::dtb::extract_dtbs_from_image;
 use btv_cli::leds::{handle_leds, LedsAction};
 use btv_cli::logs::capture_logs;
 use btv_cli::ota::run_ota;
+use btv_cli::pipeline::{run_pipeline, PipelineOptions, PipelineStage};
 use btv_cli::ssh::{resolve_ssh_target, run_interactive_ssh};
 use btv_cli::stage::render_to_dir;
 use btv_cli::test_suite::{run_ssh_tests, TestSuiteKind};
+use btv_cli::tui::run_tui;
 use btv_cli::uart::run_uart_monitor;
 use btv_schema::export_json_schemas;
 
 #[derive(Debug, Parser)]
-#[command(name = "btv", version, about = "AlpineBTV — CLI multiplataforma SSOT para TV Box RK322x / BTV E9")]
+#[command(name = "btv", version, about = "AlpineBox — CLI multiplataforma SSOT para TV Box RK322x / BTV E9")]
 pub struct Cli {
     /// Diretorio raiz do repositorio (boards/, profiles/, assets/)
     #[arg(long, global = true)]
@@ -39,6 +41,8 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
+    /// Abre dashboard TUI interativo (ratatui)
+    Tui,
     /// Valida btv.toml, placa, perfis OpenRC e manifesto de fontes
     Validate,
     /// Operacoes sobre JSON Schemas SSOT
@@ -55,6 +59,28 @@ pub enum Commands {
     Discover {
         #[arg(long)]
         subnet: Option<String>,
+    },
+    /// Executa pipeline sequencial deterministica (Preflight -> Stage -> Plan -> Snapshot -> Apply -> Verify -> Commit)
+    #[command(visible_alias = "pipeline")]
+    Deploy {
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long, visible_alias = "dry-run")]
+        plan: bool,
+        #[arg(long)]
+        skip_packages: bool,
+        #[arg(long)]
+        skip_tests: bool,
+        #[arg(long)]
+        no_rollback: bool,
+        #[arg(long)]
+        force_x_restart: bool,
+        #[arg(long, value_enum, default_value_t = TestSuiteKind::All)]
+        suite: TestSuiteKind,
+        #[arg(long, value_enum, default_value_t = PipelineStage::Preflight)]
+        from: PipelineStage,
+        #[arg(long, value_enum, default_value_t = PipelineStage::Commit)]
+        to: PipelineStage,
     },
     /// Envia e aplica atualizacao OTA completa via SSH em conexao unica
     Ota {
@@ -133,118 +159,6 @@ pub enum SchemaAction {
     },
 }
 
-fn run_interactive_menu(root_opt: Option<&PathBuf>, config_opt: Option<&PathBuf>) -> Result<()> {
-    let mut ctx = AppContext::load(root_opt.map(|p| p.as_path()), config_opt.map(|p| p.as_path()))?;
-    loop {
-        let state_ip = if ctx.state.last_discovered_ip.is_empty() {
-            "(nao descoberto)".to_string()
-        } else {
-            ctx.state.last_discovered_ip.clone()
-        };
-        println!(
-            "\n=== AlpineBTV v{} | Placa: {} | IP: {} ===",
-            env!("CARGO_PKG_VERSION"),
-            ctx.board.id,
-            state_ip
-        );
-        let options = vec![
-            "1. Descobrir Box na rede (Sherlock SSH)",
-            "2. Aplicar OTA completo via SSH (corrige navegador, LEDs, OpenRC)",
-            "3. Capturar logs e diagnostico da Box",
-            "4. Abrir terminal SSH na Box",
-            "5. Central de LEDs (Status / Probe seguro / Gerar DTS)",
-            "6. Monitor Serial UART",
-            "7. Extrair DTB de imagem Android/eMMC",
-            "8. Validar SSOT & Exportar JSON Schemas",
-            "9. Montar imagem Linux (Build)",
-            "T. Executar suite de testes automatizados SSH (btv test)",
-            "0. Sair",
-        ];
-        let choice = Select::new("Escolha uma acao:", options).prompt()?;
-        match choice.chars().next() {
-            Some('1') => {
-                let _ = discover_box(&mut ctx, None)?;
-            }
-            Some('2') => {
-                if let Err(e) = run_ota(&mut ctx, None, false, None) {
-                    eprintln!("[erro] {e}");
-                }
-            }
-            Some('3') => {
-                if let Err(e) = capture_logs(&mut ctx, None, None) {
-                    eprintln!("[erro] {e}");
-                }
-            }
-            Some('4') => {
-                let ip = resolve_ssh_target(None, &ctx.config.device, &ctx.state.last_discovered_ip);
-                if let Err(e) = run_interactive_ssh(&ip, &ctx.config.device, None) {
-                    eprintln!("[erro] {e}");
-                }
-            }
-            Some('5') => {
-                let led_opts = vec![
-                    "Status dos LEDs na Box",
-                    "Inspecionar pinos livres (Poda pinmux)",
-                    "Calibrador Tri-State deterministico (5+ cores)",
-                    "Ciclo de teste visual (test-cycle)",
-                    "Probe legado seguro (GPIO ioctl)",
-                    "Gerar btv-leds-overlay.dts local",
-                ];
-                let lc = Select::new("LEDs:", led_opts).prompt()?;
-                let act = if lc.starts_with("Status") {
-                    LedsAction::Status { host: None }
-                } else if lc.starts_with("Inspecionar") {
-                    LedsAction::Inspect { host: None, json: false }
-                } else if lc.starts_with("Calibrador") {
-                    LedsAction::Calibrate { host: None, all_free: false }
-                } else if lc.starts_with("Ciclo") {
-                    LedsAction::TestCycle { host: None, delay: 1.5 }
-                } else if lc.starts_with("Probe") {
-                    LedsAction::Probe { host: None }
-                } else {
-                    LedsAction::GenDts { out: None }
-                };
-                if let Err(e) = handle_leds(&mut ctx, act) {
-                    eprintln!("[erro] {e}");
-                }
-            }
-            Some('6') => {
-                if let Err(e) = run_uart_monitor(&ctx, None, 115200) {
-                    eprintln!("[erro] {e}");
-                }
-            }
-            Some('7') => {
-                let img = inquire::Text::new("Caminho da imagem (.img):").prompt()?;
-                let out_dir = ctx.root.join(".btv/extracted_dtb");
-                match extract_dtbs_from_image(PathBuf::from(img).as_path(), &out_dir, 16) {
-                    Ok((dtbs, rep)) => println!(
-                        "[extract-dtb] {} DTBs extraidos. Relatorio: {}",
-                        dtbs.len(),
-                        rep.display()
-                    ),
-                    Err(e) => eprintln!("[erro] {e}"),
-                }
-            }
-            Some('8') => {
-                let written = export_json_schemas(&ctx.root.join("schemas"))?;
-                println!("[validate] Config, board e {} perfis validos! Schemas: {}", ctx.profiles.len(), written.len());
-            }
-            Some('9') => {
-                if let Err(e) = run_build(&ctx, BuildTarget::Fusion, RunnerKind::Auto, None) {
-                    eprintln!("[erro] {e}");
-                }
-            }
-            Some('T') => {
-                if let Err(e) = run_ssh_tests(&mut ctx, None, TestSuiteKind::All, false, None) {
-                    eprintln!("[erro] {e}");
-                }
-            }
-            _ => break,
-        }
-    }
-    Ok(())
-}
-
 fn main() -> Result<()> {
     if env::var("BTV_ASKPASS_ACTIVE").as_deref() == Ok("1") {
         if let Ok(secret) = env::var("BTV_ASKPASS_SECRET") {
@@ -266,10 +180,23 @@ fn main() -> Result<()> {
     let cfg_opt = cli.config.as_deref();
 
     let Some(cmd) = cli.command else {
-        return run_interactive_menu(cli.root.as_ref(), cli.config.as_ref());
+        if !std::io::stdout().is_terminal() {
+            Cli::command().print_help()?;
+            println!();
+            return Ok(());
+        }
+        return run_tui(root_opt, cfg_opt);
     };
 
     match cmd {
+        Commands::Tui => {
+            if !std::io::stdout().is_terminal() {
+                Cli::command().print_help()?;
+                println!();
+                return Ok(());
+            }
+            run_tui(root_opt, cfg_opt)?;
+        }
         Commands::Validate => {
             let ctx = AppContext::load(root_opt, cfg_opt)?;
             println!(
@@ -305,6 +232,31 @@ fn main() -> Result<()> {
         Commands::Discover { subnet } => {
             let mut ctx = AppContext::load(root_opt, cfg_opt)?;
             let _ = discover_box(&mut ctx, subnet.as_deref())?;
+        }
+        Commands::Deploy {
+            host,
+            plan,
+            skip_packages,
+            skip_tests,
+            no_rollback,
+            force_x_restart,
+            suite,
+            from,
+            to,
+        } => {
+            let mut ctx = AppContext::load(root_opt, cfg_opt)?;
+            let opts = PipelineOptions {
+                host,
+                plan_only: plan,
+                skip_packages,
+                skip_tests,
+                no_rollback,
+                force_x_restart,
+                suite,
+                from,
+                to,
+            };
+            let _ = run_pipeline(&mut ctx, &opts)?;
         }
         Commands::Ota { host, dry_run, out } => {
             let mut ctx = AppContext::load(root_opt, cfg_opt)?;
@@ -373,4 +325,3 @@ mod tests {
         Cli::command().debug_assert();
     }
 }
-

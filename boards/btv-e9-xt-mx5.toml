@@ -42,6 +42,7 @@ saradc_threshold = 120
 short_press_action = "restart_desktop"
 long_press_action = "enter_usb_loader"
 maskrom_hold_sec = 5
+allow_destructive_maskrom = false
 
 [ir]
 keymap = "btv_e9.toml"

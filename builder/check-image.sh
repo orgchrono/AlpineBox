@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-IMG_PATH="${1:-.btv/out/alpinebtv-rockchip-rk322x.img}"
+IMG_PATH="${1:-.btv/out/alpinebox-rockchip-rk322x.img}"
 if [ ! -f "$IMG_PATH" ]; then
     echo "[check] ERRO: imagem nao encontrada: $IMG_PATH" >&2
     exit 1

@@ -29,6 +29,8 @@ theme = "Nura-CyberDark"
 browser = "firefox-esr"
 # "fbdev" (compatível) ou "modesetting" (KMS + lima experimental)
 xorg_driver = "fbdev"
+# Saída ALSA padrão: "hdmi" (CARD=HDMI) | "analog" | "spdif"
+audio_output = "hdmi"
 web_hub_port = 8080
 keymap_console = "br-abnt2"
 keymap_x11 = "br"

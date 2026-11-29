@@ -164,6 +164,10 @@
         "short_press_action"
       ],
       "properties": {
+        "allow_destructive_maskrom": {
+          "default": false,
+          "type": "boolean"
+        },
         "enabled": {
           "type": "boolean"
         },

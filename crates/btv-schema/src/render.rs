@@ -118,6 +118,7 @@ BTV_KEYMAP_X11=\"{}\"\n\
 BTV_THEME=\"{}\"\n\
 BTV_BROWSER=\"{}\"\n\
 BTV_XORG_DRIVER=\"{}\"\n\
+BTV_AUDIO_OUTPUT=\"{}\"\n\
 BTV_WEB_HUB_PORT=\"{}\"\n\
 BTV_WEB_HUB_LINKS=\"{}\"\n\
 BTV_ZRAM_SIZE_MB=\"{}\"\n\
@@ -126,6 +127,7 @@ BTV_SWAPPINESS=\"{}\"\n\
 BTV_BLACKLIST_MODULES=\"{}\"\n\
 BTV_SARADC_THRESHOLD=\"{}\"\n\
 BTV_MASKROM_HOLD_SEC=\"{}\"\n\
+BTV_ALLOW_DESTRUCTIVE_MASKROM=\"{}\"\n\
 BTV_POWER_SCANCODES=\"{}\"\n",
             self.board.id,
             self.config.device.hostname,
@@ -136,6 +138,7 @@ BTV_POWER_SCANCODES=\"{}\"\n",
             self.config.desktop.theme,
             self.config.desktop.browser,
             self.xorg_driver.as_str(),
+            self.config.desktop.audio_output.as_str(),
             self.config.desktop.web_hub_port,
             links_str,
             self.zram_mb,
@@ -144,6 +147,7 @@ BTV_POWER_SCANCODES=\"{}\"\n",
             mods.join(" "),
             self.board.buttons.saradc_threshold,
             self.board.buttons.maskrom_hold_sec,
+            if self.board.buttons.allow_destructive_maskrom { "1" } else { "0" },
             power_codes.join(","),
         )
     }
@@ -213,6 +217,21 @@ BTV_POWER_SCANCODES=\"{}\"\n",
         out
     }
 
+    pub fn render_asound_conf(&self) -> String {
+        let card = self.config.desktop.audio_output.alsa_card();
+        format!(
+            "# Gerado automaticamente pelo AlpineBox btv-schema (SSOT)\n\
+pcm.!default {{\n\
+    type plug\n\
+    slave.pcm \"hw:CARD={card},DEV=0\"\n\
+}}\n\
+ctl.!default {{\n\
+    type hw\n\
+    card {card}\n\
+}}\n"
+        )
+    }
+
     pub fn render_sysctl_conf(&self) -> String {
         format!(
             "vm.swappiness={}\nvm.page-cluster=0\nvm.vfs_cache_pressure=100\nvm.dirty_background_ratio=3\nvm.dirty_ratio=8\nvm.min_free_kbytes=16384\nvm.oom_kill_allocating_task=0\n",
@@ -252,7 +271,7 @@ BTV_POWER_SCANCODES=\"{}\"\n",
             extra_uuids
         );
         format!(
-            "timeout 1\ndefault AlpineBTV\n\nlabel AlpineBTV\n\tkernel /vmlinuz\n\tfdt /{}\n\tinitrd /initramfs\n\tappend {}\n\nlabel AlpineBTV_Fallback\n\tkernel /vmlinuz\n\tfdt /{}\n\tinitrd /initramfs\n\tappend {}\n",
+            "timeout 1\ndefault AlpineBox\n\nlabel AlpineBox\n\tkernel /vmlinuz\n\tfdt /{}\n\tinitrd /initramfs\n\tappend {}\n\nlabel AlpineBox_Fallback\n\tkernel /vmlinuz\n\tfdt /{}\n\tinitrd /initramfs\n\tappend {}\n",
             self.board.boot.dtb, cmdline, self.board.boot.fallback_dtb, cmdline
         )
     }

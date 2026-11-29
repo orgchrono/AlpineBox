@@ -5,7 +5,11 @@ use std::path::{Path, PathBuf};
 
 use btv_cli::context::AppContext;
 use btv_cli::dtb::extract_dtbs_from_image;
-use btv_cli::ota::build_ota_tar_gz;
+use btv_cli::ota::{
+    build_ota_tar_gz, build_ota_tar_gz_with_manifest, compute_stage_manifest, diff_manifests,
+    OtaOptions,
+};
+use btv_cli::stage::render_to_dir;
 use btv_cli::test_suite::build_test_runner_script;
 use flate2::read::GzDecoder;
 use tar::Archive;
@@ -192,11 +196,74 @@ fn verifies_sha256_when_configured() {
 
 #[test]
 fn builds_ssh_test_runner_script_with_embedded_spec() {
-    let spec = r#"{"user":"box","hostname":"box","web_hub_port":8080,"suite":"all","protected_gpios":["gpiochip2:11"],"expected_led_states":["green","lime"]}"#;
+    let spec = r#"{"user":"box","hostname":"box","web_hub_port":8080,"audio_output":"HDMI","suite":"all","protected_gpios":["gpiochip2:11"],"expected_led_states":["green","lime"]}"#;
     let script = build_test_runner_script(spec);
     assert!(script.contains("BTV_TEST_REPORT_JSON:"));
     assert!(script.contains(&hex::encode(spec.as_bytes())));
     assert!(script.contains("check_electrical_readback"));
     assert!(script.contains("check_browser_launch"));
+    assert!(script.contains("check_asound_default"));
+}
+
+#[test]
+fn computes_manifest_diff_and_skip_packages_ota() {
+    let root = repo_root();
+    let ctx = AppContext::load(Some(&root), Some(&root.join("btv.example.toml"))).unwrap();
+
+    let stage_a = std::env::temp_dir().join("btv_manifest_test_a");
+    let _ = fs::remove_dir_all(&stage_a);
+    render_to_dir(&ctx, &stage_a).unwrap();
+    let mf_a = compute_stage_manifest(&ctx, &stage_a.join("rootfs")).unwrap();
+    assert!(mf_a.files.contains_key("/etc/asound.conf"));
+
+    // Identical manifest -> 0 added, 0 modified, x11_changed = false
+    let diff_same = diff_manifests(Some(&mf_a), &mf_a);
+    assert!(diff_same.added.is_empty());
+    assert!(diff_same.modified.is_empty());
+    assert_eq!(diff_same.unchanged, mf_a.files.len());
+    assert!(!diff_same.x11_changed);
+
+    // Non-X11 edit -> x11_changed stays false
+    let mut mf_non_x = mf_a.clone();
+    mf_non_x
+        .files
+        .insert("/etc/asound.conf".into(), "deadbeef".into());
+    let diff_audio = diff_manifests(Some(&mf_a), &mf_non_x);
+    assert_eq!(diff_audio.modified, vec!["/etc/asound.conf".to_string()]);
+    assert!(!diff_audio.x11_changed);
+
+    // X11 edit -> x11_changed flips to true
+    let mut mf_x = mf_a.clone();
+    mf_x.files
+        .insert("/home/box/.xinitrc".into(), "cafebabe".into());
+    let diff_x = diff_manifests(Some(&mf_a), &mf_x);
+    assert!(diff_x.x11_changed);
+
+    // OTA bundle with skip_packages embeds SKIP_PKGS="1" and /etc/btv/manifest.json
+    let opts = OtaOptions {
+        skip_packages: true,
+        backup: true,
+        force_x_restart: false,
+    };
+    let (payload, _mf) = build_ota_tar_gz_with_manifest(&ctx, &opts).unwrap();
+    let dec = GzDecoder::new(Cursor::new(payload));
+    let mut arch = Archive::new(dec);
+    let mut found_manifest = false;
+    let mut apply_sh = String::new();
+    for entry in arch.entries().unwrap() {
+        let mut entry = entry.unwrap();
+        let path = entry.path().unwrap().to_string_lossy().into_owned();
+        if path == "rootfs/etc/btv/manifest.json" {
+            found_manifest = true;
+        } else if path == "apply_ota.sh" {
+            use std::io::Read;
+            entry.read_to_string(&mut apply_sh).unwrap();
+        }
+    }
+    assert!(found_manifest, "Missing rootfs/etc/btv/manifest.json");
+    assert!(apply_sh.contains("SKIP_PKGS=\"1\""));
+    assert!(apply_sh.contains("DO_BACKUP=\"1\""));
+
+    let _ = fs::remove_dir_all(&stage_a);
 }
 

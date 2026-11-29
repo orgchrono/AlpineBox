@@ -4,6 +4,7 @@
 import glob
 import os
 import select
+import shutil
 import struct
 import subprocess
 import threading
@@ -36,6 +37,7 @@ def load_runtime_env():
         "BTV_USER": "box",
         "BTV_SARADC_THRESHOLD": "120",
         "BTV_MASKROM_HOLD_SEC": "5",
+        "BTV_ALLOW_DESTRUCTIVE_MASKROM": "0",
         "BTV_POWER_SCANCODES": "0x140,0x145,0x40,0x00ff40,0xfe0140,0xfb0408",
     }
     p = "/etc/btv/runtime.env"
@@ -58,6 +60,7 @@ CFG = load_runtime_env()
 BTV_USER = CFG["BTV_USER"]
 SARADC_THRESHOLD = int(CFG["BTV_SARADC_THRESHOLD"])
 MASKROM_HOLD_SEC = max(3.0, float(CFG["BTV_MASKROM_HOLD_SEC"]))
+ALLOW_DESTRUCTIVE_MASKROM = CFG.get("BTV_ALLOW_DESTRUCTIVE_MASKROM", "0").strip().lower() in ("1", "true", "yes")
 POWER_SCANCODES = set()
 for tok in CFG["BTV_POWER_SCANCODES"].split(","):
     tok = tok.strip()
@@ -91,6 +94,9 @@ def find_emmc_block_devices():
 
 
 def enter_usb_loader_mode():
+    if not ALLOW_DESTRUCTIVE_MASKROM:
+        restart_desktop_session()
+        return
     subprocess.Popen(["/usr/local/bin/btv-led-ctl", "--standby"])
     for dev in find_emmc_block_devices():
         subprocess.call(
@@ -128,7 +134,8 @@ def user_x11_env():
 
 def run_as_user(cmd):
     env = user_x11_env()
-    prefix = ["su-exec", BTV_USER] if os.path.exists("/usr/bin/su-exec") or os.path.exists("/sbin/su-exec") else []
+    su_exec_bin = shutil.which("su-exec")
+    prefix = [su_exec_bin, BTV_USER] if su_exec_bin else []
     subprocess.Popen(prefix + cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 

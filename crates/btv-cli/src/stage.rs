@@ -140,6 +140,7 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
         ctx.plan.render_modprobe_blacklist(),
     )?;
     fs::write(rootfs.join("etc/sysctl.conf"), ctx.plan.render_sysctl_conf())?;
+    fs::write(rootfs.join("etc/asound.conf"), ctx.plan.render_asound_conf())?;
     fs::write(
         rootfs.join("etc/hostname"),
         format!("{}\n", ctx.config.device.hostname),

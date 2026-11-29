@@ -93,7 +93,7 @@ pub fn resolve_repo_root(root_opt: Option<&Path>) -> Result<PathBuf> {
             return Ok(cand);
         }
     }
-    bail!("Could not locate AlpineBTV repository root (expected boards/, profiles/, assets/)");
+    bail!("Could not locate AlpineBox repository root (expected boards/, profiles/, assets/)");
 }
 
 fn is_repo_root(p: &Path) -> bool {

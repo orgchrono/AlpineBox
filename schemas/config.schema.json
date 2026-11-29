@@ -12,6 +12,7 @@
     },
     "desktop": {
       "default": {
+        "audio_output": "hdmi",
         "browser": "firefox-esr",
         "keymap_console": "br-abnt2",
         "keymap_x11": "br",
@@ -62,9 +63,25 @@
     }
   },
   "definitions": {
+    "AudioOutput": {
+      "type": "string",
+      "enum": [
+        "hdmi",
+        "analog",
+        "spdif"
+      ]
+    },
     "DesktopConfig": {
       "type": "object",
       "properties": {
+        "audio_output": {
+          "default": "hdmi",
+          "allOf": [
+            {
+              "$ref": "#/definitions/AudioOutput"
+            }
+          ]
+        },
         "browser": {
           "default": "firefox-esr",
           "type": "string"

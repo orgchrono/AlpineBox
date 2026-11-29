@@ -117,6 +117,33 @@ fn default_intensity() -> u8 {
     100
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioOutput {
+    #[default]
+    Hdmi,
+    Analog,
+    Spdif,
+}
+
+impl AudioOutput {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Hdmi => "hdmi",
+            Self::Analog => "analog",
+            Self::Spdif => "spdif",
+        }
+    }
+
+    pub fn alsa_card(self) -> &'static str {
+        match self {
+            Self::Hdmi => "HDMI",
+            Self::Analog => "analog",
+            Self::Spdif => "SPDIF",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct DesktopConfig {
     #[serde(default = "default_theme")]
@@ -125,6 +152,8 @@ pub struct DesktopConfig {
     pub browser: String,
     #[serde(default)]
     pub xorg_driver: Option<XorgDriver>,
+    #[serde(default)]
+    pub audio_output: AudioOutput,
     #[serde(default = "default_web_hub_port")]
     pub web_hub_port: u16,
     #[serde(default = "default_keymap_console")]
@@ -141,6 +170,7 @@ impl Default for DesktopConfig {
             theme: default_theme(),
             browser: default_browser(),
             xorg_driver: None,
+            audio_output: AudioOutput::default(),
             web_hub_port: default_web_hub_port(),
             keymap_console: default_keymap_console(),
             keymap_x11: default_keymap_x11(),
@@ -190,6 +220,14 @@ pub struct RuntimeState {
     pub last_ota_at: String,
     #[serde(default)]
     pub last_board: String,
+    #[serde(default)]
+    pub last_manifest_sha256: String,
+    #[serde(default)]
+    pub last_test_passed: usize,
+    #[serde(default)]
+    pub last_test_failed: usize,
+    #[serde(default)]
+    pub last_test_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
