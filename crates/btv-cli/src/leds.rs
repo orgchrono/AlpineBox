@@ -14,6 +14,7 @@ use serde::Deserialize;
 
 use crate::context::AppContext;
 use crate::discover::discover_box_with_options;
+use crate::led_vision::{run_camera_calibration, CameraCalibOptions};
 use crate::ssh::{resolve_ssh_target, run_interactive_ssh, run_ssh_command, stream_bytes_ssh};
 
 #[derive(Debug, Subcommand)]
@@ -27,6 +28,15 @@ pub enum LedsAction {
     Inspect {
         #[arg(long)]
         host: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Sondagem eletrica nao-destrutiva (HIGH/LOW -> Hi-Z -> read) para ranquear pinos com carga LED real
+    ElectricalProbe {
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        all_free: bool,
         #[arg(long)]
         json: bool,
     },
@@ -62,16 +72,22 @@ pub enum LedsAction {
         #[arg(long, default_value = "all")]
         group: String,
     },
-    /// Calibrador interativo deterministico em 4 etapas (Power/Net/All-Off + protecao eMMC/SD)
+    /// Calibrador interativo deterministico em 4 etapas (Power/Net/All-Off + busca binaria + camera HTTP)
     Calibrate {
         #[arg(long)]
         host: Option<String>,
         #[arg(long)]
         all_free: bool,
+        #[arg(long)]
+        binary: bool,
         #[arg(long, default_value = "all")]
         window: String,
         #[arg(long)]
         pins: Option<String>,
+        #[arg(long)]
+        camera: Option<String>,
+        #[arg(long, default_value_t = 350)]
+        settle_ms: u64,
         #[arg(long)]
         apply_board: bool,
         #[arg(long)]
@@ -369,8 +385,8 @@ fn validate_ident(label: &str, val: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_pins_csv(raw: &str) -> Result<String> {
-    let mut cleaned = Vec::new();
+fn parse_pins_tuples(raw: &str) -> Result<Vec<(String, u32)>> {
+    let mut parsed = Vec::new();
     for tok in raw.split(',') {
         let trimmed = tok.trim();
         if trimmed.is_empty() {
@@ -390,12 +406,74 @@ fn validate_pins_csv(raw: &str) -> Result<String> {
         if line >= 32 {
             bail!("Invalid GPIO line {line} in --pins (must be 0..31)");
         }
-        cleaned.push(format!("{chip}:{line}"));
+        parsed.push((chip.to_string(), line));
     }
-    if cleaned.is_empty() {
+    if parsed.is_empty() {
         bail!("--pins cannot be empty");
     }
-    Ok(cleaned.join(","))
+    Ok(parsed)
+}
+
+fn save_and_maybe_apply_calibration(
+    ctx: &AppContext,
+    raw_json: &str,
+    apply_board: bool,
+    out: Option<PathBuf>,
+    quiet: bool,
+    captured: &mut String,
+) -> Result<()> {
+    let trimmed = raw_json.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let save_path = match out {
+        Some(p) => p,
+        None => {
+            let ts = Local::now().format("%Y%m%d_%H%M%S");
+            ctx.root
+                .join(".btv")
+                .join(format!("led-calibration-{}-{ts}.json", ctx.board.id))
+        }
+    };
+    if let Some(parent) = save_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&save_path, format!("{trimmed}\n"))?;
+    let _ = writeln!(captured, "[leds] Calibracao salva em '{}'", save_path.display());
+    if !quiet {
+        println!("[leds] Calibracao salva em '{}'", save_path.display());
+    }
+    if apply_board {
+        let parsed: CalibrationReportPayload =
+            serde_json::from_str(trimmed).unwrap_or(CalibrationReportPayload {
+                target_window: None,
+                synthesized_states: Vec::new(),
+            });
+        if parsed.synthesized_states.is_empty() {
+            let msg = "[aviso] Calibracao sem estados sintetizados; board TOML mantido inalterado.";
+            let _ = writeln!(captured, "{msg}");
+            if !quiet {
+                println!("{msg}");
+            }
+        } else {
+            let board_toml = resolve_board_toml_path(&ctx.root.join("boards"), &ctx.board.id)?;
+            let count = apply_calibration_json_to_board_toml(
+                &board_toml,
+                &save_path,
+                &ctx.config,
+                &ctx.profiles,
+            )?;
+            let msg = format!(
+                "[leds] Gravados {count} estados [[led_states]] no SSOT '{}'",
+                board_toml.display()
+            );
+            let _ = writeln!(captured, "{msg}");
+            if !quiet {
+                println!("{msg}");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn run_privileged_ssh(host: &str, cfg: &DeviceConfig, inner: &str) -> Result<Output> {
@@ -476,6 +554,29 @@ pub fn handle_leds_capture(
             }
             if !out.status.success() {
                 bail!("LED inspect failed: {}", String::from_utf8_lossy(&out.stderr));
+            }
+        }
+        LedsAction::ElectricalProbe { host, all_free, json } => {
+            let ip = pick_host(ctx, host.as_deref(), quiet)?;
+            sync_led_script_and_conf(ctx, &ip)?;
+            let flag = if json {
+                "--electrical-probe-json"
+            } else {
+                "--electrical-probe"
+            };
+            let extra = if all_free { " --all-free" } else { "" };
+            let inner = format!("/usr/bin/python3 /usr/local/bin/btv-led-ctl {flag}{extra}");
+            let out = run_privileged_ssh(&ip, &ctx.config.device, &inner)?;
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            captured.push_str(&stdout);
+            if !quiet {
+                print!("{stdout}");
+            }
+            if !out.status.success() {
+                bail!(
+                    "LED electrical-probe failed: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
             }
         }
         LedsAction::Set {
@@ -569,8 +670,11 @@ pub fn handle_leds_capture(
         LedsAction::Calibrate {
             host,
             all_free,
+            binary,
             window,
             pins,
+            camera,
+            settle_ms,
             apply_board,
             out,
         } => {
@@ -578,82 +682,72 @@ pub fn handle_leds_capture(
             if !matches!(win_norm.as_str(), "all" | "power" | "net") {
                 bail!("Invalid --window '{window}': expected all, power, or net");
             }
-            let clean_pins = match pins.as_deref() {
-                Some(raw) => Some(validate_pins_csv(raw)?),
+            let parsed_tuples = match pins.as_deref() {
+                Some(raw) => Some(parse_pins_tuples(raw)?),
                 None => None,
             };
+            let clean_pins = parsed_tuples.as_ref().map(|v| {
+                v.iter()
+                    .map(|(c, l)| format!("{c}:{l}"))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            });
             let ip = pick_host(ctx, host.as_deref(), quiet)?;
             sync_led_script_and_conf(ctx, &ip)?;
-            let mut extra = format!(" --window {win_norm}");
-            if let Some(ref p_csv) = clean_pins {
-                extra.push_str(&format!(" --pins {p_csv}"));
-            }
-            if all_free {
-                extra.push_str(" --all-free");
-            }
-            let cmd = if ctx.config.device.user == "root" {
-                format!("/usr/bin/python3 -u /usr/local/bin/btv-led-ctl --calibrate{extra}")
-            } else {
-                format!("sudo /usr/bin/python3 -u /usr/local/bin/btv-led-ctl --calibrate{extra}")
-            };
-            run_interactive_ssh(&ip, &ctx.config.device, Some(&cmd))?;
 
-            let fetch = run_ssh_command(
-                &ip,
-                &ctx.config.device,
-                "cat /tmp/btv-led-calibration.json 2>/dev/null || true",
-            )?;
-            let raw_json = String::from_utf8_lossy(&fetch.stdout);
-            let trimmed = raw_json.trim();
-            if !trimmed.is_empty() {
-                let save_path = match out {
-                    Some(p) => p,
-                    None => {
-                        let ts = Local::now().format("%Y%m%d_%H%M%S");
-                        ctx.root
-                            .join(".btv")
-                            .join(format!("led-calibration-{}-{ts}.json", ctx.board.id))
-                    }
+            if let Some(cam_url) = camera {
+                let opts = CameraCalibOptions {
+                    host: ip,
+                    window: win_norm,
+                    explicit_pins: parsed_tuples,
+                    all_free,
+                    camera_url: cam_url,
+                    settle_ms,
                 };
-                if let Some(parent) = save_path.parent() {
-                    fs::create_dir_all(parent)?;
+                let (payload, cam_log) = run_camera_calibration(ctx, &opts, quiet)?;
+                captured.push_str(&cam_log);
+                let json_pretty = serde_json::to_string_pretty(&payload)?;
+                save_and_maybe_apply_calibration(
+                    ctx,
+                    &json_pretty,
+                    apply_board,
+                    out,
+                    quiet,
+                    &mut captured,
+                )?;
+            } else {
+                let _ = settle_ms;
+                let mut extra = format!(" --window {win_norm}");
+                if let Some(ref p_csv) = clean_pins {
+                    extra.push_str(&format!(" --pins {p_csv}"));
                 }
-                fs::write(&save_path, format!("{trimmed}\n"))?;
-                let _ = writeln!(captured, "[leds] Calibracao salva em '{}'", save_path.display());
-                if !quiet {
-                    println!("[leds] Calibracao salva em '{}'", save_path.display());
+                if all_free {
+                    extra.push_str(" --all-free");
                 }
-                if apply_board {
-                    let parsed: CalibrationReportPayload =
-                        serde_json::from_str(trimmed).unwrap_or(CalibrationReportPayload {
-                            target_window: None,
-                            synthesized_states: Vec::new(),
-                        });
-                    if parsed.synthesized_states.is_empty() {
-                        let msg = "[aviso] Calibracao sem estados sintetizados; board TOML mantido inalterado.";
-                        let _ = writeln!(captured, "{msg}");
-                        if !quiet {
-                            println!("{msg}");
-                        }
-                    } else {
-                        let board_toml =
-                            resolve_board_toml_path(&ctx.root.join("boards"), &ctx.board.id)?;
-                        let count = apply_calibration_json_to_board_toml(
-                            &board_toml,
-                            &save_path,
-                            &ctx.config,
-                            &ctx.profiles,
-                        )?;
-                        let msg = format!(
-                            "[leds] Gravados {count} estados [[led_states]] no SSOT '{}'",
-                            board_toml.display()
-                        );
-                        let _ = writeln!(captured, "{msg}");
-                        if !quiet {
-                            println!("{msg}");
-                        }
-                    }
+                if binary {
+                    extra.push_str(" --binary");
                 }
+                let cmd = if ctx.config.device.user == "root" {
+                    format!("/usr/bin/python3 -u /usr/local/bin/btv-led-ctl --calibrate{extra}")
+                } else {
+                    format!("sudo /usr/bin/python3 -u /usr/local/bin/btv-led-ctl --calibrate{extra}")
+                };
+                run_interactive_ssh(&ip, &ctx.config.device, Some(&cmd))?;
+
+                let fetch = run_ssh_command(
+                    &ip,
+                    &ctx.config.device,
+                    "cat /tmp/btv-led-calibration.json 2>/dev/null || true",
+                )?;
+                let raw_json = String::from_utf8_lossy(&fetch.stdout);
+                save_and_maybe_apply_calibration(
+                    ctx,
+                    &raw_json,
+                    apply_board,
+                    out,
+                    quiet,
+                    &mut captured,
+                )?;
             }
         }
         LedsAction::Import { file, board } => {

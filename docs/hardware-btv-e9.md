@@ -92,9 +92,24 @@ btv leds semantic night --host 192.168.100.44
 btv leds test-cycle --host 192.168.100.44 --delay 1.5 --group all
 ```
 
-### Calibrar janela específica (ex: apenas NET sem alterar Power) ou placa inteira
+### Sondagem elétrica de GPIOs (pré-triagem sem câmera)
 ```sh
-# Matriz rápida direta em gpiochip2:9 + gpiochip2:14 para calibrar Ethernet/Wi-Fi/Laranja/Vermelho:
+btv leds electrical-probe --host 192.168.100.44
+```
+Executa leitura não destrutiva `HIGH -> Hi-Z -> read` e `LOW -> Hi-Z -> read` nos candidatos seguros via `ioctl`, pontuando pinos com carga elétrica/pull real antes de testar visualmente.
+
+### Calibrar janela específica (`--window net`), busca binária (`--binary`) ou visão por câmera HTTP (`--camera`)
+```sh
+# 100% automático via câmera HTTP/MJPEG (ex.: Android IP Webcam) direto na janela NET:
+btv leds calibrate --host 192.168.100.44 --window net --pins gpiochip2:9,gpiochip2:14 --camera http://192.168.100.50:8080/shot.jpg --apply-board
+
+# 100% automático via câmera descobrindo pinos e cores da janela NET:
+btv leds calibrate --host 192.168.100.44 --window net --camera http://192.168.100.50:8080/shot.jpg --apply-board
+
+# Sem câmera com busca binária rápida (O(k log N)) na janela NET:
+btv leds calibrate --host 192.168.100.44 --window net --binary --apply-board
+
+# Matriz rápida direta manual em gpiochip2:9 + gpiochip2:14 para calibrar Ethernet/Wi-Fi/Laranja/Vermelho:
 btv leds calibrate --host 192.168.100.44 --window net --pins gpiochip2:9,gpiochip2:14 --apply-board
 
 # Varredura apenas dos candidatos na janela NET (caso o LED de rede use outro pino como gpiochip2:8):

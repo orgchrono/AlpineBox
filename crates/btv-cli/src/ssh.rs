@@ -88,6 +88,16 @@ pub fn run_ssh_command(host: &str, cfg: &DeviceConfig, remote_cmd: &str) -> Resu
         .with_context(|| format!("Failed to invoke ssh for {}@{host}", cfg.user))
 }
 
+pub fn spawn_ssh_stdio(host: &str, cfg: &DeviceConfig, remote_cmd: &str) -> Result<std::process::Child> {
+    let mut cmd = base_ssh_command(host, cfg, false)?;
+    cmd.arg(remote_cmd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    cmd.spawn()
+        .with_context(|| format!("Failed to spawn persistent ssh session to {}@{host}", cfg.user))
+}
+
 pub fn stream_bytes_ssh(
     host: &str,
     cfg: &DeviceConfig,

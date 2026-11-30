@@ -255,6 +255,7 @@ impl TuiApp {
                 items.push("Semantico: shutdown (vermelho forte)".into());
                 items.push("Semantico: night (apaga tudo)".into());
                 items.push("Inspecionar pinos livres (poda pinmux + barramento)".into());
+                items.push("Pre-triagem eletrica de GPIOs (electrical-probe)".into());
                 items.push("Executar Test-Cycle visual (1.5s)".into());
                 items.push("Calibrar somente janela NET (rapido, preserva Power)".into());
                 items.push("Calibrador Tri-State completo (grava no SSOT)".into());
@@ -544,7 +545,19 @@ impl TuiApp {
                                 )?;
                                 Ok(capture_or_fallback(out, "[OK] Inspecao pinmux finalizada"))
                             }),
-                            1 => self.start_bg_task("btv leds test-cycle", |ctx| {
+                            1 => self.start_bg_task("btv leds electrical-probe", |ctx| {
+                                let out = handle_leds_capture(
+                                    ctx,
+                                    LedsAction::ElectricalProbe {
+                                        host: None,
+                                        all_free: false,
+                                        json: false,
+                                    },
+                                    true,
+                                )?;
+                                Ok(capture_or_fallback(out, "[OK] Pre-triagem eletrica concluida"))
+                            }),
+                            2 => self.start_bg_task("btv leds test-cycle", |ctx| {
                                 let out = handle_leds_capture(
                                     ctx,
                                     LedsAction::TestCycle {
@@ -556,15 +569,18 @@ impl TuiApp {
                                 )?;
                                 Ok(capture_or_fallback(out, "[OK] Test-cycle concluido"))
                             }),
-                            2 => {
+                            3 => {
                                 let res = suspend_and_run(term, || {
                                     handle_leds_capture(
                                         &mut self.ctx,
                                         LedsAction::Calibrate {
                                             host: None,
                                             all_free: false,
+                                            binary: false,
                                             window: "net".into(),
                                             pins: None,
+                                            camera: None,
+                                            settle_ms: 350,
                                             apply_board: true,
                                             out: None,
                                         },
@@ -581,15 +597,18 @@ impl TuiApp {
                                 }
                                 self.push_log("[OK] Calibracao NET concluida e SSOT atualizado.");
                             }
-                            3 => {
+                            4 => {
                                 let res = suspend_and_run(term, || {
                                     handle_leds_capture(
                                         &mut self.ctx,
                                         LedsAction::Calibrate {
                                             host: None,
                                             all_free: false,
+                                            binary: false,
                                             window: "all".into(),
                                             pins: None,
+                                            camera: None,
+                                            settle_ms: 350,
                                             apply_board: true,
                                             out: None,
                                         },

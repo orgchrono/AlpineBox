@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 CONF_FILE = "/etc/btv/leds.conf"
 STATE_FILE = "/run/btv_power_state"
 PID_FILE = "/run/btv-led-ctl.pid"
@@ -44,6 +44,7 @@ VIRTUAL_NET_PREFIXES = (
 
 GPIO_GET_LINEINFO_IOCTL = 0xC048B402
 GPIO_GET_LINEHANDLE_IOCTL = 0xC16CB403
+GPIOHANDLE_GET_LINE_VALUES_IOCTL = 0xC040B408
 GPIOHANDLE_SET_LINE_VALUES_IOCTL = 0xC040B409
 GPIOHANDLE_REQUEST_INPUT = 0x01
 GPIOHANDLE_REQUEST_OUTPUT = 0x02
@@ -702,6 +703,21 @@ class GpioClient:
     def set_line(self, chip, line, on, active_low=False):
         raw_on = (not on) if active_low else bool(on)
         return self.set_state(chip, line, "high" if raw_on else "low")
+
+    def read_input(self, chip, line):
+        """Coloca o pino em Hi-Z seguro e le o nivel logico (0, 1 ou None)."""
+        if not self.set_state(chip, line, "hiz"):
+            return None
+        key = (chip, int(line))
+        hfd = self.handles.get(key)
+        if hfd is None:
+            return None
+        try:
+            buf = bytearray(64)
+            fcntl.ioctl(hfd, GPIOHANDLE_GET_LINE_VALUES_IOCTL, buf)
+            return int(buf[0] & 1)
+        except OSError:
+            return None
 
     def close_all(self):
         for key in list(self.handles.keys()):
@@ -2042,6 +2058,7 @@ def _compare_ab(gpio, current_specs, prev_specs):
 def _parse_calibrate_args(args, blocked_pins=None):
     blocked = set(blocked_pins or ()) | set(RK322X_CRITICAL_BUS_PINS.keys())
     include_all_free = False
+    binary_search = False
     target_window = "all"
     explicit_pins = None
     i = 0
@@ -2049,6 +2066,9 @@ def _parse_calibrate_args(args, blocked_pins=None):
         tok = args[i]
         if tok == "--all-free":
             include_all_free = True
+            i += 1
+        elif tok == "--binary":
+            binary_search = True
             i += 1
         elif tok == "--window" and i + 1 < len(args):
             target_window = args[i + 1].strip().lower()
@@ -2092,12 +2112,316 @@ def _parse_calibrate_args(args, blocked_pins=None):
         return None, f"Janela invalida em --window: '{target_window}' (use all, power ou net)"
     return {
         "include_all_free": include_all_free,
+        "binary_search": binary_search,
         "target_window": target_window,
         "explicit_pins": explicit_pins,
     }, None
 
 
-def run_calibrate(cfg, include_all_free=False, target_window="all", explicit_pins=None):
+def classify_electrical_signature(val_after_high, val_after_low, pinconf_str, is_known=False):
+    """Classifica assinatura eletrica drive->Hi-Z->read para priorizar pinos com carga LED real."""
+    if val_after_high is None or val_after_low is None:
+        sig, elec_score, note = "unreadable", 0, "leitura ioctl indisponivel"
+    else:
+        pc_low = (pinconf_str or "").lower()
+        bias_disabled = "bias disabled" in pc_low
+        has_bias_up = "pull up" in pc_low
+        pair = (int(val_after_high), int(val_after_low))
+        if pair == (0, 0):
+            if bias_disabled:
+                sig = "external_pulldown_load"
+                elec_score = 3
+                note = "drena para LOW sem pull interno (forte candidato LED active-high)"
+            else:
+                sig = "pulldown_or_load"
+                elec_score = 1
+                note = "cai para LOW (pull-down interno ou LED active-high)"
+        elif pair == (1, 1):
+            if bias_disabled:
+                sig = "external_pullup_load"
+                elec_score = 3
+                note = "puxa para HIGH sem pull interno (forte candidato LED active-low)"
+            elif has_bias_up:
+                sig = "pullup_active_low_candidate"
+                elec_score = 2
+                note = "puxa para HIGH com pull-up (padrao active-low / Hi-Z RK322x)"
+            else:
+                sig = "pullup_or_load"
+                elec_score = 1
+                note = "puxa para HIGH"
+        elif pair == (1, 0):
+            sig = "floating_nc"
+            elec_score = 0
+            note = "retencao capacitiva flutuante (provavel pino NC/livre)"
+        else:
+            sig = "dynamic_signal"
+            elec_score = 1
+            note = "sinal dinamico/invertido"
+
+    return {
+        "signature": sig,
+        "electrical_score": elec_score,
+        "priority_score": elec_score + (2 if is_known else 0),
+        "note": note,
+    }
+
+
+def probe_candidates_electrical(cfg, candidates, gpio=None, settle_sec=0.015, check_canary=None):
+    """Sonda eletricamente (HIGH->Hi-Z->read, LOW->Hi-Z->read) cada pino seguro e ranqueia por score."""
+    if check_canary is None:
+        check_canary = sys.platform.startswith("linux")
+    known_set = set(KNOWN_RK322X_LED_PINS)
+    blocked = set(cfg["protected"]) | set(RK322X_CRITICAL_BUS_PINS.keys())
+    own_gpio = gpio is None
+    if own_gpio:
+        gpio = GpioClient(cfg["protected"])
+
+    scored = []
+    try:
+        for idx, cand in enumerate(candidates):
+            chip = cand["chip"]
+            line = int(cand["line"])
+            key = (chip, line)
+            if key in blocked:
+                continue
+
+            gpio.set_state(chip, line, "high")
+            time.sleep(settle_sec)
+            gpio.set_state(chip, line, "hiz")
+            time.sleep(settle_sec)
+            ah = gpio.read_input(chip, line)
+
+            gpio.set_state(chip, line, "low")
+            time.sleep(settle_sec)
+            gpio.set_state(chip, line, "hiz")
+            time.sleep(settle_sec)
+            al = gpio.read_input(chip, line)
+
+            gpio.release_pin(chip, line)
+            if check_canary and not _rootfs_canary_ok():
+                raise RuntimeError("Rootfs I/O canary falhou durante pre-triagem eletrica!")
+
+            cls_res = classify_electrical_signature(
+                ah, al, cand.get("pinconf", ""), is_known=(key in known_set)
+            )
+            entry = dict(cand)
+            entry["after_high"] = ah
+            entry["after_low"] = al
+            entry["signature"] = cls_res["signature"]
+            entry["electrical_score"] = cls_res["electrical_score"]
+            entry["priority_score"] = cls_res["priority_score"]
+            entry["electrical_note"] = cls_res["note"]
+            scored.append((cls_res["priority_score"], cls_res["electrical_score"], -idx, entry))
+    finally:
+        if own_gpio:
+            gpio.close_all()
+
+    scored.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+    return [item[3] for item in scored]
+
+
+def run_electrical_probe(cfg, include_all_free=False, as_json=False):
+    was_daemon = is_daemon_running()
+    prev_state = read_power_state()
+    stop_other_daemons()
+    release_kernel_gpio_leds()
+    try:
+        cls = collect_live_classification(cfg)
+        cands = list(cls["known_led_candidates"])
+        if include_all_free:
+            cands.extend(cls["free_unclaimed"])
+        probed = probe_candidates_electrical(cfg, cands)
+    finally:
+        write_power_state(prev_state)
+        if was_daemon:
+            spawn_daemon_detached()
+
+    if as_json:
+        print(json.dumps({"version": VERSION, "probed": probed}, indent=2))
+        return 0
+
+    print(f"=== BTV LED ELECTRICAL-PROBE v{VERSION} ({len(probed)} pinos sondados via ioctl Hi-Z) ===")
+    for item in probed:
+        ah = "?" if item["after_high"] is None else str(item["after_high"])
+        al = "?" if item["after_low"] is None else str(item["after_low"])
+        print(
+            f"  [prio={item['priority_score']}|elec={item['electrical_score']}] "
+            f"{item['chip']}:{int(item['line']):2d} ({item['rk']:8s}) "
+            f"hi->z={ah} lo->z={al} | {item['signature']} — {item['electrical_note']}"
+        )
+    return 0
+
+
+def binary_isolate_candidates(gpio, candidates, target_window, prompt_fn, sleep_fn=time.sleep):
+    """Busca binaria em grupos de pinos (O(k log N)) com comparacao A/B contra baseline."""
+    found = []
+    aborted = False
+    win_lbl = "POWER/NET" if target_window == "all" else target_window.upper()
+
+    def release_group(grp):
+        for p in grp:
+            gpio.release_pin(p["chip"], int(p["line"]))
+        sleep_fn(0.03)
+
+    def ask_group(grp, level):
+        nonlocal aborted
+        for p in grp:
+            gpio.set_state(p["chip"], int(p["line"]), level)
+        sleep_fn(0.03)
+        while True:
+            ans = (
+                prompt_fn(
+                    f"  [bin] Grupo ({len(grp)} pino(s), {level.upper()}): janela {win_lbl} mudou? [s/n/c=comparar/q]: "
+                )
+                or ""
+            ).strip().lower()
+            if ans in ("s", "sim", "y", "yes"):
+                return "yes"
+            if ans in ("", "n", "nao", "no"):
+                return "no"
+            if ans in ("c", "d", "cmp", "comparar", "toggle"):
+                release_group(grp)
+                sleep_fn(1.0)
+                for p in grp:
+                    gpio.set_state(p["chip"], int(p["line"]), level)
+                sleep_fn(0.03)
+                continue
+            if ans in ("q", "quit", "sair"):
+                aborted = True
+                return "quit"
+
+    def search(grp):
+        if aborted or not grp:
+            return
+        res_hi = ask_group(grp, "high")
+        if res_hi == "quit":
+            release_group(grp)
+            return
+        changed = res_hi == "yes"
+        if not changed:
+            res_lo = ask_group(grp, "low")
+            if res_lo == "quit":
+                release_group(grp)
+                return
+            changed = res_lo == "yes"
+        release_group(grp)
+        if not changed:
+            return
+        if len(grp) == 1:
+            found.append(grp[0])
+            return
+        mid = len(grp) // 2
+        search(grp[:mid])
+        search(grp[mid:])
+
+    search(list(candidates))
+    return found
+
+
+def handle_rpc_request(cfg, gpio, req):
+    """Despachante JSON-line para automacao optica / remota sobre GpioClient seguro."""
+    if not isinstance(req, dict):
+        return {"ok": False, "error": "Requisicao deve ser objeto JSON"}
+    op = str(req.get("op") or "").strip().lower()
+
+    if op == "inspect":
+        return {"ok": True, "classification": collect_live_classification(cfg)}
+
+    if op == "probe_electrical":
+        cls = collect_live_classification(cfg)
+        cands = list(cls["known_led_candidates"])
+        if req.get("all_free"):
+            cands.extend(cls["free_unclaimed"])
+        probed = probe_candidates_electrical(cfg, cands, gpio=gpio)
+        return {"ok": True, "probed": probed}
+
+    if op == "set":
+        raw_pins = req.get("pins")
+        if not isinstance(raw_pins, list):
+            return {"ok": False, "error": "Campo 'pins' obrigatorio"}
+        blocked = set(cfg["protected"]) | set(RK322X_CRITICAL_BUS_PINS.keys())
+        validated = []
+        target_keys = set()
+        for item in raw_pins:
+            if not isinstance(item, dict):
+                return {"ok": False, "error": "Entrada de pino invalida"}
+            chip = str(item.get("chip") or "").strip()
+            line = item.get("line")
+            state = str(item.get("state") or "").strip().lower()
+            parsed = _parse_chip_line(f"{chip}:{line}")
+            if not parsed or state not in VALID_DRIVE_STATES:
+                return {"ok": False, "error": f"Pino ou estado invalido: {item}"}
+            if parsed in blocked:
+                return {
+                    "ok": False,
+                    "error": f"Pino protegido ou de barramento critico bloqueado: {parsed[0]}:{parsed[1]}",
+                }
+            if parsed not in target_keys:
+                target_keys.add(parsed)
+                validated.append({"chip": parsed[0], "line": parsed[1], "state": state})
+
+        if req.get("release_others", True):
+            for held_key in list(getattr(gpio, "handles", {}).keys()):
+                if held_key not in target_keys:
+                    gpio.release_pin(held_key[0], held_key[1])
+
+        applied = []
+        for entry in validated:
+            if not gpio.set_state(entry["chip"], entry["line"], entry["state"]):
+                return {
+                    "ok": False,
+                    "error": f"Falha ioctl em {entry['chip']}:{entry['line']}={entry['state']}",
+                }
+            applied.append(entry)
+        return {"ok": True, "applied": applied}
+
+    if op == "release_all":
+        gpio.close_all()
+        return {"ok": True}
+
+    if op == "quit":
+        return {"ok": True, "bye": True}
+
+    return {"ok": False, "error": f"Operacao RPC desconhecida: '{op}'"}
+
+
+def run_gpio_rpc(cfg):
+    """Servidor JSON-line persistente em stdin/stdout para calibracao optica via SSH."""
+    was_daemon = is_daemon_running()
+    prev_state = read_power_state()
+    stop_other_daemons()
+    release_kernel_gpio_leds()
+    gpio = GpioClient(cfg["protected"])
+    try:
+        print(json.dumps({"ready": True, "version": VERSION}), flush=True)
+        for raw_line in sys.stdin:
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                req = json.loads(line)
+            except ValueError as exc:
+                print(json.dumps({"ok": False, "error": f"JSON invalido: {exc}"}), flush=True)
+                continue
+            resp = handle_rpc_request(cfg, gpio, req)
+            print(json.dumps(resp), flush=True)
+            if resp.get("bye"):
+                break
+    finally:
+        gpio.close_all()
+        write_power_state(prev_state)
+        if was_daemon:
+            spawn_daemon_detached()
+    return 0
+
+
+def run_calibrate(
+    cfg,
+    include_all_free=False,
+    target_window="all",
+    explicit_pins=None,
+    binary_search=False,
+):
     """Calibrador deterministico Tri-State em 4 etapas com feedback, comparacao A/B, escopo e semantica."""
     target_window = (target_window or "all").strip().lower()
     if target_window not in ("all", "power", "net"):
@@ -2180,98 +2504,131 @@ def run_calibrate(cfg, include_all_free=False, target_window="all", explicit_pin
             pin_lbl = ", ".join(f"{c}:{ln}" for c, ln in explicit_pins)
             print(f"\n--- Etapa 2: Pinos informados explicitamente ({pin_lbl}); indo direto para Matriz {scope_label} ---")
         else:
-            iso_default_window = target_window if target_window in ("power", "net") else None
-            win_hint = target_window if iso_default_window else "p=/n="
-            print(f"\n--- Etapa 2: Isolamento Tri-State individual ({len(candidates)} pinos candidatos, hiz -> low -> high) ---")
-            step_seq = [(c, st) for c in candidates for st in ("hiz", "low", "high")]
-            obs_map = {}
-            idx = 0
-            last_pin = None
+            if not explicit_pins and candidates:
+                candidates = probe_candidates_electrical(cfg, candidates, gpio=gpio)
+                top_hits = [
+                    f"{c['chip']}:{c['line']}({c['signature']})"
+                    for c in candidates
+                    if c.get("electrical_score", 0) > 0
+                ][:5]
+                if top_hits:
+                    print(f"Pre-triagem eletrica -> prioridade: {', '.join(top_hits)}")
 
-            while idx < len(step_seq):
-                cand, st = step_seq[idx]
-                chip, line = cand["chip"], cand["line"]
-                key = (chip, line)
-                if last_pin and last_pin != key:
-                    gpio.release_pin(last_pin[0], last_pin[1])
-                last_pin = key
+            if binary_search and len(candidates) >= 2:
+                print(f"\n--- Etapa 2 (Busca Binaria): isolando {len(candidates)} pinos em O(k log N) ---")
+                iso_pins = binary_isolate_candidates(gpio, candidates, target_window, _prompt_with_default)
+                scopes = {"power": [], "net": [], "global": []}
+                for cand in iso_pins:
+                    item = {"chip": cand["chip"], "line": int(cand["line"])}
+                    if target_window in ("power", "net"):
+                        scopes[target_window].append(item)
+                    else:
+                        win = (
+                            _prompt_with_default(
+                                f"  Pino {cand['chip']}:{cand['line']} ({cand['rk']}) pertence a qual janela? [p=power / n=net / a=ambas / x=ignorar]: "
+                            )
+                            or "p"
+                        ).strip().lower()
+                        if win in ("n", "net"):
+                            scopes["net"].append(item)
+                        elif win in ("a", "all", "ambas"):
+                            scopes["global"].append(item)
+                        elif win not in ("x", "skip", "ignorar"):
+                            scopes["power"].append(item)
+            else:
+                iso_default_window = target_window if target_window in ("power", "net") else None
+                win_hint = target_window if iso_default_window else "p=/n="
+                print(f"\n--- Etapa 2: Isolamento Tri-State individual ({len(candidates)} pinos candidatos, hiz -> low -> high) ---")
+                step_seq = [(c, st) for c in candidates for st in ("hiz", "low", "high")]
+                obs_map = {}
+                idx = 0
+                last_pin = None
 
-                if not gpio.set_state(chip, line, st):
-                    idx += 1
-                    continue
+                while idx < len(step_seq):
+                    cand, st = step_seq[idx]
+                    chip, line = cand["chip"], cand["line"]
+                    key = (chip, line)
+                    if last_pin and last_pin != key:
+                        gpio.release_pin(last_pin[0], last_pin[1])
+                    last_pin = key
 
-                if not _rootfs_canary_ok():
-                    gpio.close_all()
-                    raise RuntimeError("Rootfs I/O canary falhou — parando calibracao por seguranca!")
+                    if not gpio.set_state(chip, line, st):
+                        idx += 1
+                        continue
 
-                time.sleep(0.03)
-                cur_spec = [{"chip": chip, "line": line, "state": st}]
-                dbg = _format_debugfs_state(cur_spec)
-                pull_note = " [PULL]" if cand.get("has_pull_bias") else ""
-                raw = _prompt_with_default(
-                    f"  [{idx + 1}/{len(step_seq)}] {chip}:{line:2d} ({cand['rk']}){pull_note} {dbg} -> [{win_hint}/x/./c/r/u/?/q]: "
-                )
-                parsed = parse_led_observation(raw, baseline, default_window=iso_default_window)
-                act = parsed["action"]
-                if act == "help":
-                    _print_calibrate_help()
-                    continue
-                if act == "compare":
-                    _compare_ab(gpio, cur_spec, None)
-                    continue
-                if act == "repeat":
-                    gpio.release_pin(chip, line)
-                    time.sleep(0.05)
-                    continue
-                if act == "undo":
-                    if idx > 0:
-                        idx -= 1
-                    continue
-                if act == "invalid":
-                    print(f"  [aviso] {parsed['error']}")
-                    continue
-                if act == "quit":
-                    break
+                    if not _rootfs_canary_ok():
+                        gpio.close_all()
+                        raise RuntimeError("Rootfs I/O canary falhou — parando calibracao por seguranca!")
 
-                decision, confirmed = confirm_observation_interactive(
-                    parsed,
-                    cur_spec,
-                    None,
-                    compare_fn=lambda: _compare_ab(gpio, cur_spec, None),
-                    revert_fn=lambda: _restore_or_release(gpio, cur_spec, None),
-                    prompt_fn=_prompt_with_default,
-                )
-                if decision == "reject":
-                    continue
-
-                obs_map.setdefault(key, {"chip": chip, "line": line, "rk": cand["rk"], "observations": {}})
-                obs_map[key]["observations"][st] = {
-                    "state": st,
-                    "power": confirmed["power"],
-                    "net": confirmed["net"],
-                    "all_off": confirmed["all_off"],
-                    "changed": confirmed["changed"],
-                    "changed_windows": confirmed["changed_windows"],
-                }
-                idx += 1
-
-            gpio.close_all()
-            isolated_records = list(obs_map.values())
-            scopes = classify_pin_scopes(isolated_records)
-
-            if not any(scopes.values()) and not include_all_free and cls["free_unclaimed"] and not explicit_pins:
-                more = _prompt_with_default("\nNenhum candidato conhecido alterou os LEDs. Testar pinos livres extras (sem eMMC/SD/UART)? [y/N]: ").strip().lower()
-                if more == "y":
-                    gpio.close_all()
-                    write_power_state(prev_state)
-                    if was_daemon:
-                        spawn_daemon_detached()
-                    return run_calibrate(
-                        cfg,
-                        include_all_free=True,
-                        target_window=target_window,
-                        explicit_pins=explicit_pins,
+                    time.sleep(0.03)
+                    cur_spec = [{"chip": chip, "line": line, "state": st}]
+                    dbg = _format_debugfs_state(cur_spec)
+                    pull_note = " [PULL]" if cand.get("has_pull_bias") else ""
+                    raw = _prompt_with_default(
+                        f"  [{idx + 1}/{len(step_seq)}] {chip}:{line:2d} ({cand['rk']}){pull_note} {dbg} -> [{win_hint}/x/./c/r/u/?/q]: "
                     )
+                    parsed = parse_led_observation(raw, baseline, default_window=iso_default_window)
+                    act = parsed["action"]
+                    if act == "help":
+                        _print_calibrate_help()
+                        continue
+                    if act == "compare":
+                        _compare_ab(gpio, cur_spec, None)
+                        continue
+                    if act == "repeat":
+                        gpio.release_pin(chip, line)
+                        time.sleep(0.05)
+                        continue
+                    if act == "undo":
+                        if idx > 0:
+                            idx -= 1
+                        continue
+                    if act == "invalid":
+                        print(f"  [aviso] {parsed['error']}")
+                        continue
+                    if act == "quit":
+                        break
+
+                    decision, confirmed = confirm_observation_interactive(
+                        parsed,
+                        cur_spec,
+                        None,
+                        compare_fn=lambda: _compare_ab(gpio, cur_spec, None),
+                        revert_fn=lambda: _restore_or_release(gpio, cur_spec, None),
+                        prompt_fn=_prompt_with_default,
+                    )
+                    if decision == "reject":
+                        continue
+
+                    obs_map.setdefault(key, {"chip": chip, "line": line, "rk": cand["rk"], "observations": {}})
+                    obs_map[key]["observations"][st] = {
+                        "state": st,
+                        "power": confirmed["power"],
+                        "net": confirmed["net"],
+                        "all_off": confirmed["all_off"],
+                        "changed": confirmed["changed"],
+                        "changed_windows": confirmed["changed_windows"],
+                    }
+                    idx += 1
+
+                gpio.close_all()
+                isolated_records = list(obs_map.values())
+                scopes = classify_pin_scopes(isolated_records)
+
+                if not any(scopes.values()) and not include_all_free and cls["free_unclaimed"] and not explicit_pins:
+                    more = _prompt_with_default("\nNenhum candidato conhecido alterou os LEDs. Testar pinos livres extras (sem eMMC/SD/UART)? [y/N]: ").strip().lower()
+                    if more == "y":
+                        gpio.close_all()
+                        write_power_state(prev_state)
+                        if was_daemon:
+                            spawn_daemon_detached()
+                        return run_calibrate(
+                            cfg,
+                            include_all_free=True,
+                            target_window=target_window,
+                            explicit_pins=explicit_pins,
+                            binary_search=binary_search,
+                        )
 
         print(
             f"\nEscopos descobertos -> Power: {len(scopes['power'])} pino(s) | "
@@ -2550,6 +2907,12 @@ def main():
     if arg == "--inspect-json":
         run_inspect(cfg, as_json=True)
         return
+    if arg == "--electrical-probe":
+        sys.exit(run_electrical_probe(cfg, include_all_free=("--all-free" in args[1:]), as_json=False))
+    if arg == "--electrical-probe-json":
+        sys.exit(run_electrical_probe(cfg, include_all_free=("--all-free" in args[1:]), as_json=True))
+    if arg == "--gpio-rpc":
+        sys.exit(run_gpio_rpc(cfg))
     if arg == "--verify-electrical":
         sys.exit(verify_electrical(cfg))
     if arg == "--test-cycle":
@@ -2569,6 +2932,7 @@ def main():
                 include_all_free=opts["include_all_free"],
                 target_window=opts["target_window"],
                 explicit_pins=opts["explicit_pins"],
+                binary_search=opts["binary_search"],
             )
         )
     if arg == "--probe":

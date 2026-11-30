@@ -715,6 +715,118 @@ net_off = net_off
         self.assertIsNone(bad_opts)
         self.assertIn("protegido", bad_err)
 
+    def test_electrical_probe_binary_isolation_and_rpc_dispatch(self):
+        # 1. Signature classifier
+        sig_pd = btv_led_ctl.classify_electrical_signature(0, 0, "input bias disabled", is_known=True)
+        self.assertEqual((sig_pd["signature"], sig_pd["electrical_score"], sig_pd["priority_score"]), ("external_pulldown_load", 3, 5))
+
+        sig_pu = btv_led_ctl.classify_electrical_signature(1, 1, "input bias pull up (1 ohms)", is_known=True)
+        self.assertEqual((sig_pu["signature"], sig_pu["electrical_score"]), ("pullup_active_low_candidate", 2))
+
+        sig_nc = btv_led_ctl.classify_electrical_signature(1, 0, "input bias disabled", is_known=False)
+        self.assertEqual((sig_nc["signature"], sig_nc["electrical_score"]), ("floating_nc", 0))
+
+        # 2. probe_candidates_electrical sorting and protected blocking
+        class FakeProbeGpio:
+            def __init__(self):
+                self.protected = {("gpiochip2", 11)}
+                self.handles = {}
+                self.last = {}
+                self.released = []
+
+            def set_state(self, c, l, s):
+                if s != "hiz":
+                    self.last[(c, l)] = s
+                self.handles[(c, l)] = 1
+                return True
+
+            def read_input(self, c, l):
+                if (c, l) == ("gpiochip2", 9):
+                    return 0  # drains to LOW -> load
+                if (c, l) == ("gpiochip0", 5):
+                    return 1 if self.last.get((c, l)) == "high" else 0  # capacitive float
+                return 0
+
+            def release_pin(self, c, l):
+                self.handles.pop((c, l), None)
+                self.released.append((c, l))
+
+        cfg = {"protected": {("gpiochip2", 11)}, "leds": {}, "states": {}, "semantics": dict(btv_led_ctl.DEFAULT_SEMANTICS)}
+        cands = [
+            {"chip": "gpiochip0", "line": 5, "rk": "GPIO0_A5", "pinconf": "input bias disabled"},
+            {"chip": "gpiochip1", "line": 22, "rk": "GPIO1_C6", "pinconf": "input bias disabled"},
+            {"chip": "gpiochip2", "line": 9, "rk": "GPIO2_B1", "pinconf": "input bias disabled"},
+        ]
+        probed = btv_led_ctl.probe_candidates_electrical(cfg, cands, gpio=FakeProbeGpio(), settle_sec=0.0, check_canary=False)
+        self.assertEqual([(p["chip"], p["line"]) for p in probed], [("gpiochip2", 9), ("gpiochip0", 5)])
+        self.assertEqual(probed[0]["signature"], "external_pulldown_load")
+
+        # 3. --binary arg parsing & O(k log N) divide-and-conquer
+        bopts, berr = btv_led_ctl._parse_calibrate_args(["--window", "net", "--binary"])
+        self.assertIsNone(berr)
+        self.assertTrue(bopts["binary_search"])
+
+        active_targets = {("gpiochip2", 9), ("gpiochip2", 14)}
+        queries = []
+
+        class FakeBinGpio:
+            def __init__(self):
+                self.driven = {}
+
+            def set_state(self, c, l, s):
+                self.driven[(c, l)] = s
+                return True
+
+            def release_pin(self, c, l):
+                self.driven.pop((c, l), None)
+
+        bgpio = FakeBinGpio()
+        bin_cands = [{"chip": "gpiochip2", "line": ln, "rk": f"P{ln}"} for ln in range(8, 16) if ln != 11] + [
+            {"chip": "gpiochip0", "line": 5, "rk": "P0_5"}
+        ]  # 8 candidates total, 2 active
+
+        def auto_prompt(msg):
+            queries.append(msg)
+            hit = any(bgpio.driven.get(k) in ("high", "low") for k in active_targets)
+            return "s" if hit else "n"
+
+        isolated = btv_led_ctl.binary_isolate_candidates(bgpio, bin_cands, "net", auto_prompt, sleep_fn=lambda _: None)
+        self.assertEqual([(x["chip"], x["line"]) for x in isolated], [("gpiochip2", 9), ("gpiochip2", 14)])
+        # O(k log N) dual-polarity pruning takes <= 16 queries vs 24 in sequential hiz/low/high scan
+        self.assertLessEqual(len(queries), 16)
+
+        # 4. RPC dispatcher validation + protected pin refusal
+        class FakeRpcGpio:
+            def __init__(self):
+                self.handles = {}
+
+            def set_state(self, c, l, s):
+                self.handles[(c, l)] = s
+                return True
+
+            def release_pin(self, c, l):
+                self.handles.pop((c, l), None)
+
+            def close_all(self):
+                self.handles.clear()
+
+        rgpio = FakeRpcGpio()
+        ok_set = btv_led_ctl.handle_rpc_request(
+            cfg, rgpio, {"op": "set", "pins": [{"chip": "gpiochip2", "line": 9, "state": "high"}]}
+        )
+        self.assertTrue(ok_set["ok"])
+        self.assertIn(("gpiochip2", 9), rgpio.handles)
+
+        bad_prot = btv_led_ctl.handle_rpc_request(
+            cfg, rgpio, {"op": "set", "pins": [{"chip": "gpiochip1", "line": 22, "state": "low"}]}
+        )
+        self.assertFalse(bad_prot["ok"])
+        self.assertIn("protegido", bad_prot["error"])
+
+        rel = btv_led_ctl.handle_rpc_request(cfg, rgpio, {"op": "release_all"})
+        self.assertTrue(rel["ok"])
+        self.assertEqual(rgpio.handles, {})
+
 
 if __name__ == "__main__":
     unittest.main()
