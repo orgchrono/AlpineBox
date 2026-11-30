@@ -1127,6 +1127,242 @@ standby = red_weak
         # Nunca dispara fora do estado booting
         self.assertFalse(btv_led_ctl.should_auto_finish_boot("wake", False, True, 100.0))
 
+    def test_effects_engine_config_and_atomic_patch(self):
+        ini = """
+[global]
+preset = standard
+power_mode = green_pure
+net_mode = activity
+intensity_pct = 100
+effect = heartbeat
+effect_speed = fast
+
+[protected]
+pins = gpiochip2:11,gpiochip1:11
+
+[led.power_ok]
+label = btv:green:power
+chip = gpiochip3
+line = 21
+active_low = false
+default_duty = 35
+
+[led.power_standby]
+label = btv:red:standby
+chip = gpiochip0
+line = 1
+active_low = false
+standby_duty = 18
+
+[led.net_link]
+label = btv:green:net
+chip = gpiochip2
+line = 8
+active_low = false
+default_duty = 25
+
+[led.net_err]
+label = btv:red:net
+chip = gpiochip2
+line = 14
+active_low = false
+
+[state.green]
+group = power
+color = green
+pins = gpiochip3:21=high@35,gpiochip0:1=low
+
+[state.lime]
+group = power
+color = lime
+pins = gpiochip3:21=high,gpiochip0:1=high
+
+[state.orange]
+group = power
+color = orange
+pins = gpiochip3:21=high@12,gpiochip0:1=high
+
+[state.red_weak]
+group = power
+color = red_weak
+pins = gpiochip3:21=low,gpiochip0:1=high@18
+
+[state.red_strong]
+group = power
+color = red_strong
+pins = gpiochip3:21=low,gpiochip0:1=high
+
+[state.power_off]
+group = power
+color = off
+pins = gpiochip3:21=low,gpiochip0:1=low
+
+[state.net_green]
+group = net
+color = green
+pins = gpiochip2:8=high@25,gpiochip2:14=low
+
+[state.net_lime]
+group = net
+color = lime
+pins = gpiochip2:8=high@35,gpiochip2:14=high
+
+[state.net_orange]
+group = net
+color = orange
+pins = gpiochip2:8=high@5,gpiochip2:14=high
+
+[state.net_red_strong]
+group = net
+color = red_strong
+pins = gpiochip2:8=low,gpiochip2:14=high
+
+[state.net_off]
+group = net
+color = off
+pins = gpiochip2:8=low,gpiochip2:14=low
+
+[state.off]
+group = all
+color = all_off
+pins = gpiochip3:21=low,gpiochip0:1=low,gpiochip2:8=low,gpiochip2:14=low
+
+[semantics]
+online = green
+busy = lime
+warning = orange
+standby = red_weak
+shutdown = red_strong
+night = off
+net_eth_idle = net_green
+net_eth_txrx = blink:net_green
+net_wifi_idle = net_lime
+net_wifi_txrx = blink:net_lime
+net_degraded = net_orange
+net_down = net_red_strong
+net_off = net_off
+"""
+        with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as tmp:
+            tmp.write(ini)
+            tmp_path = tmp.name
+        try:
+            cfg = btv_led_ctl.load_config(tmp_path)
+            self.assertEqual(cfg["effect"], "heartbeat")
+            self.assertEqual(cfg["effect_speed"], "fast")
+
+            # Invalid effect / speed fall back safely
+            bad_cfg_text = ini.replace("effect = heartbeat", "effect = disco_invalid").replace(
+                "effect_speed = fast", "effect_speed = warp"
+            )
+            with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as btmp:
+                btmp.write(bad_cfg_text)
+                bad_path = btmp.name
+            try:
+                fallback_cfg = btv_led_ctl.load_config(bad_path)
+                self.assertEqual(fallback_cfg["effect"], "solid")
+                self.assertEqual(fallback_cfg["effect_speed"], "normal")
+            finally:
+                os.unlink(bad_path)
+
+            base_targets = {
+                ("gpiochip3", 21): ("high", 35),
+                ("gpiochip0", 1): ("low", None),
+                ("gpiochip2", 8): ("high", 25),
+                ("gpiochip2", 14): ("low", None),
+            }
+
+            # All 6 effects behave cleanly; animated ones vary across phases and stay within bounds
+            for eff_name in btv_led_ctl.VALID_EFFECTS:
+                for spd_name in ("slow", "normal", "fast"):
+                    ecfg = {**cfg, "effect": eff_name, "effect_speed": spd_name}
+                    samples = [
+                        btv_led_ctl.compute_effect_targets(
+                            ecfg, base_targets, ph, state_mode="wake", power_warning=False
+                        )
+                        for ph in (0.0, 0.16, 0.45, 0.9, 1.7)
+                    ]
+                    for s in samples:
+                        for (st, duty) in s.values():
+                            self.assertIn(st, ("high", "low", "hiz"))
+                            if duty is not None:
+                                self.assertGreaterEqual(duty, 1)
+                                self.assertLessEqual(duty, 99)
+                        self.assertNotIn(("gpiochip2", 11), s)
+                        self.assertNotIn(("gpiochip1", 11), s)
+                    if eff_name == "solid":
+                        self.assertTrue(all(s == base_targets for s in samples))
+                    else:
+                        self.assertGreater(len({tuple(sorted(s.items())) for s in samples}), 1)
+
+            # Suppressed during standby, shutdown, booting, night, and power_warning=True
+            for mode in ("standby", "shutdown", "booting", "night"):
+                self.assertEqual(
+                    btv_led_ctl.compute_effect_targets(cfg, base_targets, 0.5, state_mode=mode, power_warning=False),
+                    base_targets,
+                )
+            self.assertEqual(
+                btv_led_ctl.compute_effect_targets(cfg, base_targets, 0.5, state_mode="wake", power_warning=True),
+                base_targets,
+            )
+
+            # Payload JSON serialization + atomic config patch
+            payload = btv_led_ctl.build_status_payload(cfg)
+            self.assertEqual(payload["effect"], "heartbeat")
+            self.assertEqual(payload["effect_speed"], "fast")
+            self.assertEqual(payload["effects"], list(btv_led_ctl.VALID_EFFECTS))
+
+            state_box = {"val": "wake"}
+            with mock.patch.object(btv_led_ctl, "read_power_state", side_effect=lambda: state_box["val"]), \
+                 mock.patch.object(btv_led_ctl, "write_power_state", side_effect=lambda s: state_box.__setitem__("val", s)), \
+                 mock.patch.object(btv_led_ctl, "is_daemon_running", return_value=True), \
+                 mock.patch.object(btv_led_ctl.time, "sleep"):
+                ok, err = btv_led_ctl.apply_config_patch(
+                    cfg,
+                    {
+                        "preset": "cinema",
+                        "intensity_pct": 45,
+                        "standby_intensity_pct": 80,
+                        "effect": "candle",
+                        "effect_speed": "slow",
+                        "semantics": {"busy": "blink:lime"},
+                        "power_state": "busy",
+                    },
+                    conf_path=tmp_path,
+                )
+                self.assertTrue(ok, err)
+                reloaded = btv_led_ctl.load_config(tmp_path)
+                self.assertEqual(reloaded["preset"], "cinema")
+                self.assertEqual(reloaded["intensity_pct"], 45)
+                self.assertEqual(reloaded["standby_intensity_pct"], 80)
+                self.assertEqual(reloaded["effect"], "candle")
+                self.assertEqual(reloaded["effect_speed"], "slow")
+                self.assertEqual(reloaded["semantics"]["busy"], "blink:lime")
+                self.assertEqual(state_box["val"], "busy")
+
+                # Clear standby_intensity_pct back to auto (None)
+                ok2, err2 = btv_led_ctl.apply_config_patch(
+                    reloaded, {"standby_intensity_pct": None, "effect": "solid"}, conf_path=tmp_path
+                )
+                self.assertTrue(ok2, err2)
+                reloaded2 = btv_led_ctl.load_config(tmp_path)
+                self.assertIsNone(reloaded2["standby_intensity_pct"])
+                self.assertEqual(reloaded2["effect"], "solid")
+
+                # Reject invalid field / value without overwriting config
+                for bad_patch in (
+                    {"unknown_key": 1},
+                    {"intensity_pct": 101},
+                    {"intensity_pct": True},
+                    {"effect": "strobe"},
+                    {"effect_speed": "turbo"},
+                    {"semantics": {"standby": "net_green"}},
+                ):
+                    ok_b, err_b = btv_led_ctl.apply_config_patch(reloaded2, bad_patch, conf_path=tmp_path)
+                    self.assertFalse(ok_b)
+                    self.assertTrue(err_b)
+        finally:
+            os.unlink(tmp_path)
+
 
 if __name__ == "__main__":
     unittest.main()

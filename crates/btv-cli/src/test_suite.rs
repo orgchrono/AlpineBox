@@ -385,7 +385,7 @@ def check_browser_launch():
 def check_web_hub_head_get():
     port = SPEC["web_hub_port"]
     statuses = []
-    for method, path in (("HEAD", "/"), ("GET", "/"), ("GET", "/clock")):
+    for method, path in (("HEAD", "/"), ("GET", "/"), ("GET", "/clock"), ("GET", "/leds"), ("GET", "/api/leds")):
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
         conn.request(method, path)
         resp = conn.getresponse()
@@ -398,13 +398,19 @@ def check_web_hub_head_get():
 
 def check_web_hub_csrf():
     port = SPEC["web_hub_port"]
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
-    conn.request("POST", "/action", body="op=theme_next", headers={{"Content-Type": "application/x-www-form-urlencoded"}})
-    resp = conn.getresponse()
-    resp.read()
-    conn.close()
-    ok = resp.status == 403
-    return ok, f"POST /action without CSRF -> HTTP {{resp.status}}"
+    results = []
+    for path, body, ctype in (
+        ("/action", "op=theme_next", "application/x-www-form-urlencoded"),
+        ("/api/leds", "{{}}", "application/json"),
+    ):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+        conn.request("POST", path, body=body, headers={{"Content-Type": ctype}})
+        resp = conn.getresponse()
+        resp.read()
+        conn.close()
+        results.append((path, resp.status))
+    ok = all(st == 403 for _, st in results)
+    return ok, ", ".join(f"POST {{p}}->{{st}}" for p, st in results)
 
 
 def check_ir_daemon():

@@ -38,18 +38,18 @@ start() {
     if [ -e /etc/runlevels/default/networkmanager ] || pidof NetworkManager >/dev/null 2>&1; then
         NM_MANAGED=1
     fi
-    for nic_path in /sys/class/net/end* /sys/class/net/eth* /sys/class/net/en*; do
-        [ ! -e "$nic_path" ] && continue
-        nic=$(basename "$nic_path")
-        ip link set "$nic" up 2>/dev/null || true
-        if [ "$NM_MANAGED" -eq 0 ]; then
+    if [ "$NM_MANAGED" -eq 0 ]; then
+        for nic_path in /sys/class/net/end* /sys/class/net/eth* /sys/class/net/en*; do
+            [ ! -e "$nic_path" ] && continue
+            nic=$(basename "$nic_path")
+            ip link set "$nic" up 2>/dev/null || true
             if command -v dhcpcd >/dev/null 2>&1; then
                 dhcpcd -h "$BTV_HOST" -b "$nic" >/dev/null 2>&1 || true
             elif command -v udhcpc >/dev/null 2>&1; then
                 udhcpc -i "$nic" -x "hostname:$BTV_HOST" -b >/dev/null 2>&1 || true
             fi
-        fi
-    done
+        done
+    fi
 
     if [ -x /usr/local/bin/btv-led-ctl ]; then
         if [ -f /run/btv_boot_done ]; then

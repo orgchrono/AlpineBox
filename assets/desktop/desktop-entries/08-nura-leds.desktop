@@ -1,9 +1,9 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Calibrar & Testar LEDs
-Comment=Calibrador Tri-State Multi-Janela via GPIO ioctl seguro
-Exec=xterm -fa Monospace -fs 11 -e sudo /usr/local/bin/btv-led-ctl --calibrate
+Name=Configurar LEDs
+Comment=Intensidade, Efeitos Visuais, Paleta de Cores e Presets dos LEDs
+Exec=/usr/local/bin/btv-open-url http://localhost:8080/leds
 Icon=/usr/share/pixmaps/nura_leds.svg
 Terminal=false
-Categories=Utility;Application;
+Categories=Settings;Utility;Application;

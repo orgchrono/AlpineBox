@@ -200,6 +200,61 @@ impl LedBehaviorPreset {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LedEffect {
+    #[default]
+    Solid,
+    Breathe,
+    Heartbeat,
+    DualWave,
+    WarmShift,
+    Candle,
+}
+
+impl LedEffect {
+    pub const ALL: [Self; 6] = [
+        Self::Solid,
+        Self::Breathe,
+        Self::Heartbeat,
+        Self::DualWave,
+        Self::WarmShift,
+        Self::Candle,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Breathe => "breathe",
+            Self::Heartbeat => "heartbeat",
+            Self::DualWave => "dual_wave",
+            Self::WarmShift => "warm_shift",
+            Self::Candle => "candle",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LedEffectSpeed {
+    Slow,
+    #[default]
+    Normal,
+    Fast,
+}
+
+impl LedEffectSpeed {
+    pub const ALL: [Self; 3] = [Self::Slow, Self::Normal, Self::Fast];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Slow => "slow",
+            Self::Normal => "normal",
+            Self::Fast => "fast",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LedSemanticsOverride {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -268,6 +323,12 @@ pub struct LedUserConfig {
     /// Dimmer especifico durante standby (5..=100%). Quando definido, substitui `intensity_pct` no standby.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standby_intensity_pct: Option<u8>,
+    /// Efeito visual animado em wake/online (solid, breathe, heartbeat, dual_wave, warm_shift, candle).
+    #[serde(default)]
+    pub effect: LedEffect,
+    /// Velocidade dos efeitos visuais animados (slow, normal, fast).
+    #[serde(default)]
+    pub effect_speed: LedEffectSpeed,
     /// Sobrescritas manuais por papel semantico (`[leds.semantics]`). Tem prioridade sobre `preset`.
     #[serde(default)]
     pub semantics: LedSemanticsOverride,
@@ -298,6 +359,8 @@ impl Default for LedUserConfig {
             net_mode: NetLedMode::Activity,
             intensity_pct: 100,
             standby_intensity_pct: None,
+            effect: LedEffect::Solid,
+            effect_speed: LedEffectSpeed::Normal,
             semantics: LedSemanticsOverride::default(),
         }
     }

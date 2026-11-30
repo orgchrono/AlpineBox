@@ -1,6 +1,7 @@
 "Nura BTV E9 Menu"
 "Hub Nura (Painel Web)" NULL exec "/usr/local/bin/btv-open-url http://localhost:8080"
 "Relogio Nixie-Digital" NULL exec "/usr/local/bin/btv-open-url http://localhost:8080/clock"
+"Configurar LEDs" NULL exec "/usr/local/bin/btv-open-url http://localhost:8080/leds"
 "Navegador Web" NULL exec "/usr/local/bin/btv-open-url https://www.google.com.br"
 "Player de Video / IPTV (MPV)" NULL exec "mpv --player-operation-mode=pseudo-gui"
 "Player de Musica (Audacious)" NULL exec "audacious"

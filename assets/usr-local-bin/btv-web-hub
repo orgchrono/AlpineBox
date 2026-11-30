@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Portal Web Local BTV E9 Nura Hub (POST + Token CSRF + Links dinamicos LAN)."""
+"""Portal Web Local BTV E9 Nura Hub (POST + Token CSRF + Painel de LEDs + Links LAN)."""
 
 import html
 import http.server
+import json
 import os
 import secrets
 import shutil
@@ -10,6 +11,70 @@ import subprocess
 import urllib.parse
 
 TOKEN_FILE = "/run/btv-web-hub.token"
+LED_CTL_CMD = ["/usr/bin/python3", "/usr/local/bin/btv-led-ctl"]
+
+DEFAULT_LED_STATUS = {
+    "version": "0.9.5",
+    "state": "wake",
+    "preset": "standard",
+    "power_mode": "green_pure",
+    "net_mode": "activity",
+    "intensity_pct": 100,
+    "standby_intensity_pct": None,
+    "effect": "solid",
+    "effect_speed": "normal",
+    "kernel_gpio_leds": "unbound",
+    "net_live": {
+        "status": "ok",
+        "transport": "wired",
+        "active_iface": "eth0",
+        "carrier": True,
+        "has_ipv4": True,
+        "has_route": True,
+        "active_bytes": 0,
+    },
+    "thermal_c": None,
+    "semantics": {
+        "booting": "blink:green",
+        "online": "green",
+        "busy": "lime",
+        "warning": "orange",
+        "standby": "red_weak",
+        "shutdown": "red_strong",
+        "night": "off",
+        "net_eth_idle": "net_green",
+        "net_eth_txrx": "blink:net_green",
+        "net_wifi_idle": "net_lime",
+        "net_wifi_txrx": "blink:net_lime",
+        "net_degraded": "net_orange",
+        "net_down": "net_red_strong",
+        "net_off": "net_off",
+    },
+    "presets": {
+        "standard": {"description": "Padrao equilibrado: Power verde/lime/laranja e red_weak visivel em standby; Net diferencia Ethernet (verde) de Wi-Fi (lime) com blink TX/RX."},
+        "cinema": {"description": "Sala/TV: remove piscadas TX/RX no Ethernet/Wi-Fi mantendo status continuo e standby red_weak."},
+        "stealth": {"description": "Discreto/Quarto: apaga Power (online e standby) e Net em uso normal; acende apenas em busy, warning, falha de rede ou shutdown."},
+        "night_dim": {"description": "Noturno suave: sem piscadas e intensidade sugerida de 35% (mantendo standby red_weak legivel).", "intensity_pct": 35, "standby_intensity_pct": 100},
+        "diagnostic": {"description": "Diagnostico: destaca busy, warning, net_degraded e net_down com blink."},
+    },
+    "states": {
+        "green": {"group": "power", "color": "green"},
+        "lime": {"group": "power", "color": "lime"},
+        "orange": {"group": "power", "color": "orange"},
+        "red_weak": {"group": "power", "color": "red_weak"},
+        "red_strong": {"group": "power", "color": "red_strong"},
+        "power_off": {"group": "power", "color": "off"},
+        "net_green": {"group": "net", "color": "green"},
+        "net_lime": {"group": "net", "color": "lime"},
+        "net_orange": {"group": "net", "color": "orange"},
+        "net_red_weak": {"group": "net", "color": "red_weak"},
+        "net_red_strong": {"group": "net", "color": "red_strong"},
+        "net_off": {"group": "net", "color": "off"},
+        "off": {"group": "all", "color": "all_off"},
+    },
+    "effects": ["solid", "breathe", "heartbeat", "dual_wave", "warm_shift", "candle"],
+    "effect_speeds": ["slow", "normal", "fast"],
+}
 
 
 def load_runtime_env():
@@ -39,6 +104,49 @@ try:
     os.chmod(TOKEN_FILE, 0o600)
 except OSError:
     pass
+
+
+def _offline_default_leds_status():
+    out = json.loads(json.dumps(DEFAULT_LED_STATUS))
+    out["offline_fallback"] = True
+    return out
+
+
+def get_leds_status():
+    try:
+        res = subprocess.run(
+            list(LED_CTL_CMD) + ["--status-json"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            data = json.loads(res.stdout)
+            if isinstance(data, dict):
+                return data
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return _offline_default_leds_status()
+
+
+def apply_leds_patch(patch):
+    if not isinstance(patch, dict):
+        return False, "Payload JSON invalido."
+    try:
+        res = subprocess.run(
+            list(LED_CTL_CMD) + ["--apply-json", json.dumps(patch, ensure_ascii=False)],
+            capture_output=True,
+            text=True,
+            timeout=6,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            data = json.loads(res.stdout)
+            if isinstance(data, dict):
+                return True, data
+        msg = (res.stderr or res.stdout or f"btv-led-ctl retornou codigo {res.returncode}").strip()
+        return False, msg
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        return False, f"Falha ao executar controlador de LEDs: {exc}"
 
 
 def get_telemetry():
@@ -140,6 +248,7 @@ form{{display:inline}}
     <p class="sub">Alpine Linux + OpenRC | Zero Swap em eMMC</p>
   </div>
   <div>
+    <a class="btn btn-sec" href="/leds">Configurar LEDs</a>
     <a class="btn btn-sec" href="/clock">Relogio Nixie</a>
     <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="theme_next"><button class="btn" type="submit">Trocar Tema E16</button></form>
   </div>
@@ -220,6 +329,407 @@ setInterval(tick,1000);tick();
 </body>
 </html>"""
 
+HTML_LEDS = """<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Painel de LEDs Nura — BTV E9</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--card2:#1c232d;--border:#30363d;--accent:#38bdf8;--green:#22c55e;--text:#e6edf3;--muted:#8b949e}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);padding:18px;line-height:1.45;max-width:1180px;margin:0 auto}
+.header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:14px;margin-bottom:18px;flex-wrap:wrap;gap:12px}
+.nav{display:flex;gap:8px;flex-wrap:wrap}
+.btn{display:inline-block;background:#238636;color:#fff;text-decoration:none;padding:8px 14px;border-radius:8px;font-size:13px;font-weight:600;border:1px solid transparent;cursor:pointer;transition:.15s}
+.btn:hover{filter:brightness(1.12)}
+.btn-sec{background:#1f6feb}
+.btn-mut{background:#21262d;border-color:var(--border);color:var(--text)}
+.btn-danger{background:#991b1b}
+.badges{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.badge{background:var(--card2);border:1px solid var(--border);border-radius:999px;padding:3px 10px;font-size:12px;color:#cbd5e1}
+.preview-bar{display:flex;align-items:center;justify-content:space-between;gap:18px;background:linear-gradient(135deg,#121821,#0a0e14);border:1px solid var(--border);border-radius:14px;padding:16px 20px;margin-bottom:18px;flex-wrap:wrap}
+.led-window{display:flex;align-items:center;gap:26px;padding:8px 16px;background:#05070a;border:1px solid #222933;border-radius:12px}
+.led-slot{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:68px}
+.led-dot{width:22px;height:22px;border-radius:50%;background:#1e293b;box-shadow:0 0 6px rgba(0,0,0,.6);transition:background .12s,box-shadow .12s,opacity .12s}
+.led-lbl{font-size:11px;letter-spacing:1.2px;color:#94a3b8;font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:16px;margin-bottom:16px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px}
+.card h2{color:var(--accent);font-size:16px;margin-bottom:10px}
+.sub{font-size:13px;color:var(--muted);margin-bottom:10px}
+.chip-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px}
+.opt{background:var(--card2);border:1px solid var(--border);border-radius:10px;padding:10px;color:var(--text);text-align:left;cursor:pointer;transition:.15s;display:flex;flex-direction:column;gap:4px}
+.opt:hover{border-color:var(--accent)}
+.opt.active{border-color:var(--accent);background:#14283e;box-shadow:0 0 0 1px var(--accent)}
+.opt strong{font-size:13px}
+.opt span{font-size:11px;color:var(--muted)}
+.swatch-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;margin-bottom:12px}
+.swatch{display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border-radius:9px;background:var(--card2);border:1px solid var(--border);color:var(--text);font-size:12px;font-weight:600;cursor:pointer}
+.swatch:hover{border-color:var(--accent)}
+.swatch.active{border-color:var(--accent);background:#14283e}
+.dot{width:11px;height:11px;border-radius:50%;display:inline-block}
+.slider-row{display:flex;align-items:center;gap:12px;margin:10px 0}
+input[type=range]{flex:1;accent-color:#38bdf8}
+.pct-val{min-width:46px;text-align:right;font-weight:700;color:var(--accent)}
+.speed-row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.toast{position:fixed;right:18px;bottom:18px;background:#1f6feb;color:#fff;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.show{opacity:1}
+.toast.err{background:#b91c1c}
+details{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin-bottom:16px}
+summary{cursor:pointer;font-weight:700;color:var(--accent);font-size:15px}
+.sem-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:12px}
+.sem-row{background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:5px;font-size:12px}
+select,input[type=number]{background:#0d1117;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 8px;font-size:12px}
+.form-fallback{margin-top:12px;padding-top:12px;border-top:1px solid var(--border);display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+.field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="header">
+  <div>
+    <h1>Painel de LEDs Nura</h1>
+    <div class="badges" id="telemetryBadges">
+      <span class="badge" id="bState">estado: ...</span>
+      <span class="badge" id="bPreset">preset: ...</span>
+      <span class="badge" id="bEffect">efeito: ...</span>
+      <span class="badge" id="bNet">rede: ...</span>
+      <span class="badge" id="bTemp">SoC: --</span>
+    </div>
+  </div>
+  <div class="nav">
+    <a class="btn btn-mut" href="/">Voltar ao Hub</a>
+    <a class="btn btn-sec" href="/clock">Relogio Nixie</a>
+  </div>
+</div>
+
+<div class="preview-bar">
+  <div class="led-window" aria-label="Simulador de LEDs">
+    <div class="led-slot"><div class="led-dot" id="simPower"></div><span class="led-lbl">POWER</span></div>
+    <div class="led-slot"><div class="led-dot" id="simNet"></div><span class="led-lbl">NET</span></div>
+  </div>
+  <div style="flex:1;min-width:220px">
+    <div style="font-weight:700;font-size:14px" id="simCaption">Pronto para ajustar intensidade, efeitos visuais e paleta</div>
+    <div class="sub" style="margin:4px 0 0 0">Aplicacao imediata em hardware via daemon PWM 100 Hz (gamma 2.0) e persistida em <code>/etc/btv/leds.conf</code>.</div>
+  </div>
+  <button class="btn" type="button" onclick="applyPatch({preset:'standard',power_mode:'green_pure',net_mode:'activity',intensity_pct:100,standby_intensity_pct:null,effect:'solid',effect_speed:'normal',power_state:'wake'})">Restaurar Padrao</button>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>Paletas Rapidas (1-clique)</h2>
+    <p class="sub">Combina brilho, preset, paleta e efeito visual instantaneamente.</p>
+    <div class="chip-grid" id="quickPalettes">
+      <button type="button" class="opt" onclick="applyPatch({preset:'standard',power_mode:'green_pure',net_mode:'activity',intensity_pct:100,standby_intensity_pct:null,effect:'solid',effect_speed:'normal',power_state:'wake'})"><strong>Esmeralda (Padrao)</strong><span>Verde 35%/25% equilibrado</span></button>
+      <button type="button" class="opt" onclick="applyPatch({power_mode:'lime',net_mode:'solid_lime',intensity_pct:90,effect:'solid',power_state:'wake'})"><strong>Neon Lima</strong><span>Verde-limao nas 2 janelas</span></button>
+      <button type="button" class="opt" onclick="applyPatch({power_mode:'orange',net_mode:'solid_orange',intensity_pct:85,effect:'candle',effect_speed:'normal',power_state:'wake'})"><strong>Ambar Nixie</strong><span>Laranja quente + vela</span></button>
+      <button type="button" class="opt" onclick="applyPatch({preset:'night_dim',power_mode:'red_weak',net_mode:'off',intensity_pct:35,standby_intensity_pct:100,effect:'solid',power_state:'wake'})"><strong>Rubi Noturno</strong><span>Vermelho suave + Net off</span></button>
+      <button type="button" class="opt" onclick="applyPatch({preset:'cinema',power_mode:'green_pure',net_mode:'activity',intensity_pct:40,effect:'breathe',effect_speed:'slow',power_state:'wake'})"><strong>Cinema Suave</strong><span>Brilho 40% + respiracao lenta</span></button>
+      <button type="button" class="opt" onclick="applyPatch({preset:'stealth',effect:'solid',power_state:'wake'})"><strong>Stealth (Apagado)</strong><span>Acende so alertas e shutdown</span></button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Intensidade (Gamma 2.0)</h2>
+    <p class="sub">Dimmer perceptual aplicado ao ciclo PWM sem alterar o equilibrio entre Power e Net.</p>
+    <div class="slider-row">
+      <span style="font-size:12px;width:96px">Brilho Ativo</span>
+      <input type="range" id="rngInt" min="5" max="100" value="100" oninput="document.getElementById('lblInt').textContent=this.value+'%'" onchange="applyPatch({intensity_pct:Number(this.value)})">
+      <span class="pct-val" id="lblInt">100%</span>
+    </div>
+    <div class="swatch-row">
+      <button type="button" class="btn btn-mut" onclick="applyPatch({intensity_pct:20})">20%</button>
+      <button type="button" class="btn btn-mut" onclick="applyPatch({intensity_pct:40})">40%</button>
+      <button type="button" class="btn btn-mut" onclick="applyPatch({intensity_pct:70})">70%</button>
+      <button type="button" class="btn btn-mut" onclick="applyPatch({intensity_pct:100})">100%</button>
+    </div>
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-top:8px;cursor:pointer">
+      <input type="checkbox" id="chkStandbyCustom" onchange="toggleStandbyCustom(this.checked)"> Brilho dedicado em Standby
+    </label>
+    <div class="slider-row" id="rowStandbySlider">
+      <span style="font-size:12px;width:96px">Standby PWM</span>
+      <input type="range" id="rngStb" min="5" max="100" value="100" oninput="document.getElementById('lblStb').textContent=this.value+'%'" onchange="if(document.getElementById('chkStandbyCustom').checked)applyPatch({standby_intensity_pct:Number(this.value)})">
+      <span class="pct-val" id="lblStb">auto</span>
+    </div>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>Efeitos Visuais</h2>
+    <p class="sub">Animacoes suaves em hardware quando em estado <code>wake/online</code> (suspensas automaticamente em erro termico ou standby).</p>
+    <div class="chip-grid" id="effectGrid">
+      <button type="button" class="opt" data-effect="solid" onclick="applyPatch({effect:'solid'})"><strong>Fixo (solid)</strong><span>Brilho continuo calibrado</span></button>
+      <button type="button" class="opt" data-effect="breathe" onclick="applyPatch({effect:'breathe'})"><strong>Respiracao (breathe)</strong><span>Pulso senoidal suave</span></button>
+      <button type="button" class="opt" data-effect="heartbeat" onclick="applyPatch({effect:'heartbeat'})"><strong>Batimento (heartbeat)</strong><span>Duplo pulso cardiaco</span></button>
+      <button type="button" class="opt" data-effect="dual_wave" onclick="applyPatch({effect:'dual_wave'})"><strong>Onda Dupla (dual_wave)</strong><span>Power e Net em contrafase</span></button>
+      <button type="button" class="opt" data-effect="warm_shift" onclick="applyPatch({effect:'warm_shift'})"><strong>Transicao RG (warm_shift)</strong><span>Verde -> Lima -> Laranja -> Rubi</span></button>
+      <button type="button" class="opt" data-effect="candle" onclick="applyPatch({effect:'candle'})"><strong>Vela Ambar (candle)</strong><span>Cintilacao organica ambar</span></button>
+    </div>
+    <div class="speed-row">
+      <span style="font-size:12px;color:var(--muted);align-self:center">Velocidade:</span>
+      <button type="button" class="swatch" data-speed="slow" onclick="applyPatch({effect_speed:'slow'})">Lento</button>
+      <button type="button" class="swatch" data-speed="normal" onclick="applyPatch({effect_speed:'normal'})">Normal</button>
+      <button type="button" class="swatch" data-speed="fast" onclick="applyPatch({effect_speed:'fast'})">Rapido</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Paleta de Cores Manual</h2>
+    <p class="sub">Escolha direta para cada janela frontal (<code>power_mode</code> e <code>net_mode</code>):</p>
+    <div style="font-size:12px;font-weight:700;color:#cbd5e1">Janela POWER</div>
+    <div class="swatch-row" id="powerSwatches">
+      <button type="button" class="swatch" data-pm="green_pure" onclick="applyPatch({power_mode:'green_pure',power_state:'wake'})"><span class="dot" style="background:#22c55e"></span>Verde</button>
+      <button type="button" class="swatch" data-pm="lime" onclick="applyPatch({power_mode:'lime',power_state:'wake'})"><span class="dot" style="background:#a3e635"></span>Lima</button>
+      <button type="button" class="swatch" data-pm="orange" onclick="applyPatch({power_mode:'orange',power_state:'wake'})"><span class="dot" style="background:#fb923c"></span>Laranja</button>
+      <button type="button" class="swatch" data-pm="red_weak" onclick="applyPatch({power_mode:'red_weak',power_state:'wake'})"><span class="dot" style="background:#991b1b"></span>Verm. Fraco</button>
+      <button type="button" class="swatch" data-pm="red_strong" onclick="applyPatch({power_mode:'red_strong',power_state:'wake'})"><span class="dot" style="background:#ef4444"></span>Verm. Forte</button>
+      <button type="button" class="swatch" data-pm="power_off" onclick="applyPatch({power_mode:'power_off',power_state:'wake'})"><span class="dot" style="background:#1e293b"></span>Apagado</button>
+    </div>
+    <div style="font-size:12px;font-weight:700;color:#cbd5e1">Janela NET</div>
+    <div class="swatch-row" id="netSwatches">
+      <button type="button" class="swatch" data-nm="activity" onclick="applyPatch({net_mode:'activity'})"><span class="dot" style="background:linear-gradient(135deg,#22c55e,#f59e0b)"></span>Auto Rede</button>
+      <button type="button" class="swatch" data-nm="activity_orange" onclick="applyPatch({net_mode:'activity_orange'})"><span class="dot" style="background:#fb923c"></span>Ativ. Laranja</button>
+      <button type="button" class="swatch" data-nm="solid_green" onclick="applyPatch({net_mode:'solid_green'})"><span class="dot" style="background:#22c55e"></span>Verde</button>
+      <button type="button" class="swatch" data-nm="solid_lime" onclick="applyPatch({net_mode:'solid_lime'})"><span class="dot" style="background:#a3e635"></span>Lima</button>
+      <button type="button" class="swatch" data-nm="solid_orange" onclick="applyPatch({net_mode:'solid_orange'})"><span class="dot" style="background:#fb923c"></span>Laranja</button>
+      <button type="button" class="swatch" data-nm="solid_red_weak" onclick="applyPatch({net_mode:'solid_red_weak'})"><span class="dot" style="background:#991b1b"></span>Verm. Fraco</button>
+      <button type="button" class="swatch" data-nm="solid_red_strong" onclick="applyPatch({net_mode:'solid_red_strong'})"><span class="dot" style="background:#ef4444"></span>Vermelho</button>
+      <button type="button" class="swatch" data-nm="off" onclick="applyPatch({net_mode:'off'})"><span class="dot" style="background:#1e293b"></span>Apagado</button>
+    </div>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>Presets de Comportamento</h2>
+    <p class="sub">Define o comportamento automatico de boot, rede, standby e alertas:</p>
+    <div class="swatch-row" id="presetRow">
+      <button type="button" class="opt" data-preset="standard" onclick="applyPatch({preset:'standard'})"><strong>standard</strong><span>Equilibrado</span></button>
+      <button type="button" class="opt" data-preset="cinema" onclick="applyPatch({preset:'cinema'})"><strong>cinema</strong><span>Sem piscadas TX/RX</span></button>
+      <button type="button" class="opt" data-preset="stealth" onclick="applyPatch({preset:'stealth'})"><strong>stealth</strong><span>Discreto em standby/uso</span></button>
+      <button type="button" class="opt" data-preset="night_dim" onclick="applyPatch({preset:'night_dim'})"><strong>night_dim</strong><span>Suave 35% + standby legivel</span></button>
+      <button type="button" class="opt" data-preset="diagnostic" onclick="applyPatch({preset:'diagnostic'})"><strong>diagnostic</strong><span>Destaca falhas com blink</span></button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Testar Estados do Sistema</h2>
+    <p class="sub">Simula imediatamente o estado operacional atual da Box:</p>
+    <div class="swatch-row">
+      <button type="button" class="btn" onclick="applyPatch({power_state:'wake'})">Wake / Online</button>
+      <button type="button" class="btn btn-sec" onclick="applyPatch({power_state:'busy'})">Busy (Lima)</button>
+      <button type="button" class="btn btn-mut" onclick="applyPatch({power_state:'warning'})">Warning (Laranja)</button>
+      <button type="button" class="btn btn-danger" onclick="applyPatch({power_state:'standby'})">Standby</button>
+      <button type="button" class="btn btn-mut" onclick="applyPatch({power_state:'night'})">Noturno (Apagado)</button>
+    </div>
+  </div>
+</div>
+
+<details>
+  <summary>Mapeamento Semantico Avancado e Fallback HTTP (sem JavaScript)</summary>
+  <p class="sub" style="margin-top:8px">Personalize cada papel semantico individual (com ou sem <code>blink:</code>):</p>
+  <div class="sem-grid" id="semGrid"></div>
+  <div style="margin-top:10px">
+    <button type="button" class="btn" onclick="saveSemantics()">Aplicar Semantica</button>
+  </div>
+  <form method="POST" action="/leds/apply" class="form-fallback">
+    <input type="hidden" name="token" value="__CSRF_TOKEN__">
+    <div class="field">Preset<select name="preset" id="fPreset"><option value="">(manter)</option><option value="standard">standard</option><option value="cinema">cinema</option><option value="stealth">stealth</option><option value="night_dim">night_dim</option><option value="diagnostic">diagnostic</option></select></div>
+    <div class="field">Intensidade (%)<input type="number" name="intensity_pct" id="fInt" min="5" max="100" placeholder="100"></div>
+    <div class="field">Efeito<select name="effect" id="fEff"><option value="">(manter)</option><option value="solid">solid</option><option value="breathe">breathe</option><option value="heartbeat">heartbeat</option><option value="dual_wave">dual_wave</option><option value="warm_shift">warm_shift</option><option value="candle">candle</option></select></div>
+    <div class="field">Velocidade<select name="effect_speed" id="fSpd"><option value="">(manter)</option><option value="slow">slow</option><option value="normal">normal</option><option value="fast">fast</option></select></div>
+    <div class="field">Power<select name="power_mode" id="fPm"><option value="">(manter)</option><option value="green_pure">green_pure</option><option value="lime">lime</option><option value="orange">orange</option><option value="red_weak">red_weak</option><option value="red_strong">red_strong</option><option value="power_off">power_off</option></select></div>
+    <div class="field">Net<select name="net_mode" id="fNm"><option value="">(manter)</option><option value="activity">activity</option><option value="activity_orange">activity_orange</option><option value="solid_green">solid_green</option><option value="solid_lime">solid_lime</option><option value="solid_orange">solid_orange</option><option value="solid_red_weak">solid_red_weak</option><option value="solid_red_strong">solid_red_strong</option><option value="off">off</option></select></div>
+    <button type="submit" class="btn btn-sec">Aplicar via POST</button>
+  </form>
+</details>
+
+<div class="toast" id="toast"></div>
+
+<script>
+var CSRF_TOKEN = "__CSRF_TOKEN__";
+var STATE = __INITIAL_STATE_JSON__;
+var SEM_ROLES = [
+  ["booting", false], ["online", false], ["busy", false], ["warning", false],
+  ["standby", false], ["shutdown", false],
+  ["net_eth_idle", true], ["net_eth_txrx", true], ["net_wifi_idle", true],
+  ["net_wifi_txrx", true], ["net_degraded", true], ["net_down", true]
+];
+var POWER_OPTS = ["green", "lime", "orange", "red_weak", "red_strong", "power_off", "off"];
+var NET_OPTS = ["net_green", "net_lime", "net_orange", "net_red_weak", "net_red_strong", "net_off", "off"];
+var COLOR_MAP = {
+  green_pure: "#22c55e", green: "#22c55e", light_green_mix: "#4ade80",
+  lime: "#a3e635", net_lime: "#a3e635", solid_lime: "#a3e635",
+  orange: "#fb923c", net_orange: "#fb923c", solid_orange: "#fb923c", activity_orange: "#fb923c",
+  red_weak: "#991b1b", solid_red_weak: "#991b1b", net_red_weak: "#991b1b",
+  red_strong: "#ef4444", red_standby: "#ef4444", net_red_strong: "#ef4444", solid_red_strong: "#ef4444", solid_red: "#ef4444",
+  power_off: "#1e293b", off: "#1e293b", net_off: "#1e293b",
+  net_green: "#22c55e", solid_green: "#22c55e", breathe: "#38bdf8"
+};
+
+function showToast(msg, isErr) {
+  var el = document.getElementById("toast");
+  el.textContent = msg;
+  el.className = "toast show" + (isErr ? " err" : "");
+  clearTimeout(window._tt);
+  window._tt = setTimeout(function() { el.className = "toast"; }, 2200);
+}
+
+function buildSemGrid() {
+  var box = document.getElementById("semGrid");
+  box.innerHTML = "";
+  SEM_ROLES.forEach(function(item) {
+    var role = item[0], isNet = item[1];
+    var cur = (STATE.semantics || {})[role] || "";
+    var isBlink = cur.indexOf("blink:") === 0;
+    var base = isBlink ? cur.slice(6) : cur;
+    var row = document.createElement("div");
+    row.className = "sem-row";
+    var opts = (isNet ? NET_OPTS : POWER_OPTS).map(function(o) {
+      return '<option value="' + o + '"' + (o === base ? ' selected' : '') + '>' + o + '</option>';
+    }).join("");
+    row.innerHTML = '<strong>' + role + '</strong>' +
+      '<select data-sem-role="' + role + '">' + opts + '</select>' +
+      '<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-sem-blink="' + role + '"' + (isBlink ? ' checked' : '') + '> piscar (blink)</label>';
+    box.appendChild(row);
+  });
+}
+
+function renderState() {
+  document.getElementById("bState").textContent = "estado: " + (STATE.state || "wake");
+  document.getElementById("bPreset").textContent = "preset: " + (STATE.preset || "standard");
+  document.getElementById("bEffect").textContent = "efeito: " + (STATE.effect || "solid") + " (" + (STATE.effect_speed || "normal") + ")";
+  var nl = STATE.net_live || {};
+  document.getElementById("bNet").textContent = "rede: " + (nl.transport || "none") + ":" + (nl.status || "?") + (nl.active_iface ? " (" + nl.active_iface + ")" : "");
+  document.getElementById("bTemp").textContent = STATE.thermal_c != null ? ("SoC: " + STATE.thermal_c + " C") : "SoC: --";
+
+  var ipct = STATE.intensity_pct || 100;
+  document.getElementById("rngInt").value = ipct;
+  document.getElementById("lblInt").textContent = ipct + "%";
+  document.getElementById("fInt").value = ipct;
+
+  var si = STATE.standby_intensity_pct;
+  document.getElementById("chkStandbyCustom").checked = si != null;
+  document.getElementById("rngStb").disabled = si == null;
+  if (si != null) {
+    document.getElementById("rngStb").value = si;
+    document.getElementById("lblStb").textContent = si + "%";
+  } else {
+    document.getElementById("lblStb").textContent = "auto";
+  }
+
+  document.querySelectorAll("[data-effect]").forEach(function(b) {
+    b.classList.toggle("active", b.getAttribute("data-effect") === STATE.effect);
+  });
+  document.querySelectorAll("[data-speed]").forEach(function(b) {
+    b.classList.toggle("active", b.getAttribute("data-speed") === STATE.effect_speed);
+  });
+  document.querySelectorAll("[data-pm]").forEach(function(b) {
+    b.classList.toggle("active", b.getAttribute("data-pm") === STATE.power_mode);
+  });
+  document.querySelectorAll("[data-nm]").forEach(function(b) {
+    b.classList.toggle("active", b.getAttribute("data-nm") === STATE.net_mode);
+  });
+  document.querySelectorAll("[data-preset]").forEach(function(b) {
+    b.classList.toggle("active", b.getAttribute("data-preset") === STATE.preset);
+  });
+  buildSemGrid();
+  updateSimColors();
+}
+
+function resolvePreviewColor(isNet) {
+  var st = STATE.state || "wake";
+  var sem = STATE.semantics || {};
+  if (!isNet) {
+    if (st === "standby") return COLOR_MAP[(sem.standby || "red_weak").replace("blink:", "")] || "#991b1b";
+    if (st === "shutdown") return COLOR_MAP[(sem.shutdown || "red_strong").replace("blink:", "")] || "#ef4444";
+    if (st === "night") return "#1e293b";
+    if (st === "busy") return COLOR_MAP[(sem.busy || "lime").replace("blink:", "")] || "#a3e635";
+    if (st === "warning") return COLOR_MAP[(sem.warning || "orange").replace("blink:", "")] || "#fb923c";
+    if (STATE.power_mode === "green_pure") return COLOR_MAP[(sem.online || "green").replace("blink:", "")] || "#22c55e";
+    return COLOR_MAP[STATE.power_mode] || "#22c55e";
+  }
+  if (st === "standby" || st === "shutdown" || st === "night") return "#1e293b";
+  if (STATE.net_mode === "activity") {
+    var nl = STATE.net_live || {};
+    if (nl.status === "down") return COLOR_MAP[(sem.net_down || "net_red_strong").replace("blink:", "")] || "#ef4444";
+    if (nl.status === "degraded") return COLOR_MAP[(sem.net_degraded || "net_orange").replace("blink:", "")] || "#fb923c";
+    if (nl.transport === "wifi") return COLOR_MAP[(sem.net_wifi_idle || "net_lime").replace("blink:", "")] || "#a3e635";
+    return COLOR_MAP[(sem.net_eth_idle || "net_green").replace("blink:", "")] || "#22c55e";
+  }
+  return COLOR_MAP[STATE.net_mode] || "#22c55e";
+}
+
+function updateSimColors() {
+  var p = document.getElementById("simPower");
+  var n = document.getElementById("simNet");
+  var pc = resolvePreviewColor(false);
+  var nc = resolvePreviewColor(true);
+  p.style.background = pc;
+  p.style.boxShadow = pc === "#1e293b" ? "none" : "0 0 14px " + pc;
+  n.style.background = nc;
+  n.style.boxShadow = nc === "#1e293b" ? "none" : "0 0 14px " + nc;
+}
+
+function toggleStandbyCustom(enabled) {
+  if (enabled) {
+    var val = Number(document.getElementById("rngStb").value || 80);
+    applyPatch({standby_intensity_pct: val});
+  } else {
+    applyPatch({standby_intensity_pct: null});
+  }
+}
+
+function saveSemantics() {
+  var sem = {};
+  SEM_ROLES.forEach(function(item) {
+    var role = item[0];
+    var sel = document.querySelector('[data-sem-role="' + role + '"]');
+    var chk = document.querySelector('[data-sem-blink="' + role + '"]');
+    if (sel) sem[role] = (chk && chk.checked ? "blink:" : "") + sel.value;
+  });
+  applyPatch({semantics: sem});
+}
+
+function applyPatch(patch) {
+  fetch("/api/leds", {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-CSRF-Token": CSRF_TOKEN},
+    body: JSON.stringify(patch)
+  })
+  .then(function(r) { return r.json().then(function(d) { return {ok: r.ok, data: d}; }); })
+  .then(function(res) {
+    if (!res.ok || res.data.ok === false) {
+      showToast(res.data.error || "Falha ao aplicar configuracao", true);
+      return;
+    }
+    STATE = res.data;
+    renderState();
+    showToast("LEDs atualizados (" + STATE.preset + " | " + STATE.effect + " | " + STATE.intensity_pct + "%)", false);
+  })
+  .catch(function(e) { showToast("Erro de comunicacao: " + e, true); });
+}
+
+setInterval(function() {
+  var eff = STATE.effect || "solid";
+  var st = STATE.state || "wake";
+  var p = document.getElementById("simPower");
+  var n = document.getElementById("simNet");
+  if (st !== "wake" && st !== "online") { p.style.opacity = "1"; n.style.opacity = "1"; return; }
+  var t = Date.now() / 1000.0;
+  if (eff === "breathe") { p.style.opacity = (0.25 + 0.75 * (0.5 - 0.5 * Math.cos(t * 2.0))).toFixed(2); n.style.opacity = "1"; }
+  else if (eff === "heartbeat") { var u = (t % 1.35) / 1.35; var k = u < 0.35 ? 1.0 : 0.25; p.style.opacity = String(k); n.style.opacity = "1"; }
+  else if (eff === "dual_wave") { var w = 0.5 + 0.5 * Math.cos(t * 2.2); p.style.opacity = (0.25 + 0.75 * w).toFixed(2); n.style.opacity = (0.25 + 0.75 * (1 - w)).toFixed(2); }
+  else if (eff === "warm_shift") { var cols = ["#22c55e","#a3e635","#fb923c","#ef4444"]; var c = cols[Math.floor(t) % 4]; p.style.background = c; p.style.boxShadow = "0 0 14px " + c; p.style.opacity = "1"; }
+  else if (eff === "candle") { p.style.background = "#fb923c"; p.style.boxShadow = "0 0 14px #fb923c"; p.style.opacity = (0.55 + 0.45 * Math.abs(Math.sin(t * 5.0))).toFixed(2); }
+  else { p.style.opacity = "1"; n.style.opacity = "1"; }
+}, 140);
+
+renderState();
+</script>
+</body>
+</html>"""
+
 ALLOWED_PROFILES = {
     "hub-sala",
     "jukebox",
@@ -241,30 +751,109 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def do_HEAD(self):
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+    def _send_bytes(self, code, ctype, data, extra_headers=None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        for hk, hv in (extra_headers or {}).items():
+            self.send_header(hk, hv)
         self.end_headers()
+        if data is not None:
+            self.wfile.write(data)
+
+    def do_HEAD(self):
+        path = urllib.parse.urlparse(self.path).path
+        ctype = "application/json; charset=utf-8" if path == "/api/leds" else "text/html; charset=utf-8"
+        self._send_bytes(200, ctype, None)
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/clock":
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(HTML_CLOCK.encode("utf-8"))
+            self._send_bytes(200, "text/html; charset=utf-8", HTML_CLOCK.encode("utf-8"))
+            return
+        if parsed.path == "/api/leds":
+            payload = json.dumps(get_leds_status(), ensure_ascii=False).encode("utf-8")
+            self._send_bytes(200, "application/json; charset=utf-8", payload, {"Cache-Control": "no-store"})
+            return
+        if parsed.path == "/leds":
+            st_json = json.dumps(get_leds_status(), ensure_ascii=False).replace("</", "<\\/")
+            page = (
+                HTML_LEDS.replace("__CSRF_TOKEN__", html.escape(CSRF_TOKEN))
+                .replace("__INITIAL_STATE_JSON__", st_json)
+            )
+            self._send_bytes(200, "text/html; charset=utf-8", page.encode("utf-8"), {"Cache-Control": "no-store"})
             return
         t = get_telemetry()
         t["token"] = CSRF_TOKEN
         t["extra_links"] = render_extra_links()
         body = HTML_DASH.format(**t)
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.end_headers()
-        self.wfile.write(body.encode("utf-8"))
+        self._send_bytes(200, "text/html; charset=utf-8", body.encode("utf-8"))
 
     def do_POST(self):
-        if self.path != "/action":
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/api/leds":
+            length = min(16384, max(0, int(self.headers.get("Content-Length", "0") or 0)))
+            raw = self.rfile.read(length).decode("utf-8", errors="ignore")
+            try:
+                body_obj = json.loads(raw) if raw.strip() else {}
+            except ValueError:
+                err_b = json.dumps({"ok": False, "error": "Invalid JSON"}).encode("utf-8")
+                self._send_bytes(400, "application/json; charset=utf-8", err_b)
+                return
+            if not isinstance(body_obj, dict):
+                err_b = json.dumps({"ok": False, "error": "Payload must be JSON object"}).encode("utf-8")
+                self._send_bytes(400, "application/json; charset=utf-8", err_b)
+                return
+            tok = self.headers.get("X-CSRF-Token") or str(body_obj.get("token", ""))
+            if not secrets.compare_digest(str(tok), CSRF_TOKEN):
+                err_b = json.dumps({"ok": False, "error": "Invalid CSRF token"}).encode("utf-8")
+                self._send_bytes(403, "application/json; charset=utf-8", err_b)
+                return
+            patch = {k: v for k, v in body_obj.items() if k != "token"}
+            ok, res = apply_leds_patch(patch)
+            if ok:
+                out = dict(res) if isinstance(res, dict) else {}
+                out["ok"] = True
+                self._send_bytes(200, "application/json; charset=utf-8", json.dumps(out, ensure_ascii=False).encode("utf-8"))
+            else:
+                self._send_bytes(400, "application/json; charset=utf-8", json.dumps({"ok": False, "error": str(res)}, ensure_ascii=False).encode("utf-8"))
+            return
+
+        if path == "/leds/apply":
+            length = min(8192, max(0, int(self.headers.get("Content-Length", "0") or 0)))
+            raw = self.rfile.read(length).decode("utf-8", errors="ignore")
+            form = urllib.parse.parse_qs(raw)
+            tok = form.get("token", [""])[0]
+            if not secrets.compare_digest(tok, CSRF_TOKEN):
+                self.send_error(403, "Invalid CSRF token")
+                return
+            patch = {}
+            for key in ("preset", "effect", "effect_speed", "power_mode", "net_mode", "power_state"):
+                v = form.get(key, [""])[0].strip()
+                if v:
+                    patch[key] = v
+            raw_int = form.get("intensity_pct", [""])[0].strip()
+            if raw_int:
+                try:
+                    patch["intensity_pct"] = int(raw_int)
+                except ValueError:
+                    pass
+            raw_si = form.get("standby_intensity_pct", [""])[0].strip()
+            if raw_si:
+                if raw_si.lower() in ("auto", "none"):
+                    patch["standby_intensity_pct"] = None
+                else:
+                    try:
+                        patch["standby_intensity_pct"] = int(raw_si)
+                    except ValueError:
+                        pass
+            if patch:
+                apply_leds_patch(patch)
+            self.send_response(303)
+            self.send_header("Location", "/leds")
+            self.end_headers()
+            return
+
+        if path != "/action":
             self.send_error(404)
             return
         length = min(4096, int(self.headers.get("Content-Length", "0") or 0))

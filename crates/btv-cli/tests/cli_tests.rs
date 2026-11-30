@@ -163,6 +163,7 @@ fn builds_ota_tar_with_expected_critical_files() {
         "rootfs/etc/btv/btv-leds-overlay.dts",
         "rootfs/etc/btv/profiles.json",
         "rootfs/etc/chrony/chrony.conf",
+        "rootfs/etc/NetworkManager/system-connections/btv-eth0.nmconnection",
         "rootfs/etc/firefox/policies/policies.json",
         "rootfs/etc/sysctl.conf",
         "rootfs/etc/init.d/btv-performance",

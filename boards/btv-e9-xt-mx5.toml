@@ -126,7 +126,7 @@ window = "net"
 channel = "green"
 off_state = "low"
 default_duty = 25
-description = "Verde Net (cabo=25% PWM 8mA equilibrado com Power 35% 4mA; Wi-Fi lime=35%+red; degradado orange=5%+red)"
+description = "Verde Net (cabo=25% PWM 8mA equilibrado com Power 35% 4mA; Wi-Fi lime=18%+55% red; degradado orange=4%+60% red)"
 
 [[leds]]
 role = "net_err"
@@ -170,9 +170,9 @@ pins = [
 name = "lime"
 group = "power"
 color = "lime"
-description = "Lima vivo no Power: canal verde + vermelho ativo em HIGH"
+description = "Lima vivo equilibrado no Power: verde em PWM 35% + vermelho em HIGH (evita vazamento verde no acrilico do Net)"
 pins = [
-  { chip = "gpiochip3", line = 21, state = "high" },
+  { chip = "gpiochip3", line = 21, state = "high", duty = 35 },
   { chip = "gpiochip0", line = 1, state = "high" },
 ]
 
@@ -230,20 +230,30 @@ pins = [
 name = "net_lime"
 group = "net"
 color = "lime"
-description = "Lima na janela Net (Wi-Fi conectado: verde PWM 35% + vermelho HIGH)"
+description = "Lima equilibrado na janela Net (Wi-Fi conectado: verde PWM 18% + vermelho PWM 55% em 8mA)"
 pins = [
-  { chip = "gpiochip2", line = 8, state = "high", duty = 35 },
-  { chip = "gpiochip2", line = 14, state = "high" },
+  { chip = "gpiochip2", line = 8, state = "high", duty = 18 },
+  { chip = "gpiochip2", line = 14, state = "high", duty = 55 },
 ]
 
 [[led_states]]
 name = "net_orange"
 group = "net"
 color = "orange"
-description = "Laranja na janela Net (rede degradada: verde PWM 5% + vermelho HIGH)"
+description = "Laranja saturado na janela Net (rede degradada: verde PWM 4% + vermelho PWM 60% em 8mA)"
 pins = [
-  { chip = "gpiochip2", line = 8, state = "high", duty = 5 },
-  { chip = "gpiochip2", line = 14, state = "high" },
+  { chip = "gpiochip2", line = 8, state = "high", duty = 4 },
+  { chip = "gpiochip2", line = 14, state = "high", duty = 60 },
+]
+
+[[led_states]]
+name = "net_red_weak"
+group = "net"
+color = "red_weak"
+description = "Vermelho fraco equilibrado na janela Net (PWM 14% em 8mA iguala Power red_weak 18% em 4mA)"
+pins = [
+  { chip = "gpiochip2", line = 8, state = "low" },
+  { chip = "gpiochip2", line = 14, state = "high", duty = 14 },
 ]
 
 [[led_states]]

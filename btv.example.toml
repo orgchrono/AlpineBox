@@ -32,6 +32,10 @@ net_mode = "activity"
 intensity_pct = 100
 # Dimmer especifico durante standby (5..=100%). Quando definido, substitui intensity_pct em standby.
 # standby_intensity_pct = 80
+# Efeito visual animado em wake/online: "solid" | "breathe" | "heartbeat" | "dual_wave" | "warm_shift" | "candle"
+effect = "solid"
+# Velocidade da animacao: "slow" | "normal" | "fast"
+effect_speed = "normal"
 
 # Sobrescritas manuais por papel semantico (opcional; tem prioridade sobre `preset`):
 # Estados disponiveis em btv-e9-xt-mx5:

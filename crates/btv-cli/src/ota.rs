@@ -222,7 +222,7 @@ start-stop-daemon --stop --pidfile /run/btv-led-ctl.pid 2>/dev/null || true
 start-stop-daemon --stop --pidfile /run/btv-web-hub.pid 2>/dev/null || true
 
 echo ">>> [1/6] Instalando binarios e scripts em /usr/local/bin..."
-mkdir -p /usr/local/bin /etc/btv /etc/init.d /etc/conf.d /etc/X11/xorg.conf.d /etc/firefox/policies /etc/rc_keymaps /etc/modprobe.d /etc/modules-load.d /etc/udev/rules.d /etc/NetworkManager/conf.d /etc/chrony /var/lib/chrony /var/lib/misc /etc/dnsmasq.d /etc/sudoers.d
+mkdir -p /usr/local/bin /etc/btv /etc/init.d /etc/conf.d /etc/X11/xorg.conf.d /etc/firefox/policies /etc/rc_keymaps /etc/modprobe.d /etc/modules-load.d /etc/udev/rules.d /etc/NetworkManager/conf.d /etc/NetworkManager/system-connections /etc/chrony /var/lib/chrony /var/lib/misc /etc/dnsmasq.d /etc/sudoers.d
 cp -rf "$STAGE/usr/local/bin/." /usr/local/bin/ 2>/dev/null || true
 chown root:root /usr/local/bin/btv-* 2>/dev/null || true
 chmod 755 /usr/local/bin/btv-* 2>/dev/null || true
@@ -250,8 +250,10 @@ cp -rf "$STAGE/etc/sysctl.conf" /etc/sysctl.conf 2>/dev/null || true
 [ -d "$STAGE/usr/share/pixmaps" ] && cp -rf "$STAGE/usr/share/pixmaps/." /usr/share/pixmaps/ 2>/dev/null || true
 [ -d "$STAGE/usr/share/applications" ] && cp -rf "$STAGE/usr/share/applications/." /usr/share/applications/ 2>/dev/null || true
 
-chown -R root:root /etc/btv /etc/X11 /etc/firefox /etc/chrony 2>/dev/null || true
+chown -R root:root /etc/btv /etc/X11 /etc/firefox /etc/chrony /etc/NetworkManager/system-connections 2>/dev/null || true
 chown root:root /etc/asound.conf /etc/sysctl.conf /etc/NetworkManager/conf.d/10-btv-wifi.conf 2>/dev/null || true
+chmod 700 /etc/NetworkManager/system-connections 2>/dev/null || true
+chmod 600 /etc/NetworkManager/system-connections/*.nmconnection 2>/dev/null || true
 chmod 644 /etc/btv/leds.conf /etc/btv/runtime.env /etc/btv/btv-leds-overlay.dts /etc/btv/manifest.json /etc/btv/profiles.json /etc/chrony/chrony.conf /etc/NetworkManager/conf.d/10-btv-wifi.conf /etc/asound.conf /etc/sysctl.conf 2>/dev/null || true
 chmod 755 /etc/X11 /etc/X11/xorg.conf.d /etc/btv /etc/btv/xinitrc /etc/firefox /etc/firefox/policies \
           /etc/init.d /etc/udev /etc/udev/rules.d /etc/rc_keymaps /etc/modprobe.d \
@@ -418,6 +420,9 @@ fi
 if [ -x /etc/init.d/chronyd ]; then
     rc-service chronyd restart >/dev/null 2>&1 || rc-service chronyd start >/dev/null 2>&1 || true
 fi
+if command -v nmcli >/dev/null 2>&1 && pidof NetworkManager >/dev/null 2>&1; then
+    nmcli connection reload >/dev/null 2>&1 || true
+fi
 for s in {svc_default}; do
     case "$s" in
         sshd|networkmanager|bluetooth|btv-ir-remote|chronyd) continue ;;
@@ -535,7 +540,7 @@ pub fn build_ota_tar_gz_with_manifest(
             || rel_unix.ends_with("/.xinitrc")
         {
             0o755
-        } else if rel_unix.ends_with("/authorized_keys") {
+        } else if rel_unix.ends_with("/authorized_keys") || rel_unix.ends_with(".nmconnection") {
             0o600
         } else {
             0o644

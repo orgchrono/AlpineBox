@@ -32,6 +32,8 @@
     },
     "leds": {
       "default": {
+        "effect": "solid",
+        "effect_speed": "normal",
         "intensity_pct": 100,
         "net_mode": "activity",
         "power_mode": "green_pure",
@@ -189,6 +191,25 @@
         "diagnostic"
       ]
     },
+    "LedEffect": {
+      "type": "string",
+      "enum": [
+        "solid",
+        "breathe",
+        "heartbeat",
+        "dual_wave",
+        "warm_shift",
+        "candle"
+      ]
+    },
+    "LedEffectSpeed": {
+      "type": "string",
+      "enum": [
+        "slow",
+        "normal",
+        "fast"
+      ]
+    },
     "LedSemanticsOverride": {
       "type": "object",
       "properties": {
@@ -281,6 +302,24 @@
     "LedUserConfig": {
       "type": "object",
       "properties": {
+        "effect": {
+          "description": "Efeito visual animado em wake/online (solid, breathe, heartbeat, dual_wave, warm_shift, candle).",
+          "default": "solid",
+          "allOf": [
+            {
+              "$ref": "#/definitions/LedEffect"
+            }
+          ]
+        },
+        "effect_speed": {
+          "description": "Velocidade dos efeitos visuais animados (slow, normal, fast).",
+          "default": "normal",
+          "allOf": [
+            {
+              "$ref": "#/definitions/LedEffectSpeed"
+            }
+          ]
+        },
         "intensity_pct": {
           "description": "Dimmer global em regime normal (5..=100%).",
           "default": 100,

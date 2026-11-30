@@ -170,11 +170,13 @@ BTV_POWER_TRIPLE_TAP_WINDOW_MS=\"{}\"\n",
             .collect();
 
         let mut out = format!(
-            "[global]\npreset = {}\npower_mode = {}\nnet_mode = {}\nintensity_pct = {}\n",
+            "[global]\npreset = {}\npower_mode = {}\nnet_mode = {}\nintensity_pct = {}\neffect = {}\neffect_speed = {}\n",
             self.config.leds.preset.as_str(),
             self.config.leds.power_mode.as_str(),
             self.config.leds.net_mode.as_str(),
             self.config.leds.intensity_pct,
+            self.config.leds.effect.as_str(),
+            self.config.leds.effect_speed.as_str(),
         );
         if let Some(standby_pct) = self.config.leds.effective_standby_intensity_pct() {
             let _ = writeln!(out, "standby_intensity_pct = {standby_pct}");

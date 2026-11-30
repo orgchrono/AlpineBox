@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 
-VERSION = "0.9.4"
+VERSION = "0.9.5"
 CONF_FILE = "/etc/btv/leds.conf"
 STATE_FILE = "/run/btv_power_state"
 PID_FILE = "/run/btv-led-ctl.pid"
@@ -183,12 +183,49 @@ DEFAULT_PRESETS = {
     },
 }
 
+VALID_EFFECTS = ("solid", "breathe", "heartbeat", "dual_wave", "warm_shift", "candle")
+VALID_EFFECT_SPEEDS = ("slow", "normal", "fast")
+EFFECT_SPEED_MULT = {"slow": 0.6, "normal": 1.0, "fast": 1.65}
+VALID_POWER_MODES = (
+    "green_pure",
+    "light_green_mix",
+    "lime_mix",
+    "lime",
+    "orange",
+    "red_weak",
+    "red_strong",
+    "breathe",
+    "red_standby",
+    "power_off",
+    "off",
+)
+VALID_NET_MODES = (
+    "activity",
+    "activity_orange",
+    "solid_green",
+    "solid",
+    "solid_lime",
+    "solid_orange",
+    "solid_red_weak",
+    "solid_red_strong",
+    "solid_red",
+    "net_green",
+    "net_lime",
+    "net_orange",
+    "net_red_weak",
+    "net_red_strong",
+    "net_off",
+    "off",
+)
+
 DEFAULT_CONF = {
     "global": {
         "preset": "standard",
         "power_mode": "green_pure",
         "net_mode": "activity",
         "intensity_pct": "100",
+        "effect": "solid",
+        "effect_speed": "normal",
     },
     "protected": {
         "pins": "gpiochip1:3,gpiochip1:11,gpiochip1:17,gpiochip2:11,gpiochip2:26,gpiochip3:20,gpiochip3:22,gpiochip3:25",
@@ -479,12 +516,19 @@ def load_config(conf_path=CONF_FILE):
             except ValueError:
                 standby_intensity_pct = None
 
+    raw_effect = cp.get("global", "effect", fallback="solid").strip().lower()
+    effect = raw_effect if raw_effect in VALID_EFFECTS else "solid"
+    raw_speed = cp.get("global", "effect_speed", fallback="normal").strip().lower()
+    effect_speed = raw_speed if raw_speed in VALID_EFFECT_SPEEDS else "normal"
+
     return {
         "preset": cp.get("global", "preset", fallback="standard").strip().lower() or "standard",
         "power_mode": cp.get("global", "power_mode", fallback="green_pure").strip().lower(),
         "net_mode": cp.get("global", "net_mode", fallback="activity").strip().lower(),
         "intensity_pct": max(5, min(100, cp.getint("global", "intensity_pct", fallback=100))),
         "standby_intensity_pct": standby_intensity_pct,
+        "effect": effect,
+        "effect_speed": effect_speed,
         "protected": protected,
         "leds": leds,
         "states": states,
@@ -1074,6 +1118,139 @@ def compute_effective_drive(state, base_duty=None, intensity_pct=100):
     return "high", max(1, min(99, eff))
 
 
+def effective_effect(cfg):
+    eff = str((cfg or {}).get("effect", "solid")).strip().lower()
+    if eff in VALID_EFFECTS and eff != "solid":
+        return eff
+    if str((cfg or {}).get("power_mode", "")).strip().lower() == "breathe":
+        return "breathe"
+    return "solid"
+
+
+def _scale_pin_target(spec, scale):
+    st, duty = spec
+    if st in ("low", "hiz"):
+        return st, None
+    base = 100 if duty is None else int(duty)
+    scaled = int(round(base * max(0.0, float(scale))))
+    if scaled >= 100:
+        return "high", None
+    return "high", max(1, min(99, scaled))
+
+
+def compute_effect_targets(cfg, base_targets, phase_sec, state_mode="wake", power_warning=False):
+    """Modula targets PWM 100 Hz para efeitos visuais animados em wake/online sem risco térmico."""
+    out = dict(base_targets or {})
+    if state_mode not in ("wake", "online") or power_warning:
+        return out
+    eff = effective_effect(cfg)
+    if eff == "solid":
+        return out
+
+    blocked = set(cfg.get("protected", ())) | set(RK322X_CRITICAL_BUS_PINS.keys())
+    leds = cfg.get("leds", {})
+    intensity_pct = cfg.get("intensity_pct", 100)
+    spd = str(cfg.get("effect_speed", "normal")).strip().lower()
+    t = max(0.0, float(phase_sec)) * EFFECT_SPEED_MULT.get(spd, 1.0)
+
+    def led_key(role):
+        meta = leds.get(role)
+        if not meta:
+            return None
+        key = (meta["chip"], int(meta["line"]))
+        return None if key in blocked else key
+
+    p_ok = led_key("power_ok")
+    p_st = led_key("power_standby")
+    n_lk = led_key("net_link")
+    n_er = led_key("net_err")
+    power_pins = [k for k in (p_ok, p_st) if k is not None]
+    net_pins = [k for k in (n_lk, n_er) if k is not None]
+
+    if eff == "breathe":
+        scale = 0.12 + 0.88 * 0.5 * (1.0 - math.cos(t * 1.8))
+        for k in power_pins:
+            if k in out:
+                out[k] = _scale_pin_target(out[k], scale)
+    elif eff == "heartbeat":
+        u = (t % 1.35) / 1.35
+        env = max(
+            math.exp(-((u - 0.12) / 0.045) ** 2),
+            0.78 * math.exp(-((u - 0.30) / 0.055) ** 2),
+        )
+        scale = 0.10 + 0.90 * env
+        for k in power_pins:
+            if k in out:
+                out[k] = _scale_pin_target(out[k], scale)
+    elif eff == "dual_wave":
+        c = math.cos(t * 2.1)
+        wp = 0.14 + 0.86 * (0.5 + 0.5 * c)
+        wn = 0.14 + 0.86 * (0.5 - 0.5 * c)
+        for k in power_pins:
+            if k in out:
+                out[k] = _scale_pin_target(out[k], wp)
+        for k in net_pins:
+            if k in out:
+                out[k] = _scale_pin_target(out[k], wn)
+    elif eff == "warm_shift":
+        max_g = (leds.get("power_ok") or {}).get("default_duty") or 35
+        anchors = (
+            (float(max_g), 0.0),
+            (float(max_g), 100.0),
+            (12.0, 100.0),
+            (0.0, 100.0),
+        )
+        pos = (t * 0.65) % 4.0
+        idx = int(pos) % 4
+        frac = pos - int(pos)
+        g0, r0 = anchors[idx]
+        g1, r1 = anchors[(idx + 1) % 4]
+        g_duty = int(round(g0 + (g1 - g0) * frac))
+        r_duty = int(round(r0 + (r1 - r0) * frac))
+        if p_ok is not None:
+            out[p_ok] = (
+                ("low", None)
+                if g_duty <= 0
+                else compute_effective_drive("high", base_duty=min(99, g_duty), intensity_pct=intensity_pct)
+            )
+        if p_st is not None:
+            out[p_st] = (
+                ("low", None)
+                if r_duty <= 0
+                else compute_effective_drive(
+                    "high",
+                    base_duty=None if r_duty >= 100 else r_duty,
+                    intensity_pct=intensity_pct,
+                )
+            )
+    elif eff == "candle":
+        f = max(
+            0.0,
+            min(
+                1.0,
+                0.5
+                + 0.28 * math.sin(t * 3.7)
+                + 0.14 * math.sin(t * 7.9 + 1.1)
+                + 0.08 * math.sin(t * 13.3 + 2.4),
+            ),
+        )
+        r_duty = int(round(52 + 48 * f))
+        g_duty = int(round(2 + 12 * (f ** 1.4)))
+        if p_st is not None:
+            out[p_st] = compute_effective_drive(
+                "high",
+                base_duty=None if r_duty >= 100 else r_duty,
+                intensity_pct=intensity_pct,
+            )
+        if p_ok is not None:
+            out[p_ok] = (
+                ("low", None)
+                if g_duty <= 0
+                else compute_effective_drive("high", base_duty=min(99, g_duty), intensity_pct=intensity_pct)
+            )
+    return out
+
+
 class PwmController:
     """Driver PWM 100 Hz em user-space (pure sleep, 0% CPU quando todos pinos sao estaticos)."""
 
@@ -1213,6 +1390,7 @@ def apply_snapshot(
     net_status=None,
     power_warning=False,
     pwm_ctrl=None,
+    effect_phase=None,
 ):
     leds = cfg["leds"]
     sem = cfg.get("semantics", DEFAULT_SEMANTICS)
@@ -1389,6 +1567,14 @@ def apply_snapshot(
                     emit_role(ne, True)
     finally:
         if pwm_ctrl is not None and target_map:
+            if effect_phase is not None:
+                target_map = compute_effect_targets(
+                    cfg,
+                    target_map,
+                    effect_phase,
+                    state_mode=mode,
+                    power_warning=power_warning,
+                )
             pwm_ctrl.set_targets(target_map)
 
 
@@ -1465,7 +1651,8 @@ def run_daemon():
     signal.signal(signal.SIGINT, on_sig)
 
     blink_phase = True
-    tick = 0.0
+    last_blink_ts = time.monotonic()
+    effect_t0 = last_blink_ts
     loop_count = 0
     booting_since = None
     ifaces_info = read_net_ifaces()
@@ -1481,19 +1668,6 @@ def run_daemon():
     thermal_warn = bool(temp_mc is not None and temp_mc >= THERMAL_WARN_HIGH_MC)
 
     try:
-        apply_snapshot(
-            cfg,
-            gpio,
-            blink_phase=True,
-            carrier=health["carrier"],
-            has_ipv4=health["has_ipv4"],
-            txrx_active=False,
-            transport=health["transport"],
-            net_status=health["status"],
-            power_warning=thermal_warn,
-            pwm_ctrl=pwm_ctrl,
-        )
-
         while running:
             cur_sig = _conf_sig(CONF_FILE)
             if cur_sig != conf_sig:
@@ -1505,7 +1679,6 @@ def run_daemon():
             cur_iface_sig = tuple(
                 (k, v["carrier"], v["operstate"]) for k, v in sorted(ifaces_info.items())
             )
-            blink_phase = not blink_phase
 
             if cur_iface_sig != prev_iface_sig or (loop_count % 9 == 0):
                 ipv4_ifaces = read_ifaces_with_ipv4()
@@ -1544,23 +1717,27 @@ def run_daemon():
                     except OSError:
                         pass
                     write_power_state("wake")
+                    cur_mode = "wake"
                     booting_since = None
             else:
                 booting_since = None
 
-            if cfg["power_mode"] == "breathe" and read_power_state() in ("wake", "online"):
-                wave = (math.sin(tick) + 1.0) / 2.0
-                tick += 0.4
+            eff = effective_effect(cfg)
+            animated = eff != "solid" and cur_mode in ("wake", "online") and not thermal_warn
+            now_ts = time.monotonic()
+
+            if animated:
                 led_ok = cfg["leds"].get("power_ok")
-                if led_ok and sysfs_led_dir(led_ok["label"]):
-                    apply_role(gpio, led_ok, True, max(10, int(wave * cfg["intensity_pct"])))
+                if eff == "breathe" and led_ok and sysfs_led_dir(led_ok["label"]):
+                    spd_mult = EFFECT_SPEED_MULT.get(cfg.get("effect_speed", "normal"), 1.0)
+                    wave = 0.5 * (1.0 - math.cos((now_ts - effect_t0) * spd_mult * 1.8))
+                    apply_role(gpio, led_ok, True, max(10, int(round(wave * cfg["intensity_pct"]))))
                 else:
-                    eff_cfg = dict(cfg)
-                    eff_cfg["intensity_pct"] = max(8, int(round(wave * cfg["intensity_pct"])))
                     apply_snapshot(
-                        eff_cfg,
+                        cfg,
                         gpio,
-                        blink_phase=True,
+                        state_override=cur_mode,
+                        blink_phase=blink_phase,
                         carrier=health["carrier"],
                         has_ipv4=health["has_ipv4"],
                         txrx_active=txrx_active,
@@ -1568,12 +1745,14 @@ def run_daemon():
                         net_status=health["status"],
                         power_warning=thermal_warn,
                         pwm_ctrl=pwm_ctrl,
+                        effect_phase=now_ts - effect_t0,
                     )
-                time.sleep(0.15)
+                time.sleep(0.08)
             else:
                 apply_snapshot(
                     cfg,
                     gpio,
+                    state_override=cur_mode,
                     blink_phase=blink_phase,
                     carrier=health["carrier"],
                     has_ipv4=health["has_ipv4"],
@@ -1584,6 +1763,11 @@ def run_daemon():
                     pwm_ctrl=pwm_ctrl,
                 )
                 time.sleep(0.35)
+
+            after_ts = time.monotonic()
+            if after_ts - last_blink_ts >= 0.35:
+                blink_phase = not blink_phase
+                last_blink_ts = after_ts
 
         cur_state = read_power_state()
         if cur_state in ("standby", "shutdown", "night", "all_off", "busy", "warning"):
@@ -3216,7 +3400,9 @@ def print_status(cfg):
     print(
         f"state={read_power_state()} preset={cfg.get('preset', 'standard')} "
         f"power_mode={cfg['power_mode']} net_mode={cfg['net_mode']} "
-        f"intensity={cfg['intensity_pct']}%{si_txt} kernel_gpio_leds={kernel_working}"
+        f"intensity={cfg['intensity_pct']}%{si_txt} "
+        f"effect={cfg.get('effect', 'solid')} speed={cfg.get('effect_speed', 'normal')} "
+        f"kernel_gpio_leds={kernel_working}"
     )
     health = evaluate_net_health(
         read_net_ifaces(), read_ifaces_with_ipv4(), read_default_route_ifaces()
@@ -3251,6 +3437,233 @@ def print_status(cfg):
             for row in cov["mapped"]
         )
         print(f"  semantics      -> {sem_pairs}")
+
+
+def build_status_payload(cfg):
+    health = evaluate_net_health(
+        read_net_ifaces(), read_ifaces_with_ipv4(), read_default_route_ifaces()
+    )
+    temp_mc = read_soc_temp_mc()
+    presets_out = {}
+    for pname, meta in (cfg.get("presets") or DEFAULT_PRESETS).items():
+        presets_out[pname] = {
+            "description": meta.get("description", ""),
+            "intensity_pct": meta.get("intensity_pct"),
+            "standby_intensity_pct": meta.get("standby_intensity_pct"),
+            "semantics": dict(meta.get("semantics", {})),
+        }
+    states_out = {}
+    state_meta = cfg.get("state_meta", {})
+    for sname in (cfg.get("states") or {}).keys():
+        states_out[sname] = {
+            "group": _state_group(cfg, sname),
+            "color": state_meta.get(sname, {}).get("color", sname),
+        }
+    return {
+        "version": VERSION,
+        "state": read_power_state(),
+        "preset": cfg.get("preset", "standard"),
+        "power_mode": cfg.get("power_mode", "green_pure"),
+        "net_mode": cfg.get("net_mode", "activity"),
+        "intensity_pct": int(cfg.get("intensity_pct", 100)),
+        "standby_intensity_pct": cfg.get("standby_intensity_pct"),
+        "effect": cfg.get("effect", "solid"),
+        "effect_speed": cfg.get("effect_speed", "normal"),
+        "kernel_gpio_leds": "BOUND(working)" if is_kernel_gpio_leds_bound() else "unbound",
+        "net_live": health,
+        "thermal_c": round(temp_mc / 1000.0, 1) if temp_mc is not None else None,
+        "semantics": dict(cfg.get("semantics", DEFAULT_SEMANTICS)),
+        "presets": presets_out,
+        "states": states_out,
+        "effects": list(VALID_EFFECTS),
+        "effect_speeds": list(VALID_EFFECT_SPEEDS),
+    }
+
+
+def _atomic_write_ini(cp, conf_path):
+    parent = os.path.dirname(os.path.abspath(conf_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp_path = f"{conf_path}.tmp.{os.getpid()}"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        cp.write(f)
+    os.replace(tmp_path, conf_path)
+
+
+def _parse_int_pct(val, label):
+    if isinstance(val, bool):
+        raise ValueError(f"{label} invalido (booleano)")
+    try:
+        num = int(str(val).strip())
+    except (TypeError, ValueError):
+        raise ValueError(f"{label} invalido: {val!r}")
+    if num < 5 or num > 100:
+        raise ValueError(f"{label} fora da faixa 5..100: {num}")
+    return num
+
+
+def apply_config_patch(cfg, patch, conf_path=CONF_FILE, spawn_if_stopped=True):
+    """Valida estritamente e grava alteracoes de LEDs atomicamente em leds.conf."""
+    if not isinstance(patch, dict):
+        return False, "Payload deve ser um objeto JSON."
+    allowed_keys = {
+        "preset",
+        "power_mode",
+        "net_mode",
+        "intensity_pct",
+        "standby_intensity_pct",
+        "effect",
+        "effect_speed",
+        "semantics",
+        "power_state",
+    }
+    for k in patch.keys():
+        if k not in allowed_keys:
+            return False, f"Campo nao permitido: {k}"
+
+    presets = cfg.get("presets", DEFAULT_PRESETS)
+    states = cfg.get("states", {})
+    validated = {}
+
+    if "preset" in patch and patch["preset"] is not None:
+        pval = str(patch["preset"]).strip().lower()
+        if pval not in presets:
+            return False, f"Preset desconhecido: {pval!r}"
+        validated["preset"] = pval
+
+    if "power_mode" in patch and patch["power_mode"] is not None:
+        pm = str(patch["power_mode"]).strip().lower()
+        if pm not in VALID_POWER_MODES and not (pm in states and _state_group(cfg, pm) in ("power", "all")):
+            return False, f"power_mode invalido: {pm!r}"
+        validated["power_mode"] = pm
+
+    if "net_mode" in patch and patch["net_mode"] is not None:
+        nm = str(patch["net_mode"]).strip().lower()
+        if nm not in VALID_NET_MODES and not (nm in states and _state_group(cfg, nm) == "net"):
+            return False, f"net_mode invalido: {nm!r}"
+        validated["net_mode"] = nm
+
+    if "intensity_pct" in patch and patch["intensity_pct"] is not None:
+        try:
+            validated["intensity_pct"] = _parse_int_pct(patch["intensity_pct"], "intensity_pct")
+        except ValueError as e:
+            return False, str(e)
+
+    if "standby_intensity_pct" in patch:
+        raw_si = patch["standby_intensity_pct"]
+        if raw_si is None or str(raw_si).strip().lower() in ("", "auto", "none"):
+            validated["standby_intensity_pct"] = None
+        else:
+            try:
+                validated["standby_intensity_pct"] = _parse_int_pct(raw_si, "standby_intensity_pct")
+            except ValueError as e:
+                return False, str(e)
+
+    if "effect" in patch and patch["effect"] is not None:
+        ef = str(patch["effect"]).strip().lower()
+        if ef not in VALID_EFFECTS:
+            return False, f"Efeito desconhecido: {ef!r}"
+        validated["effect"] = ef
+
+    if "effect_speed" in patch and patch["effect_speed"] is not None:
+        es = str(patch["effect_speed"]).strip().lower()
+        if es not in VALID_EFFECT_SPEEDS:
+            return False, f"Velocidade invalida: {es!r}"
+        validated["effect_speed"] = es
+
+    if "semantics" in patch and patch["semantics"] is not None:
+        sem_patch = patch["semantics"]
+        if not isinstance(sem_patch, dict):
+            return False, "semantics deve ser um objeto JSON."
+        clean_sem = {}
+        for rk, rv in sem_patch.items():
+            if rk not in SEMANTIC_ROLE_ORDER:
+                return False, f"Papel semantico desconhecido: {rk}"
+            tv = str(rv or "").strip().lower()
+            if not tv:
+                return False, f"Alvo vazio para {rk}"
+            base, _is_b = _parse_semantic_target(tv)
+            if states:
+                if base not in states:
+                    return False, f"Estado '{base}' inexistente em [state.*] para {rk}"
+                grp = _state_group(cfg, base)
+                if rk.startswith("net_") and grp not in ("net", "all"):
+                    return False, f"Estado '{base}' ({grp}) incompativel com papel {rk}"
+                if not rk.startswith("net_") and grp not in ("power", "all"):
+                    return False, f"Estado '{base}' ({grp}) incompativel com papel {rk}"
+            elif not _RE_CUSTOM_COLOR.match(base):
+                return False, f"Alvo semantico invalido: {tv!r}"
+            clean_sem[rk] = tv
+        validated["semantics"] = clean_sem
+
+    if "power_state" in patch and patch["power_state"] is not None:
+        ps = str(patch["power_state"]).strip().lower()
+        ps_norm = {"online": "wake", "all_off": "night"}.get(ps, ps)
+        if ps_norm not in ("booting", "wake", "busy", "warning", "standby", "shutdown", "night"):
+            return False, f"power_state invalido: {ps!r}"
+        validated["power_state"] = ps_norm
+
+    cp = configparser.ConfigParser(interpolation=None)
+    if conf_path and os.path.exists(conf_path):
+        cp.read(conf_path, encoding="utf-8")
+    if not cp.has_section("global"):
+        cp.add_section("global")
+    if not cp.has_section("semantics"):
+        cp.add_section("semantics")
+
+    if "preset" in validated:
+        key = validated["preset"]
+        p_meta = presets[key]
+        prev_preset = cp.get("global", "preset", fallback="standard").strip().lower()
+        cp.set("global", "preset", key)
+        if "intensity_pct" not in validated:
+            if p_meta.get("intensity_pct") is not None:
+                cp.set("global", "intensity_pct", str(p_meta["intensity_pct"]))
+            elif prev_preset == "night_dim" and cp.get("global", "intensity_pct", fallback="").strip() == "35":
+                cp.set("global", "intensity_pct", "100")
+        if "standby_intensity_pct" not in validated:
+            if p_meta.get("standby_intensity_pct") is not None:
+                cp.set("global", "standby_intensity_pct", str(p_meta["standby_intensity_pct"]))
+            elif prev_preset == "night_dim" and cp.get("global", "standby_intensity_pct", fallback="").strip() == "100":
+                cp.remove_option("global", "standby_intensity_pct")
+        for role_key, target in p_meta.get("semantics", {}).items():
+            cp.set("semantics", role_key, target)
+
+    if "power_mode" in validated:
+        cp.set("global", "power_mode", validated["power_mode"])
+    if "net_mode" in validated:
+        cp.set("global", "net_mode", validated["net_mode"])
+    if "intensity_pct" in validated:
+        cp.set("global", "intensity_pct", str(validated["intensity_pct"]))
+    if "standby_intensity_pct" in validated:
+        if validated["standby_intensity_pct"] is None:
+            cp.remove_option("global", "standby_intensity_pct")
+        else:
+            cp.set("global", "standby_intensity_pct", str(validated["standby_intensity_pct"]))
+    if "effect" in validated:
+        cp.set("global", "effect", validated["effect"])
+        if (
+            validated["effect"] == "solid"
+            and "power_mode" not in validated
+            and cp.get("global", "power_mode", fallback="").strip().lower() == "breathe"
+        ):
+            cp.set("global", "power_mode", "green_pure")
+    if "effect_speed" in validated:
+        cp.set("global", "effect_speed", validated["effect_speed"])
+    if "semantics" in validated:
+        for role_key, target in validated["semantics"].items():
+            cp.set("semantics", role_key, target)
+
+    _atomic_write_ini(cp, conf_path)
+
+    if "power_state" in validated:
+        write_power_state(validated["power_state"])
+
+    if is_daemon_running():
+        time.sleep(0.25)
+    elif spawn_if_stopped:
+        spawn_daemon_detached()
+    return True, None
 
 
 def print_presets(cfg):
@@ -3326,6 +3739,42 @@ def main():
         return
     if arg in ("--status", "--report"):
         print_status(cfg)
+        return
+    if arg == "--status-json":
+        print(json.dumps(build_status_payload(cfg), ensure_ascii=False))
+        return
+    if arg == "--effect" and len(args) >= 2:
+        patch = {"effect": args[1].strip()}
+        if len(args) >= 3:
+            patch["effect_speed"] = args[2].strip()
+        ok, err = apply_config_patch(cfg, patch, conf_path=CONF_FILE)
+        if not ok:
+            sys.stderr.write(f"[erro] {err}\n")
+            sys.exit(1)
+        print(f"[leds] Efeito '{patch['effect']}' aplicado (speed={patch.get('effect_speed', cfg.get('effect_speed', 'normal'))}).")
+        return
+    if arg == "--intensity" and len(args) >= 2:
+        patch = {"intensity_pct": args[1].strip()}
+        if len(args) >= 3:
+            raw_si = args[2].strip()
+            patch["standby_intensity_pct"] = None if raw_si.lower() in ("auto", "none", "") else raw_si
+        ok, err = apply_config_patch(cfg, patch, conf_path=CONF_FILE)
+        if not ok:
+            sys.stderr.write(f"[erro] {err}\n")
+            sys.exit(1)
+        print(f"[leds] Intensidade {patch['intensity_pct']}% aplicada.")
+        return
+    if arg == "--apply-json" and len(args) >= 2:
+        try:
+            patch = json.loads(args[1])
+        except Exception as e:
+            sys.stderr.write(f"[erro] JSON invalido: {e}\n")
+            sys.exit(1)
+        ok, err = apply_config_patch(cfg, patch, conf_path=CONF_FILE)
+        if not ok:
+            sys.stderr.write(f"[erro] {err}\n")
+            sys.exit(1)
+        print(json.dumps(build_status_payload(load_config(CONF_FILE)), ensure_ascii=False))
         return
     if arg == "--list-presets":
         print_presets(cfg)

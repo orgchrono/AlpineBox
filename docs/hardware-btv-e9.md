@@ -38,14 +38,15 @@ Tabela-verdade completa multi-janela em [`boards/btv-e9-xt-mx5.toml`](../boards/
 | Grupo (`group`) | Estado (`name`) | Cor Visual (`color`) | `gpiochip3:21` | `gpiochip0:1` | `gpiochip2:8` | `gpiochip2:14` |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `power` | `green` | Verde puro | `high@35` | `low` | - | - |
-| `power` | `lime` | Lima vivo (verde + vermelho) | `high` | `high` | - | - |
+| `power` | `lime` | Lima vivo (verde 35% + vermelho, sem vazamento para Net) | `high@35` | `high` | - | - |
 | `power` | `orange` | Laranja (verde 12% + vermelho) | `high@12` | `high` | - | - |
 | `power` | `red_weak` | Vermelho fraco visível (standby) | `low` | `high@18` | - | - |
 | `power` | `red_strong` | Vermelho forte | `low` | `high` | - | - |
 | `power` | `power_off` | Power apagado | `low` | `low` | - | - |
 | `net` | `net_green` | Net verde puro (Ethernet OK: 25% PWM 8 mA equilibrado com Power 35% 4 mA) | - | - | `high@25` | `low` |
-| `net` | `net_lime` | Net lima (Wi-Fi OK) | - | - | `high@35` | `high` |
-| `net` | `net_orange` | Net laranja (rede degradada) | - | - | `high@5` | `high` |
+| `net` | `net_lime` | Net lima (Wi-Fi OK: 18% verde + 55% vermelho em 8 mA) | - | - | `high@18` | `high@55` |
+| `net` | `net_orange` | Net laranja (rede degradada: 4% verde + 60% vermelho em 8 mA) | - | - | `high@4` | `high@60` |
+| `net` | `net_red_weak` | Net vermelho fraco (14% PWM em 8 mA iguala Power 18%) | - | - | `low` | `high@14` |
 | `net` | `net_red_strong` | Net vermelho forte (sem link) | - | - | `low` | `high` |
 | `net` | `net_off` | Net apagado | - | - | `low` | `low` |
 | `all` | `off` | **Apaga tudo (`all_off`)** | `low` | `low` | `low` | `low` |

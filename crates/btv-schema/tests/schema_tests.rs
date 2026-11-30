@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 
 use btv_schema::{
     export_json_schemas, load_board, load_profiles, load_toml, validate_all, BoardSpec,
-    IrPowerAction, LedBehaviorPreset, LedGroup, LedPinDrive, LedRole, LedSemanticsSpec, LedSpec,
-    LedStatePreset, PinDriveState, ProfileSpec, ResolvedPlan, SchemaError, SourcesManifest,
-    UserConfig,
+    IrPowerAction, LedBehaviorPreset, LedEffect, LedEffectSpeed, LedGroup, LedPinDrive, LedRole,
+    LedSemanticsSpec, LedSpec, LedStatePreset, PinDriveState, ProfileSpec, ResolvedPlan,
+    SchemaError, SourcesManifest, UserConfig,
 };
 
 fn repo_root() -> PathBuf {
@@ -295,6 +295,8 @@ fn validates_and_renders_led_states_truth_table() {
     assert!(leds_txt.contains("group = power"));
     assert!(leds_txt.contains("gpiochip0:1=high@18"));
     assert!(leds_txt.contains("preset = standard"));
+    assert!(leds_txt.contains("effect = solid"));
+    assert!(leds_txt.contains("effect_speed = normal"));
     assert!(leds_txt.contains("window = power"));
     assert!(leds_txt.contains("channel = green"));
     assert!(leds_txt.contains("off_state = low"));
@@ -307,7 +309,10 @@ fn validates_and_renders_led_states_truth_table() {
     assert!(plan.render_runtime_env().contains("BTV_IR_POWER_ACTION=\"standby_3tap_poweroff\""));
     assert!(leds_txt.contains("[state.power_off]"));
     assert!(leds_txt.contains("[state.net_orange]"));
-    assert!(leds_txt.contains("gpiochip2:8=high@5"));
+    assert!(leds_txt.contains("gpiochip2:8=high@4,gpiochip2:14=high@60"));
+    assert!(leds_txt.contains("gpiochip2:8=high@18,gpiochip2:14=high@55"));
+    assert!(leds_txt.contains("[state.net_red_weak]"));
+    assert!(leds_txt.contains("gpiochip2:14=high@14"));
     assert!(leds_txt.contains("group = net"));
     assert!(leds_txt.contains("[state.net_red_strong]"));
     assert!(leds_txt.contains("[state.off]"));
@@ -370,6 +375,8 @@ fn resolves_led_presets_manual_overrides_and_rejects_incoherent_specs() {
     custom.leds.preset = LedBehaviorPreset::Stealth;
     custom.leds.semantics.standby = Some("red_weak".into());
     custom.leds.standby_intensity_pct = Some(60);
+    custom.leds.effect = LedEffect::Heartbeat;
+    custom.leds.effect_speed = LedEffectSpeed::Fast;
     custom.power.button_action = IrPowerAction::StandbyToggle;
     custom.power.triple_tap_window_ms = 1800;
     validate_all(&custom, &board, &profiles).unwrap();
@@ -381,6 +388,8 @@ fn resolves_led_presets_manual_overrides_and_rejects_incoherent_specs() {
     let leds_txt = plan.render_leds_conf();
     assert!(leds_txt.contains("preset = stealth"));
     assert!(leds_txt.contains("standby_intensity_pct = 60"));
+    assert!(leds_txt.contains("effect = heartbeat"));
+    assert!(leds_txt.contains("effect_speed = fast"));
     assert!(leds_txt.contains("\nstandby = red_weak\n"));
     let env_txt = plan.render_runtime_env();
     assert!(env_txt.contains("BTV_IR_POWER_ACTION=\"standby_toggle\""));
