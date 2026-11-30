@@ -250,12 +250,14 @@ impl TuiApp {
                     .collect();
                 items.push("Semantico: online (verde solido)".into());
                 items.push("Semantico: busy (lima)".into());
-                items.push("Semantico: standby (laranja)".into());
+                items.push("Semantico: warning (laranja / erro)".into());
+                items.push("Semantico: standby (vermelho fraco)".into());
                 items.push("Semantico: shutdown (vermelho forte)".into());
                 items.push("Semantico: night (apaga tudo)".into());
                 items.push("Inspecionar pinos livres (poda pinmux + barramento)".into());
                 items.push("Executar Test-Cycle visual (1.5s)".into());
-                items.push("Calibrador Tri-State interativo (grava no SSOT)".into());
+                items.push("Calibrar somente janela NET (rapido, preserva Power)".into());
+                items.push("Calibrador Tri-State completo (grava no SSOT)".into());
                 items.push("Status atual dos LEDs".into());
                 items
             }
@@ -513,8 +515,8 @@ impl TuiApp {
                         Ok(capture_or_fallback(out, format!("[OK] LED aplicado: {name}")))
                     });
                 } else {
-                    const SEMANTIC_ROLES: [&str; 5] =
-                        ["online", "busy", "standby", "shutdown", "night"];
+                    const SEMANTIC_ROLES: [&str; 6] =
+                        ["online", "busy", "warning", "standby", "shutdown", "night"];
                     let tail_idx = self.list_idx - state_len;
                     if let Some(&sem_role) = SEMANTIC_ROLES.get(tail_idx) {
                         let role = sem_role.to_string();
@@ -561,6 +563,33 @@ impl TuiApp {
                                         LedsAction::Calibrate {
                                             host: None,
                                             all_free: false,
+                                            window: "net".into(),
+                                            pins: None,
+                                            apply_board: true,
+                                            out: None,
+                                        },
+                                        false,
+                                    )
+                                    .map(|_| ())
+                                });
+                                res?;
+                                if let Ok(reloaded) = AppContext::load(
+                                    Some(&self.ctx.root),
+                                    Some(&self.ctx.config_path),
+                                ) {
+                                    self.ctx = reloaded;
+                                }
+                                self.push_log("[OK] Calibracao NET concluida e SSOT atualizado.");
+                            }
+                            3 => {
+                                let res = suspend_and_run(term, || {
+                                    handle_leds_capture(
+                                        &mut self.ctx,
+                                        LedsAction::Calibrate {
+                                            host: None,
+                                            all_free: false,
+                                            window: "all".into(),
+                                            pins: None,
                                             apply_board: true,
                                             out: None,
                                         },

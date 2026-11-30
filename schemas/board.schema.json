@@ -48,13 +48,16 @@
         "busy": "lime",
         "net_degraded": "net_orange",
         "net_down": "net_red_strong",
-        "net_idle": "net_green",
+        "net_eth_idle": "net_green",
+        "net_eth_txrx": "blink:net_green",
         "net_off": "net_off",
-        "net_txrx": "blink:net_green",
+        "net_wifi_idle": "net_lime",
+        "net_wifi_txrx": "blink:net_lime",
         "night": "off",
         "online": "green",
         "shutdown": "red_strong",
-        "standby": "orange"
+        "standby": "red_weak",
+        "warning": "orange"
       },
       "allOf": [
         {
@@ -311,16 +314,24 @@
           "default": "net_red_strong",
           "type": "string"
         },
-        "net_idle": {
+        "net_eth_idle": {
           "default": "net_green",
+          "type": "string"
+        },
+        "net_eth_txrx": {
+          "default": "blink:net_green",
           "type": "string"
         },
         "net_off": {
           "default": "net_off",
           "type": "string"
         },
-        "net_txrx": {
-          "default": "blink:net_green",
+        "net_wifi_idle": {
+          "default": "net_lime",
+          "type": "string"
+        },
+        "net_wifi_txrx": {
+          "default": "blink:net_lime",
           "type": "string"
         },
         "night": {
@@ -336,6 +347,10 @@
           "type": "string"
         },
         "standby": {
+          "default": "red_weak",
+          "type": "string"
+        },
+        "warning": {
           "default": "orange",
           "type": "string"
         }

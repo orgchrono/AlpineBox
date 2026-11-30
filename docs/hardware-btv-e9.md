@@ -48,26 +48,30 @@ Tabela-verdade completa multi-janela em [`boards/btv-e9-xt-mx5.toml`](../boards/
 | `net` | `net_off` | Net apagado | - | - | `low` | `low` |
 | `all` | `off` | **Apaga tudo (`all_off`)** | `low` | `high` | `low` | `low` |
 
-Além da lista `[[protected_gpios]]`, o `btv-led-ctl` v0.7.0:
+Além da lista `[[protected_gpios]]`, o `btv-led-ctl` v0.8.0:
 1. Aplica a guarda **`RK322X_CRITICAL_BUS_PINS`** na fronteira do `GpioClient` bloqueando linhas críticas de eMMC (`gpiochip1:22..31`, `gpiochip2:7`), SDMMC (`gpiochip1:16..21`) e UART2 (`gpiochip1:10..11`) mesmo quando o DTB ativo deixa algum pino com `(MUX UNCLAIMED)`.
 2. Desvincula automaticamente o driver genérico `gpio-leds` (`/sys/class/leds/working` com trigger `[timer]`) via `/sys/bus/platform/drivers/leds-gpio/unbind` quando não há overlay `btv:*` ativo, impedindo que o LED Power fique piscando verde fora de hora.
 
-### Máquina de Estados Semântica (`[led_semantics]`)
+### Máquina de Estados Semântica (`[led_semantics]`) — v0.8.0 Simétrica
 
-Em vez de depender de ajustes manuais de cor, cada evento do sistema aponta para um estado físico da tabela-verdade:
+Cada janela segue uma escala visual simétrica onde o estado do sistema ou da rede é mapeado para presets físicos de `[[led_states]]`:
 
 | Janela | Papel Semântico | Estado Padrão | Significado Operacional |
 | :--- | :--- | :--- | :--- |
 | `power` | `booting` | `blink:green` | Pisca verde durante a inicialização |
 | `power` | `online` | `green` | Verde sólido: sistema pronto (`wake`) |
 | `power` | `busy` | `lime` | Lima: OTA / tarefa crítica em andamento |
-| `power` | `standby` | `orange` | Laranja: soft-standby (controle IR) |
+| `power` | `warning` | `orange` | Laranja: alerta térmico (`>= 80°C`, limpa `<= 75°C`) ou erro via `--warning` |
+| `power` | `standby` | `red_weak` | Vermelho fraco: soft-standby (controle IR) |
 | `power` | `shutdown` | `red_strong` | Vermelho forte ao desligar serviço |
 | `all` | `night` | `off` (`all_off`) | Apaga Power e Net completamente |
-| `net` | `net_idle` | `net_green` | Cabo + IPv4 válido, ocioso |
-| `net` | `net_txrx` | `blink:net_green` | Cabo + IPv4 válido com tráfego ativo |
-| `net` | `net_degraded` | `net_orange` | Cabo conectado sem IPv4 LAN (DHCP/APIPA) |
-| `net` | `net_down` | `net_red_strong` | Cabo desconectado / sem link |
+| `net` | `net_eth_idle` | `net_green` | Cabo Ethernet com IPv4 + rota default, ocioso |
+| `net` | `net_eth_txrx` | `blink:net_green` | Cabo Ethernet com IPv4 + rota default em tráfego ativo |
+| `net` | `net_wifi_idle` | `net_lime` | Wi-Fi com IPv4 + rota default, ocioso (fallback `net_green` se `net_lime` não estiver calibrado) |
+| `net` | `net_wifi_txrx` | `blink:net_lime` | Wi-Fi com IPv4 + rota default em tráfego ativo |
+| `net` | `net_degraded` | `net_orange` | Link físico ativo sem IPv4 válido ou sem rota default |
+| `net` | `net_down` | `net_red_strong` | Cabo/Wi-Fi desconectado (sem carrier) |
+| `net` | `net_off` | `net_off` | Janela Net apagada |
 
 ---
 
@@ -82,13 +86,21 @@ btv leds inspect --host 192.168.100.44
 ```sh
 btv leds state lime --host 192.168.100.44
 btv leds semantic busy --host 192.168.100.44
+btv leds semantic warning --host 192.168.100.44
 btv leds semantic online --host 192.168.100.44
 btv leds semantic night --host 192.168.100.44
 btv leds test-cycle --host 192.168.100.44 --delay 1.5 --group all
 ```
 
-### Calibrar com feedback A/B e gravar no SSOT (`boards/<placa>.toml`)
+### Calibrar janela específica (ex: apenas NET sem alterar Power) ou placa inteira
 ```sh
+# Matriz rápida direta em gpiochip2:9 + gpiochip2:14 para calibrar Ethernet/Wi-Fi/Laranja/Vermelho:
+btv leds calibrate --host 192.168.100.44 --window net --pins gpiochip2:9,gpiochip2:14 --apply-board
+
+# Varredura apenas dos candidatos na janela NET (caso o LED de rede use outro pino como gpiochip2:8):
+btv leds calibrate --host 192.168.100.44 --window net --apply-board
+
+# Calibração completa Power + Net + All-Off:
 btv leds calibrate --host 192.168.100.44 --apply-board
 ```
 Executa o pipeline Tri-State em 4 etapas:

@@ -33,11 +33,14 @@ pub struct BoardSpec {
 fn sem_booting() -> String { "blink:green".into() }
 fn sem_online() -> String { "green".into() }
 fn sem_busy() -> String { "lime".into() }
-fn sem_standby() -> String { "orange".into() }
+fn sem_warning() -> String { "orange".into() }
+fn sem_standby() -> String { "red_weak".into() }
 fn sem_shutdown() -> String { "red_strong".into() }
 fn sem_night() -> String { "off".into() }
-fn sem_net_idle() -> String { "net_green".into() }
-fn sem_net_txrx() -> String { "blink:net_green".into() }
+fn sem_net_eth_idle() -> String { "net_green".into() }
+fn sem_net_eth_txrx() -> String { "blink:net_green".into() }
+fn sem_net_wifi_idle() -> String { "net_lime".into() }
+fn sem_net_wifi_txrx() -> String { "blink:net_lime".into() }
 fn sem_net_degraded() -> String { "net_orange".into() }
 fn sem_net_down() -> String { "net_red_strong".into() }
 fn sem_net_off() -> String { "net_off".into() }
@@ -50,16 +53,22 @@ pub struct LedSemanticsSpec {
     pub online: String,
     #[serde(default = "sem_busy")]
     pub busy: String,
+    #[serde(default = "sem_warning")]
+    pub warning: String,
     #[serde(default = "sem_standby")]
     pub standby: String,
     #[serde(default = "sem_shutdown")]
     pub shutdown: String,
     #[serde(default = "sem_night")]
     pub night: String,
-    #[serde(default = "sem_net_idle")]
-    pub net_idle: String,
-    #[serde(default = "sem_net_txrx")]
-    pub net_txrx: String,
+    #[serde(default = "sem_net_eth_idle", alias = "net_idle")]
+    pub net_eth_idle: String,
+    #[serde(default = "sem_net_eth_txrx", alias = "net_txrx")]
+    pub net_eth_txrx: String,
+    #[serde(default = "sem_net_wifi_idle")]
+    pub net_wifi_idle: String,
+    #[serde(default = "sem_net_wifi_txrx")]
+    pub net_wifi_txrx: String,
     #[serde(default = "sem_net_degraded")]
     pub net_degraded: String,
     #[serde(default = "sem_net_down")]
@@ -74,11 +83,14 @@ impl Default for LedSemanticsSpec {
             booting: sem_booting(),
             online: sem_online(),
             busy: sem_busy(),
+            warning: sem_warning(),
             standby: sem_standby(),
             shutdown: sem_shutdown(),
             night: sem_night(),
-            net_idle: sem_net_idle(),
-            net_txrx: sem_net_txrx(),
+            net_eth_idle: sem_net_eth_idle(),
+            net_eth_txrx: sem_net_eth_txrx(),
+            net_wifi_idle: sem_net_wifi_idle(),
+            net_wifi_txrx: sem_net_wifi_txrx(),
             net_degraded: sem_net_degraded(),
             net_down: sem_net_down(),
             net_off: sem_net_off(),

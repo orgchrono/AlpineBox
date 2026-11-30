@@ -337,7 +337,10 @@ fn imports_calibration_json_into_board_toml_safely() {
     validate_all(&cfg, &reloaded, &profiles).unwrap();
     assert_eq!(reloaded.leds.len(), orig_board.leds.len());
     assert_eq!(reloaded.protected_gpios.len(), orig_board.protected_gpios.len());
-    assert_eq!(reloaded.led_semantics.standby, "orange");
+    assert_eq!(reloaded.led_semantics.warning, "orange");
+    assert_eq!(reloaded.led_semantics.standby, "red_weak");
+    assert_eq!(reloaded.led_semantics.net_eth_idle, "net_green");
+    assert_eq!(reloaded.led_semantics.net_wifi_idle, "net_lime");
     assert_eq!(reloaded.led_semantics.net_down, "net_red_strong");
     assert_eq!(reloaded.led_states[0].group, LedGroup::Power);
     assert_eq!(reloaded.led_states[1].name, "net_orange");
@@ -365,6 +368,118 @@ fn imports_calibration_json_into_board_toml_safely() {
     .unwrap();
     assert!(apply_calibration_json_to_board_toml(&board_copy, &calib_bad, &cfg, &profiles).is_err());
     assert_eq!(fs::read_to_string(&board_copy).unwrap(), before_bad);
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn merges_net_window_calibration_preserving_power_states() {
+    let root = repo_root();
+    let cfg: UserConfig = load_toml(&root.join("btv.example.toml")).unwrap();
+    let profiles = load_profiles(&root.join("profiles"), &cfg.profiles).unwrap();
+    let orig_board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
+
+    let tmp_dir = std::env::temp_dir().join("btv_net_merge_test");
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir).unwrap();
+
+    let board_copy = tmp_dir.join("btv-e9-xt-mx5.toml");
+    fs::copy(root.join("boards/btv-e9-xt-mx5.toml"), &board_copy).unwrap();
+
+    let calib_net = tmp_dir.join("calib_net.json");
+    fs::write(
+        &calib_net,
+        r#"{
+  "version": "0.8.0",
+  "target_window": "net",
+  "synthesized_states": [
+    {
+      "name": "net_green",
+      "group": "net",
+      "color": "green",
+      "description": "Cabo Ethernet OK",
+      "pins": [
+        { "chip": "gpiochip2", "line": 9, "state": "high" },
+        { "chip": "gpiochip2", "line": 14, "state": "low" }
+      ]
+    },
+    {
+      "name": "net_lime",
+      "group": "net",
+      "color": "lime",
+      "description": "Wi-Fi conectado",
+      "pins": [
+        { "chip": "gpiochip2", "line": 9, "state": "high" },
+        { "chip": "gpiochip2", "line": 14, "state": "hiz" }
+      ]
+    },
+    {
+      "name": "net_orange",
+      "group": "net",
+      "color": "orange",
+      "description": "Erro de conexao",
+      "pins": [
+        { "chip": "gpiochip2", "line": 9, "state": "high" },
+        { "chip": "gpiochip2", "line": 14, "state": "high" }
+      ]
+    },
+    {
+      "name": "net_red_strong",
+      "group": "net",
+      "color": "red_strong",
+      "description": "Rede desconectada",
+      "pins": [
+        { "chip": "gpiochip2", "line": 9, "state": "low" },
+        { "chip": "gpiochip2", "line": 14, "state": "hiz" }
+      ]
+    },
+    {
+      "name": "net_off",
+      "group": "net",
+      "color": "off",
+      "description": "Net apagado",
+      "pins": [
+        { "chip": "gpiochip2", "line": 9, "state": "low" },
+        { "chip": "gpiochip2", "line": 14, "state": "high" }
+      ]
+    }
+  ]
+}"#,
+    )
+    .unwrap();
+
+    // 6 preserved Power states + 5 new Net states + 1 rebuilt All ("off") = 12
+    let count = apply_calibration_json_to_board_toml(&board_copy, &calib_net, &cfg, &profiles).unwrap();
+    assert_eq!(count, 12);
+
+    let reloaded: BoardSpec = load_toml(&board_copy).unwrap();
+    validate_all(&cfg, &reloaded, &profiles).unwrap();
+
+    let power_names: Vec<&str> = reloaded
+        .led_states
+        .iter()
+        .filter(|s| s.group == LedGroup::Power)
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(
+        power_names,
+        vec!["green", "lime", "orange", "red_weak", "red_strong", "power_off"]
+    );
+    let net_lime = reloaded
+        .led_states
+        .iter()
+        .find(|s| s.name == "net_lime")
+        .expect("net_lime inserted");
+    assert_eq!(net_lime.group, LedGroup::Net);
+
+    let all_off = reloaded
+        .led_states
+        .iter()
+        .find(|s| s.name == "off")
+        .expect("combined all off rebuilt");
+    assert_eq!(all_off.group, LedGroup::All);
+    assert_eq!(all_off.pins.len(), 4);
+    assert_eq!(orig_board.leds.len(), reloaded.leds.len());
 
     let _ = fs::remove_dir_all(&tmp_dir);
 }

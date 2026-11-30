@@ -209,22 +209,28 @@ BTV_POWER_SCANCODES=\"{}\"\n",
 booting = {}\n\
 online = {}\n\
 busy = {}\n\
+warning = {}\n\
 standby = {}\n\
 shutdown = {}\n\
 night = {}\n\
-net_idle = {}\n\
-net_txrx = {}\n\
+net_eth_idle = {}\n\
+net_eth_txrx = {}\n\
+net_wifi_idle = {}\n\
+net_wifi_txrx = {}\n\
 net_degraded = {}\n\
 net_down = {}\n\
 net_off = {}\n",
             sem.booting,
             sem.online,
             sem.busy,
+            sem.warning,
             sem.standby,
             sem.shutdown,
             sem.night,
-            sem.net_idle,
-            sem.net_txrx,
+            sem.net_eth_idle,
+            sem.net_eth_txrx,
+            sem.net_wifi_idle,
+            sem.net_wifi_txrx,
             sem.net_degraded,
             sem.net_down,
             sem.net_off

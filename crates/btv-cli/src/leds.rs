@@ -5,7 +5,8 @@ use std::process::{Command, Output};
 
 use anyhow::{bail, Context, Result};
 use btv_schema::{
-    load_toml, validate_all, BoardSpec, DeviceConfig, LedStatePreset, ProfileSpec, UserConfig,
+    load_toml, validate_all, BoardSpec, DeviceConfig, LedGroup, LedPinDrive, LedStatePreset,
+    ProfileSpec, UserConfig,
 };
 use chrono::Local;
 use clap::Subcommand;
@@ -46,7 +47,7 @@ pub enum LedsAction {
         host: Option<String>,
         name: String,
     },
-    /// Aplica um papel semantico de LED ([led_semantics]: booting, online, busy, standby, shutdown, night)
+    /// Aplica um papel semantico de LED ([led_semantics]: booting, online, busy, warning, standby, shutdown, night)
     Semantic {
         #[arg(long)]
         host: Option<String>,
@@ -67,6 +68,10 @@ pub enum LedsAction {
         host: Option<String>,
         #[arg(long)]
         all_free: bool,
+        #[arg(long, default_value = "all")]
+        window: String,
+        #[arg(long)]
+        pins: Option<String>,
         #[arg(long)]
         apply_board: bool,
         #[arg(long)]
@@ -129,7 +134,103 @@ fn sync_led_script_and_conf(ctx: &AppContext, host: &str) -> Result<()> {
 #[derive(Debug, Deserialize)]
 struct CalibrationReportPayload {
     #[serde(default)]
+    target_window: Option<String>,
+    #[serde(default)]
     synthesized_states: Vec<LedStatePreset>,
+}
+
+fn merge_scoped_led_states(
+    existing: &[LedStatePreset],
+    incoming: &[LedStatePreset],
+    target_group: LedGroup,
+) -> Vec<LedStatePreset> {
+    let mut merged: Vec<LedStatePreset> = existing
+        .iter()
+        .filter(|st| st.group != target_group && st.group != LedGroup::All)
+        .cloned()
+        .collect();
+
+    for st in incoming {
+        if st.group == target_group {
+            merged.push(st.clone());
+        }
+    }
+
+    let power_off_pins = merged
+        .iter()
+        .find(|st| st.group == LedGroup::Power && (st.name == "power_off" || st.color == "off"))
+        .map(|st| &st.pins);
+    let net_off_pins = merged
+        .iter()
+        .find(|st| st.group == LedGroup::Net && (st.name == "net_off" || st.color == "off"))
+        .map(|st| &st.pins);
+
+    if let (Some(p_pins), Some(n_pins)) = (power_off_pins, net_off_pins) {
+        let mut combined: Vec<LedPinDrive> = Vec::new();
+        let upsert = |dst: &mut Vec<LedPinDrive>, src: &LedPinDrive| {
+            if let Some(pos) = dst
+                .iter()
+                .position(|x| x.chip == src.chip && x.line == src.line)
+            {
+                dst[pos] = src.clone();
+            } else {
+                dst.push(src.clone());
+            }
+        };
+        if target_group == LedGroup::Power {
+            for p in n_pins {
+                upsert(&mut combined, p);
+            }
+            for p in p_pins {
+                upsert(&mut combined, p);
+            }
+        } else {
+            for p in p_pins {
+                upsert(&mut combined, p);
+            }
+            for p in n_pins {
+                upsert(&mut combined, p);
+            }
+        }
+        merged.push(LedStatePreset {
+            name: "off".into(),
+            group: LedGroup::All,
+            color: "all_off".into(),
+            description: "Apaga completamente todos os LEDs (Power e Net)".into(),
+            pins: combined,
+        });
+    } else if let Some(explicit_off) = incoming
+        .iter()
+        .find(|st| st.group == LedGroup::All && st.name == "off")
+        .or_else(|| {
+            existing
+                .iter()
+                .find(|st| st.group == LedGroup::All && st.name == "off")
+        })
+    {
+        merged.push(explicit_off.clone());
+    }
+
+    for st in incoming {
+        if st.group == LedGroup::All && st.name != "off" {
+            merged.push(st.clone());
+        }
+    }
+    for st in existing {
+        if st.group == LedGroup::All
+            && st.name != "off"
+            && !merged.iter().any(|m| m.name == st.name)
+        {
+            merged.push(st.clone());
+        }
+    }
+
+    merged.sort_by_key(|st| match st.group {
+        LedGroup::Power => 0u8,
+        LedGroup::Net => 1u8,
+        LedGroup::All => 2u8,
+    });
+    merged
 }
 
 fn escape_toml_str(s: &str) -> String {
@@ -215,7 +316,20 @@ pub fn apply_calibration_json_to_board_toml(
 
     let mut board: BoardSpec = load_toml(board_toml_path)
         .with_context(|| format!("Failed to load board '{}'", board_toml_path.display()))?;
-    board.led_states = payload.synthesized_states.clone();
+    let next_states = match payload.target_window.as_deref().map(str::trim) {
+        Some("net") => merge_scoped_led_states(
+            &board.led_states,
+            &payload.synthesized_states,
+            LedGroup::Net,
+        ),
+        Some("power") => merge_scoped_led_states(
+            &board.led_states,
+            &payload.synthesized_states,
+            LedGroup::Power,
+        ),
+        _ => payload.synthesized_states.clone(),
+    };
+    board.led_states = next_states.clone();
     validate_all(cfg, &board, profiles)
         .map_err(|e| anyhow::anyhow!("Calibration failed SSOT validation: {e}"))?;
 
@@ -228,7 +342,7 @@ pub fn apply_calibration_json_to_board_toml(
         raw_toml.trim_end()
     };
 
-    let rendered = format_led_states_toml(&payload.synthesized_states);
+    let rendered = format_led_states_toml(&next_states);
     let updated = if prefix.is_empty() {
         rendered
     } else {
@@ -253,6 +367,35 @@ fn validate_ident(label: &str, val: &str) -> Result<()> {
         bail!("Invalid {label} '{val}': use ASCII letters, digits, '_' or '-'");
     }
     Ok(())
+}
+
+fn validate_pins_csv(raw: &str) -> Result<String> {
+    let mut cleaned = Vec::new();
+    for tok in raw.split(',') {
+        let trimmed = tok.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((chip, line_str)) = trimmed.split_once(':') else {
+            bail!("Invalid pin '{trimmed}' in --pins: expected gpiochip<0-3>:<0-31>");
+        };
+        let chip = chip.trim();
+        if !matches!(chip, "gpiochip0" | "gpiochip1" | "gpiochip2" | "gpiochip3") {
+            bail!("Invalid GPIO chip '{chip}' in --pins");
+        }
+        let line: u32 = line_str
+            .trim()
+            .parse()
+            .with_context(|| format!("Invalid GPIO line in --pins: '{trimmed}'"))?;
+        if line >= 32 {
+            bail!("Invalid GPIO line {line} in --pins (must be 0..31)");
+        }
+        cleaned.push(format!("{chip}:{line}"));
+    }
+    if cleaned.is_empty() {
+        bail!("--pins cannot be empty");
+    }
+    Ok(cleaned.join(","))
 }
 
 fn run_privileged_ssh(host: &str, cfg: &DeviceConfig, inner: &str) -> Result<Output> {
@@ -379,11 +522,11 @@ pub fn handle_leds_capture(
         LedsAction::Semantic { host, role } => {
             let normalized = role.trim().to_ascii_lowercase();
             let flag = match normalized.as_str() {
-                "booting" | "online" | "wake" | "busy" | "standby" | "shutdown" | "night"
-                | "all-off" => normalized.as_str(),
+                "booting" | "online" | "wake" | "busy" | "warning" | "standby" | "shutdown"
+                | "night" | "all-off" => normalized.as_str(),
                 "all_off" => "all-off",
                 _ => bail!(
-                    "Invalid semantic LED role '{role}': expected booting, online, wake, busy, standby, shutdown, night, or all-off"
+                    "Invalid semantic LED role '{role}': expected booting, online, wake, busy, warning, standby, shutdown, night, or all-off"
                 ),
             };
             let ip = pick_host(ctx, host.as_deref(), quiet)?;
@@ -426,12 +569,28 @@ pub fn handle_leds_capture(
         LedsAction::Calibrate {
             host,
             all_free,
+            window,
+            pins,
             apply_board,
             out,
         } => {
+            let win_norm = window.trim().to_ascii_lowercase();
+            if !matches!(win_norm.as_str(), "all" | "power" | "net") {
+                bail!("Invalid --window '{window}': expected all, power, or net");
+            }
+            let clean_pins = match pins.as_deref() {
+                Some(raw) => Some(validate_pins_csv(raw)?),
+                None => None,
+            };
             let ip = pick_host(ctx, host.as_deref(), quiet)?;
             sync_led_script_and_conf(ctx, &ip)?;
-            let extra = if all_free { " --all-free" } else { "" };
+            let mut extra = format!(" --window {win_norm}");
+            if let Some(ref p_csv) = clean_pins {
+                extra.push_str(&format!(" --pins {p_csv}"));
+            }
+            if all_free {
+                extra.push_str(" --all-free");
+            }
             let cmd = if ctx.config.device.user == "root" {
                 format!("/usr/bin/python3 -u /usr/local/bin/btv-led-ctl --calibrate{extra}")
             } else {
@@ -467,6 +626,7 @@ pub fn handle_leds_capture(
                 if apply_board {
                     let parsed: CalibrationReportPayload =
                         serde_json::from_str(trimmed).unwrap_or(CalibrationReportPayload {
+                            target_window: None,
                             synthesized_states: Vec::new(),
                         });
                     if parsed.synthesized_states.is_empty() {

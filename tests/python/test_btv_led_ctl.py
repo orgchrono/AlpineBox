@@ -466,6 +466,11 @@ group = power
 color = lime
 pins = gpiochip3:21=high,gpiochip0:0=hiz
 
+[state.red_weak]
+group = power
+color = red_weak
+pins = gpiochip3:21=low,gpiochip0:0=hiz
+
 [state.orange]
 group = power
 color = orange
@@ -485,6 +490,11 @@ pins = gpiochip3:21=low,gpiochip0:0=high
 group = net
 color = green
 pins = gpiochip2:9=high,gpiochip2:14=low
+
+[state.net_lime]
+group = net
+color = lime
+pins = gpiochip2:9=high,gpiochip2:14=hiz
 
 [state.net_orange]
 group = net
@@ -510,11 +520,14 @@ pins = gpiochip3:21=low,gpiochip0:0=high,gpiochip2:9=low,gpiochip2:14=low
 booting = blink:green
 online = green
 busy = lime
-standby = orange
+warning = orange
+standby = red_weak
 shutdown = red_strong
 night = off
-net_idle = net_green
-net_txrx = blink:net_green
+net_eth_idle = net_green
+net_eth_txrx = blink:net_green
+net_wifi_idle = net_lime
+net_wifi_txrx = blink:net_lime
 net_degraded = net_orange
 net_down = net_red_strong
 net_off = net_off
@@ -529,14 +542,31 @@ net_off = net_off
             )
             self.assertEqual(cov_full["unmapped_roles"], [])
 
-            def capture(mode, blink=True, carrier=True, has_ipv4=True, txrx=False):
+            def capture(
+                mode,
+                blink=True,
+                carrier=True,
+                has_ipv4=True,
+                txrx=False,
+                transport="wired",
+                net_status=None,
+                power_warning=False,
+            ):
                 calls = {}
                 fg = types.SimpleNamespace(
                     set_state=lambda c, l, s: calls.__setitem__((c, l), s) or True
                 )
                 btv_led_ctl.apply_snapshot(
-                    cfg, fg, state_override=mode, blink_phase=blink,
-                    carrier=carrier, has_ipv4=has_ipv4, txrx_active=txrx,
+                    cfg,
+                    fg,
+                    state_override=mode,
+                    blink_phase=blink,
+                    carrier=carrier,
+                    has_ipv4=has_ipv4,
+                    txrx_active=txrx,
+                    transport=transport,
+                    net_status=net_status,
+                    power_warning=power_warning,
                 )
                 return calls
 
@@ -547,9 +577,18 @@ net_off = net_off
                 capture("booting", blink=False, carrier=False)[("gpiochip3", 21)], "low"
             )
             self.assertEqual(capture("busy")[("gpiochip0", 0)], "hiz")
+
+            warn_calls = capture("warning")
+            self.assertEqual(warn_calls[("gpiochip3", 21)], "high")
+            self.assertEqual(warn_calls[("gpiochip0", 0)], "low")
+
+            thermal_calls = capture("wake", power_warning=True)
+            self.assertEqual(thermal_calls[("gpiochip3", 21)], "high")
+            self.assertEqual(thermal_calls[("gpiochip0", 0)], "low")
+
             standby_calls = capture("standby")
-            self.assertEqual(standby_calls[("gpiochip3", 21)], "high")
-            self.assertEqual(standby_calls[("gpiochip0", 0)], "low")
+            self.assertEqual(standby_calls[("gpiochip3", 21)], "low")
+            self.assertEqual(standby_calls[("gpiochip0", 0)], "hiz")
             self.assertEqual(standby_calls[("gpiochip2", 9)], "low")
             self.assertEqual(standby_calls[("gpiochip2", 14)], "low")
 
@@ -562,7 +601,21 @@ net_off = net_off
             self.assertEqual(night_calls[("gpiochip3", 21)], "low")
             self.assertEqual(night_calls[("gpiochip0", 0)], "high")
 
-            # Net carrier=True without IPv4 -> net_orange; carrier=False -> net_red_strong
+            # Wired OK idle vs Wi-Fi OK idle vs degraded orange vs down red_strong
+            eth_calls = capture("wake", carrier=True, has_ipv4=True, transport="wired")
+            self.assertEqual(eth_calls[("gpiochip2", 9)], "high")
+            self.assertEqual(eth_calls[("gpiochip2", 14)], "low")
+
+            wifi_calls = capture("wake", carrier=True, has_ipv4=True, transport="wifi")
+            self.assertEqual(wifi_calls[("gpiochip2", 9)], "high")
+            self.assertEqual(wifi_calls[("gpiochip2", 14)], "hiz")
+
+            wifi_blink_off = capture(
+                "wake", blink=False, carrier=True, has_ipv4=True, txrx=True, transport="wifi"
+            )
+            self.assertEqual(wifi_blink_off[("gpiochip2", 9)], "low")
+            self.assertEqual(wifi_blink_off[("gpiochip2", 14)], "low")
+
             deg_calls = capture("wake", carrier=True, has_ipv4=False)
             self.assertEqual(deg_calls[("gpiochip2", 9)], "high")
             self.assertEqual(deg_calls[("gpiochip2", 14)], "high")
@@ -570,6 +623,15 @@ net_off = net_off
             down_calls = capture("wake", carrier=False, has_ipv4=False)
             self.assertEqual(down_calls[("gpiochip2", 9)], "low")
             self.assertEqual(down_calls[("gpiochip2", 14)], "high")
+
+            # Fallback when net_lime is uncalibrated -> wifi falls back cleanly to net_green
+            del cfg["states"]["net_lime"]
+            self.assertEqual(
+                btv_led_ctl._resolve_net_state(
+                    cfg, "activity", True, True, has_ipv4=True, transport="wifi", net_status="ok"
+                ),
+                "net_green",
+            )
         finally:
             os.unlink(tmp_path)
 
@@ -593,6 +655,65 @@ net_off = net_off
                 self.assertFalse(btv_led_ctl.release_kernel_gpio_leds(driver_dir=drv, leds_class_dir=leds_cls))
             with open(unbind_file, "r", encoding="utf-8") as fh:
                 self.assertEqual(fh.read(), "")
+
+    def test_net_route_wifi_vs_wired_health_and_calibrate_args(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            route_file = os.path.join(tmpdir, "route")
+            with open(route_file, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
+                    "wlan0\t00000000\t0164A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n"
+                    "eth0\t0064A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\n"
+                    "eth0\t00000000\t0164A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n"
+                )
+            self.assertEqual(
+                btv_led_ctl.read_default_route_ifaces(route_file),
+                ["eth0", "wlan0"],
+            )
+
+        both_ifaces = {
+            "eth0": {"kind": "wired", "carrier": True, "operstate": "up", "bytes": 1000},
+            "wlan0": {"kind": "wifi", "carrier": True, "operstate": "up", "bytes": 500},
+        }
+        self.assertEqual(
+            btv_led_ctl.evaluate_net_health(both_ifaces, {"eth0", "wlan0"}, ["eth0", "wlan0"])["transport"],
+            "wired",
+        )
+        # Wired link present without IPv4 while Wi-Fi is up -> Wi-Fi wins
+        wifi_wins = btv_led_ctl.evaluate_net_health(both_ifaces, {"wlan0"}, ["wlan0"])
+        self.assertEqual((wifi_wins["status"], wifi_wins["transport"], wifi_wins["active_iface"]), ("ok", "wifi", "wlan0"))
+
+        # Carrier + IPv4 without any default route -> degraded
+        no_route = btv_led_ctl.evaluate_net_health(
+            {"eth0": {"kind": "wired", "carrier": True, "operstate": "up", "bytes": 10}},
+            {"eth0"},
+            [],
+        )
+        self.assertEqual(no_route["status"], "degraded")
+
+        # No carrier anywhere -> down
+        down = btv_led_ctl.evaluate_net_health(
+            {
+                "eth0": {"kind": "wired", "carrier": False, "operstate": "down", "bytes": 0},
+                "wlan0": {"kind": "wifi", "carrier": False, "operstate": "down", "bytes": 0},
+            },
+            set(),
+            [],
+        )
+        self.assertEqual((down["status"], down["transport"]), ("down", "none"))
+
+        # Validate --window / --pins argument parser
+        opts, err = btv_led_ctl._parse_calibrate_args(["--window", "net", "--pins", "gpiochip2:9,gpiochip2:14"])
+        self.assertIsNone(err)
+        self.assertEqual(opts["target_window"], "net")
+        self.assertEqual(opts["explicit_pins"], [("gpiochip2", 9), ("gpiochip2", 14)])
+
+        bad_opts, bad_err = btv_led_ctl._parse_calibrate_args(
+            ["--window", "net", "--pins", "gpiochip1:22"],
+            blocked_pins={("gpiochip2", 11)},
+        )
+        self.assertIsNone(bad_opts)
+        self.assertIn("protegido", bad_err)
 
 
 if __name__ == "__main__":

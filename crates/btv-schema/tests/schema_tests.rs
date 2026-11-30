@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use btv_schema::{
     export_json_schemas, load_board, load_profiles, load_toml, validate_all, BoardSpec,
-    LedGroup, LedPinDrive, LedRole, LedSpec, LedStatePreset, PinDriveState, ProfileSpec,
-    ResolvedPlan, SchemaError, SourcesManifest, UserConfig,
+    LedGroup, LedPinDrive, LedRole, LedSemanticsSpec, LedSpec, LedStatePreset, PinDriveState,
+    ProfileSpec, ResolvedPlan, SchemaError, SourcesManifest, UserConfig,
 };
 
 fn repo_root() -> PathBuf {
@@ -257,8 +257,25 @@ fn validates_and_renders_led_states_truth_table() {
     assert!(leds_txt.contains("[semantics]"));
     assert!(leds_txt.contains("booting = blink:green"));
     assert!(leds_txt.contains("busy = lime"));
-    assert!(leds_txt.contains("standby = orange"));
+    assert!(leds_txt.contains("warning = orange"));
+    assert!(leds_txt.contains("standby = red_weak"));
     assert!(leds_txt.contains("shutdown = red_strong"));
+    assert!(leds_txt.contains("net_eth_idle = net_green"));
+    assert!(leds_txt.contains("net_eth_txrx = blink:net_green"));
+    assert!(leds_txt.contains("net_wifi_idle = net_lime"));
+    assert!(leds_txt.contains("net_wifi_txrx = blink:net_lime"));
     assert!(leds_txt.contains("net_degraded = net_orange"));
     assert!(leds_txt.contains("net_down = net_red_strong"));
+
+    let legacy_sem: LedSemanticsSpec = toml::from_str(
+        r#"
+net_idle = "custom_eth"
+net_txrx = "blink:custom_eth"
+"#,
+    )
+    .unwrap();
+    assert_eq!(legacy_sem.net_eth_idle, "custom_eth");
+    assert_eq!(legacy_sem.net_eth_txrx, "blink:custom_eth");
+    assert_eq!(legacy_sem.net_wifi_idle, "net_lime");
+    assert_eq!(legacy_sem.warning, "orange");
 }
