@@ -276,6 +276,14 @@
         "chip": {
           "type": "string"
         },
+        "duty": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
+        },
         "line": {
           "type": "integer",
           "format": "uint32",

@@ -273,13 +273,24 @@ fn format_led_states_toml(states: &[LedStatePreset]) -> String {
         }
         let _ = writeln!(out, "pins = [");
         for p in &st.pins {
-            let _ = writeln!(
-                out,
-                "  {{ chip = \"{}\", line = {}, state = \"{}\" }},",
-                escape_toml_str(&p.chip),
-                p.line,
-                p.state.as_str()
-            );
+            if let Some(duty) = p.duty {
+                let _ = writeln!(
+                    out,
+                    "  {{ chip = \"{}\", line = {}, state = \"{}\", duty = {} }},",
+                    escape_toml_str(&p.chip),
+                    p.line,
+                    p.state.as_str(),
+                    duty
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "  {{ chip = \"{}\", line = {}, state = \"{}\" }},",
+                    escape_toml_str(&p.chip),
+                    p.line,
+                    p.state.as_str()
+                );
+            }
         }
         let _ = writeln!(out, "]");
     }

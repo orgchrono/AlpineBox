@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::board::BoardSpec;
+use crate::board::{BoardSpec, PinDriveState};
 use crate::config::UserConfig;
 use crate::profile::ProfileSpec;
 use crate::SchemaError;
@@ -168,6 +168,14 @@ pub fn validate_all(
                 pin.line,
                 &protected,
             )?;
+            if let Some(duty) = pin.duty
+                && (duty == 0 || duty >= 100 || pin.state != PinDriveState::High)
+            {
+                return Err(SchemaError::Validation(format!(
+                    "Invalid duty cycle ({duty}%) on {}:{} inside LED state '{}' (requires state = \"high\" and 1..=99)",
+                    pin.chip, pin.line, preset.name
+                )));
+            }
             if !preset_pins.insert((pin.chip.as_str(), pin.line)) {
                 return Err(SchemaError::Validation(format!(
                     "Duplicate pin {}:{} inside LED state '{}'",

@@ -827,6 +827,127 @@ net_off = net_off
         self.assertTrue(rel["ok"])
         self.assertEqual(rgpio.handles, {})
 
+    def test_pwm_dimmer_duty_parsing_and_rpc_hiz_others(self):
+        # 1. compute_effective_drive scales duty with gamma 2.0 preserving color ratio & keeping low/hiz static
+        self.assertEqual(btv_led_ctl.compute_effective_drive("high", None, 100), ("high", None))
+        self.assertEqual(btv_led_ctl.compute_effective_drive("high", 35, 100), ("high", 35))
+        self.assertEqual(btv_led_ctl.compute_effective_drive("high", 12, 50), ("high", 3))
+        self.assertEqual(btv_led_ctl.compute_effective_drive("high", None, 40), ("high", 16))
+        self.assertEqual(btv_led_ctl.compute_effective_drive("high", 5, 10), ("high", 1))
+        self.assertEqual(btv_led_ctl.compute_effective_drive("low", 50, 20), ("low", None))
+        self.assertEqual(btv_led_ctl.compute_effective_drive("hiz", 50, 20), ("hiz", None))
+
+        # 2. load_config parses high@<duty> and apply_snapshot passes dimmed targets to pwm_ctrl
+        ini = """
+[global]
+power_mode = green_pure
+net_mode = activity
+intensity_pct = 50
+
+[protected]
+pins = gpiochip2:11
+
+[state.green]
+group = power
+color = green
+pins = gpiochip3:21=high@35,gpiochip0:1=low
+
+[state.orange]
+group = power
+color = orange
+pins = gpiochip3:21=high@12,gpiochip0:1=high
+
+[state.net_green]
+group = net
+color = green
+pins = gpiochip2:8=high,gpiochip2:14=low
+
+[semantics]
+online = green
+warning = orange
+net_eth_idle = net_green
+"""
+        with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as tmp:
+            tmp.write(ini)
+            tmp_path = tmp.name
+        try:
+            cfg = btv_led_ctl.load_config(tmp_path)
+            self.assertEqual(
+                cfg["states"]["green"],
+                [
+                    {"chip": "gpiochip3", "line": 21, "state": "high", "duty": 35},
+                    {"chip": "gpiochip0", "line": 1, "state": "low"},
+                ],
+            )
+            recorded_targets = []
+            fake_pwm = types.SimpleNamespace(set_targets=lambda t: recorded_targets.append(dict(t)))
+            fg = types.SimpleNamespace(set_state=lambda *a: True)
+            btv_led_ctl.apply_snapshot(
+                cfg, fg, state_override="wake", carrier=True, has_ipv4=True, transport="wired", net_status="ok", pwm_ctrl=fake_pwm
+            )
+            self.assertEqual(len(recorded_targets), 1)
+            t_online = recorded_targets[0]
+            # gamma 2.0 at 50%: scale=0.25 -> 35*0.25=9; 100*0.25=25
+            self.assertEqual(t_online[("gpiochip3", 21)], ("high", 9))
+            self.assertEqual(t_online[("gpiochip0", 1)], ("low", None))
+            self.assertEqual(t_online[("gpiochip2", 8)], ("high", 25))
+            self.assertEqual(t_online[("gpiochip2", 14)], ("low", None))
+
+            # Warning preserves 12:100 ratio -> 3:25 at intensity=50%
+            btv_led_ctl.apply_snapshot(
+                cfg, fg, state_override="warning", carrier=True, has_ipv4=True, transport="wired", net_status="ok", pwm_ctrl=fake_pwm
+            )
+            t_warn = recorded_targets[-1]
+            self.assertEqual(t_warn[("gpiochip3", 21)], ("high", 3))
+            self.assertEqual(t_warn[("gpiochip0", 1)], ("high", 25))
+
+            # 2b. apply_named_state on net group wakes out of terminal/night state
+            state_box = {"val": "night"}
+            with mock.patch.object(btv_led_ctl, "CONF_FILE", tmp_path), \
+                 mock.patch.object(btv_led_ctl, "release_kernel_gpio_leds", return_value=False), \
+                 mock.patch.object(btv_led_ctl, "read_power_state", side_effect=lambda: state_box["val"]), \
+                 mock.patch.object(btv_led_ctl, "write_power_state", side_effect=lambda s: state_box.__setitem__("val", s)), \
+                 mock.patch.object(btv_led_ctl, "is_daemon_running", return_value=True), \
+                 mock.patch.object(btv_led_ctl.time, "sleep"):
+                rc = btv_led_ctl.apply_named_state(cfg, "net_green")
+                self.assertEqual(rc, 0)
+                self.assertEqual(state_box["val"], "wake")
+        finally:
+            os.unlink(tmp_path)
+
+        # 3. handle_rpc_request with hiz_others=True sets prior held pins to hiz before release
+        class HistoryRpcGpio:
+            def __init__(self):
+                self.handles = {("gpiochip0", 1): 1, ("gpiochip3", 21): 2}
+                self.history = []
+
+            def set_state(self, c, l, s):
+                self.handles[(c, l)] = 1
+                self.history.append(("set", c, l, s))
+                return True
+
+            def release_pin(self, c, l):
+                self.handles.pop((c, l), None)
+                self.history.append(("rel", c, l))
+
+        hgpio = HistoryRpcGpio()
+        res = btv_led_ctl.handle_rpc_request(
+            {"protected": set()},
+            hgpio,
+            {
+                "op": "set",
+                "pins": [{"chip": "gpiochip3", "line": 21, "state": "high"}],
+                "hiz_others": True,
+            },
+        )
+        self.assertTrue(res["ok"])
+        self.assertIn(("set", "gpiochip0", 1, "hiz"), hgpio.history)
+        self.assertIn(("rel", "gpiochip0", 1), hgpio.history)
+        self.assertLess(
+            hgpio.history.index(("set", "gpiochip0", 1, "hiz")),
+            hgpio.history.index(("rel", "gpiochip0", 1)),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

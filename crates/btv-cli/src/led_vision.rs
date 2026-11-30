@@ -655,7 +655,7 @@ pub fn classify_matrix_samples(samples: &[RoiSample]) -> Vec<String> {
             "orange"
         } else if h <= 98.0 {
             "lime"
-        } else if h <= 168.0 {
+        } else if h <= 192.0 {
             "green"
         } else if h <= 265.0 {
             "blue"
@@ -694,10 +694,12 @@ pub fn classify_matrix_samples(samples: &[RoiSample]) -> Vec<String> {
         .collect()
 }
 
-fn recipe_sort_key(pins: &[LedPinDrive]) -> (usize, isize, Vec<(String, u32, u8)>) {
+type PinCanonKey = (String, u32, u8, u8);
+
+fn recipe_sort_key(pins: &[LedPinDrive]) -> (usize, isize, Vec<PinCanonKey>) {
     let hiz = pins.iter().filter(|p| p.state == PinDriveState::Hiz).count();
-    let neg_active = -(pins.len() as isize - hiz as isize);
-    let mut canon: Vec<(String, u32, u8)> = pins
+    let active_count = pins.len() as isize - hiz as isize;
+    let mut canon: Vec<PinCanonKey> = pins
         .iter()
         .map(|p| {
             let st_ord = match p.state {
@@ -705,11 +707,11 @@ fn recipe_sort_key(pins: &[LedPinDrive]) -> (usize, isize, Vec<(String, u32, u8)
                 PinDriveState::Low => 1,
                 PinDriveState::Hiz => 2,
             };
-            (p.chip.clone(), p.line, st_ord)
+            (p.chip.clone(), p.line, st_ord, p.duty.unwrap_or(100))
         })
         .collect();
     canon.sort();
-    (hiz, neg_active, canon)
+    (hiz, -active_count, canon)
 }
 
 fn color_rank(color: &str) -> (u8, usize, &str) {
@@ -950,11 +952,15 @@ impl GpioRpcClient {
         let json_pins: Vec<Value> = pins
             .iter()
             .map(|p| {
-                json!({
+                let mut obj = json!({
                     "chip": p.chip,
                     "line": p.line,
                     "state": p.state.as_str(),
-                })
+                });
+                if let Some(d) = p.duty {
+                    obj["duty"] = json!(d);
+                }
+                obj
             })
             .collect();
         self.call(&json!({
@@ -1023,6 +1029,7 @@ fn generate_tristate_combos(pins: &[(String, u32)], allow_hiz: bool) -> Vec<Vec<
                     chip: chip.clone(),
                     line: *line,
                     state: st,
+                    duty: None,
                 });
                 next.push(row);
             }
@@ -1228,6 +1235,7 @@ pub fn run_camera_calibration(
                             chip: chip.clone(),
                             line: *line,
                             state: st,
+                            duty: None,
                         }],
                         true,
                     )?;
@@ -1444,6 +1452,32 @@ mod tests {
         let labels = classify_matrix_samples(&samples);
         let expected: Vec<&str> = spec.iter().map(|s| s.0).collect();
         assert_eq!(labels, expected);
+
+        // Cool-emerald white-balance LEDs (hue ~170 deg under phone AWB) stay green, not blue
+        let emerald_samples = vec![
+            RoiSample {
+                energy: 70.0,
+                peak_delta: 215.0,
+                hue_deg: 170.5,
+                sat: 0.95,
+                dr_mean: 4.0,
+                dg_mean: 60.0,
+                db_mean: 35.0,
+            },
+            RoiSample {
+                energy: 68.0,
+                peak_delta: 210.0,
+                hue_deg: 225.0,
+                sat: 0.96,
+                dr_mean: 2.0,
+                dg_mean: 12.0,
+                db_mean: 66.0,
+            },
+        ];
+        assert_eq!(
+            classify_matrix_samples(&emerald_samples),
+            vec!["green".to_string(), "blue".to_string()]
+        );
     }
 
     #[test]
@@ -1542,11 +1576,13 @@ mod tests {
                         chip: "gpiochip2".into(),
                         line: 9,
                         state: PinDriveState::High,
+                        duty: None,
                     },
                     LedPinDrive {
                         chip: "gpiochip2".into(),
                         line: 14,
                         state: PinDriveState::Hiz,
+                        duty: None,
                     },
                 ],
             ),
@@ -1558,11 +1594,13 @@ mod tests {
                         chip: "gpiochip2".into(),
                         line: 9,
                         state: PinDriveState::High,
+                        duty: None,
                     },
                     LedPinDrive {
                         chip: "gpiochip2".into(),
                         line: 14,
                         state: PinDriveState::Low,
+                        duty: None,
                     },
                 ],
             ),
@@ -1574,11 +1612,13 @@ mod tests {
                         chip: "gpiochip2".into(),
                         line: 9,
                         state: PinDriveState::Low,
+                        duty: None,
                     },
                     LedPinDrive {
                         chip: "gpiochip2".into(),
                         line: 14,
                         state: PinDriveState::Low,
+                        duty: None,
                     },
                 ],
             ),

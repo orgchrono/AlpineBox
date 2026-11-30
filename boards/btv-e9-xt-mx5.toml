@@ -101,15 +101,15 @@ default_trigger = "default-on"
 role = "power_standby"
 label = "btv:red:standby"
 chip = "gpiochip0"
-line = 0
-active_low = true
+line = 1
+active_low = false
 default_trigger = "none"
 
 [[leds]]
 role = "net_link"
 label = "btv:green:net"
 chip = "gpiochip2"
-line = 9
+line = 8
 active_low = false
 default_trigger = "netdev"
 
@@ -141,79 +141,89 @@ net_off = "net_off"
 name = "green"
 group = "power"
 color = "green"
-description = "Verde puro no Power: canal verde ativo e canal vermelho bloqueado em HIGH"
+description = "Verde puro no Power (duty 35% evita vazamento verde no acrilico do Net e preserva vermelho puro)"
 pins = [
-  { chip = "gpiochip3", line = 21, state = "high" },
-  { chip = "gpiochip0", line = 0, state = "high" },
+  { chip = "gpiochip3", line = 21, state = "high", duty = 35 },
+  { chip = "gpiochip0", line = 1, state = "low" },
 ]
 
 [[led_states]]
 name = "lime"
 group = "power"
 color = "lime"
-description = "Lima no Power: verde ativo com canal vermelho em Hi-Z (fuga fraca via pull-up)"
+description = "Lima vivo no Power: canal verde + vermelho ativo em HIGH"
 pins = [
   { chip = "gpiochip3", line = 21, state = "high" },
-  { chip = "gpiochip0", line = 0, state = "hiz" },
+  { chip = "gpiochip0", line = 1, state = "high" },
 ]
 
 [[led_states]]
 name = "orange"
 group = "power"
 color = "orange"
-description = "Laranja no Power: mistura 1:1 com verde e vermelho forte ativos"
+description = "Laranja nitido no Power: verde em PWM 12% + canal vermelho em HIGH"
 pins = [
-  { chip = "gpiochip3", line = 21, state = "high" },
-  { chip = "gpiochip0", line = 0, state = "low" },
+  { chip = "gpiochip3", line = 21, state = "high", duty = 12 },
+  { chip = "gpiochip0", line = 1, state = "high" },
 ]
 
 [[led_states]]
 name = "red_weak"
 group = "power"
 color = "red_weak"
-description = "Vermelho fraco no Power: verde desligado e vermelho via Hi-Z/pull-up"
+description = "Vermelho fraco no Power: verde desligado e canal vermelho em Hi-Z (pull-up interno)"
 pins = [
   { chip = "gpiochip3", line = 21, state = "low" },
-  { chip = "gpiochip0", line = 0, state = "hiz" },
+  { chip = "gpiochip0", line = 1, state = "hiz" },
 ]
 
 [[led_states]]
 name = "red_strong"
 group = "power"
 color = "red_strong"
-description = "Vermelho forte no Power: verde desligado e canal vermelho em Output LOW"
+description = "Vermelho forte no Power: verde desligado e canal vermelho em HIGH"
 pins = [
   { chip = "gpiochip3", line = 21, state = "low" },
-  { chip = "gpiochip0", line = 0, state = "low" },
+  { chip = "gpiochip0", line = 1, state = "high" },
 ]
 
 [[led_states]]
 name = "power_off"
 group = "power"
 color = "off"
-description = "Janela Power completamente apagada (gpiochip3:21=low, gpiochip0:0=high)"
+description = "Janela Power completamente apagada (gpiochip3:21=low, gpiochip0:1=low)"
 pins = [
   { chip = "gpiochip3", line = 21, state = "low" },
-  { chip = "gpiochip0", line = 0, state = "high" },
+  { chip = "gpiochip0", line = 1, state = "low" },
 ]
 
 [[led_states]]
 name = "net_green"
 group = "net"
 color = "green"
-description = "Verde puro na janela Net"
+description = "Verde puro na janela Net (Ethernet conectado)"
 pins = [
-  { chip = "gpiochip2", line = 9, state = "high" },
+  { chip = "gpiochip2", line = 8, state = "high" },
   { chip = "gpiochip2", line = 14, state = "low" },
+]
+
+[[led_states]]
+name = "net_lime"
+group = "net"
+color = "lime"
+description = "Lima na janela Net (Wi-Fi conectado: verde PWM 35% + vermelho HIGH)"
+pins = [
+  { chip = "gpiochip2", line = 8, state = "high", duty = 35 },
+  { chip = "gpiochip2", line = 14, state = "high" },
 ]
 
 [[led_states]]
 name = "net_orange"
 group = "net"
 color = "orange"
-description = "Laranja na janela Net (verde + vermelho forte simultaneos)"
+description = "Laranja na janela Net (rede degradada: verde PWM 5% + vermelho HIGH)"
 pins = [
-  { chip = "gpiochip2", line = 9, state = "high" },
+  { chip = "gpiochip2", line = 8, state = "high", duty = 5 },
   { chip = "gpiochip2", line = 14, state = "high" },
 ]
 
@@ -221,9 +231,9 @@ pins = [
 name = "net_red_strong"
 group = "net"
 color = "red_strong"
-description = "Vermelho forte na janela Net"
+description = "Vermelho forte puro na janela Net (sem link)"
 pins = [
-  { chip = "gpiochip2", line = 9, state = "low" },
+  { chip = "gpiochip2", line = 8, state = "low" },
   { chip = "gpiochip2", line = 14, state = "high" },
 ]
 
@@ -233,7 +243,7 @@ group = "net"
 color = "off"
 description = "Janela Net apagada"
 pins = [
-  { chip = "gpiochip2", line = 9, state = "low" },
+  { chip = "gpiochip2", line = 8, state = "low" },
   { chip = "gpiochip2", line = 14, state = "low" },
 ]
 
@@ -241,10 +251,10 @@ pins = [
 name = "off"
 group = "all"
 color = "all_off"
-description = "Apaga completamente todos os LEDs (Power e Net)"
+description = "Apaga completamente todos os LEDs (Power, Net e IR)"
 pins = [
   { chip = "gpiochip3", line = 21, state = "low" },
-  { chip = "gpiochip0", line = 0, state = "high" },
-  { chip = "gpiochip2", line = 9, state = "low" },
+  { chip = "gpiochip0", line = 1, state = "low" },
+  { chip = "gpiochip2", line = 8, state = "low" },
   { chip = "gpiochip2", line = 14, state = "low" },
 ]

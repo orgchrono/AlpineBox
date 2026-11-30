@@ -244,6 +244,8 @@ pub struct LedPinDrive {
     pub chip: String,
     pub line: u32,
     pub state: PinDriveState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duty: Option<u8>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]

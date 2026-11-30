@@ -23,30 +23,32 @@ Além disso, qualquer pino com `mux_owner != (MUX UNCLAIMED)` em `/sys/kernel/de
 
 ---
 
-## 2. Física Tri-State Multi-Janela (`power` / `net` / `all`)
+## 2. Física Tri-State + PWM Multi-Janela (`power` / `net` / `all`)
 
-Em placas RK3229 com LEDs bicolores ou resistores/pull-ups internos (`pinconf-pins`), o probe legado de 4 papéis binários (`po`/`ps`/`nl`/`ne`) é insuficiente porque um único par de pinos gera cores intermediárias (incluindo Hi-Z), além de estados explícitos de desligamento por janela (`power_off`, `net_off`) e de desligamento total (`off` / `all_off`).
+Na placa **XT-MX5_V01** real, apenas **4 pinos GPIO** controlam os LEDs frontais (validado opticamente por câmera em todos os 71 pinos livres seguros; `gpiochip0:0` e `gpiochip2:9` não produzem efeito visual):
+- **`gpiochip3:21`** (`GPIO3_C5`, trilho verde compartilhado): aciona o verde do `POWER` (com leve vazamento ótico pelo acrílico até `NET`/`IR` quando em 100%). Com PWM `35%`, mantém o `POWER` verde nítido e libera vermelho puro no `NET`.
+- **`gpiochip0:1`** (`GPIO0_A1`, com pull-up interno): canal vermelho do `POWER` (`low` = apagado, `hiz` = vermelho fraco via pull-up, `high` = vermelho forte).
+- **`gpiochip2:8`** (`GPIO2_B0`, 8 mA): canal verde do `NET`.
+- **`gpiochip2:14`** (`GPIO2_B6`, 8 mA): canal vermelho do `NET`.
 
-Cada pino possui **3 estados elétricos**:
-- **`high`** (`Output HIGH`): empurra nível 3.3 V.
-- **`low`** (`Output LOW`): puxa nível 0 V / drena corrente forte (4–8 mA).
-- **`hiz`** (`Input / Alta Impedância`): libera o pino para flutuar com o pull interno/externo (~pull-up/pull-down fraco), deixando diodos vermelhos ($V_f \approx 1.8\text{V}$) parcialmente acesos.
+Cada pino aceita **3 estados elétricos** (`high`, `low`, `hiz`) e opcionalmente **`duty`** (`1..99`% via PWM `time.sleep` a 100 Hz no daemon, 0% CPU em repouso), além do **dimmer global `intensity_pct`** (`5..100%` via `btv leds set --intensity <N>`) que escala proporcionalmente todos os canais ativos preservando a tonalidade.
 
 Tabela-verdade completa multi-janela em [`boards/btv-e9-xt-mx5.toml`](../boards/btv-e9-xt-mx5.toml):
 
-| Grupo (`group`) | Estado (`name`) | Cor Visual (`color`) | `gpiochip3:21` | `gpiochip0:0` | `gpiochip2:9` | `gpiochip2:14` |
+| Grupo (`group`) | Estado (`name`) | Cor Visual (`color`) | `gpiochip3:21` | `gpiochip0:1` | `gpiochip2:8` | `gpiochip2:14` |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `power` | `green` | Verde puro | `high` | `high` | - | - |
-| `power` | `lime` | Lima (verde + vermelho fraco) | `high` | `hiz` | - | - |
-| `power` | `orange` | Laranja (verde + vermelho forte) | `high` | `low` | - | - |
-| `power` | `red_weak` | Vermelho fraco | `low` | `hiz` | - | - |
-| `power` | `red_strong` | Vermelho forte | `low` | `low` | - | - |
-| `power` | `power_off` | Power apagado | `low` | `high` | - | - |
-| `net` | `net_green` | Net verde puro | - | - | `high` | `low` |
-| `net` | `net_orange` | Net laranja | - | - | `high` | `high` |
-| `net` | `net_red_strong` | Net vermelho forte | - | - | `low` | `high` |
+| `power` | `green` | Verde puro | `high@35` | `low` | - | - |
+| `power` | `lime` | Lima vivo (verde + vermelho) | `high` | `high` | - | - |
+| `power` | `orange` | Laranja (verde 12% + vermelho) | `high@12` | `high` | - | - |
+| `power` | `red_weak` | Vermelho fraco (`hiz`/pull-up) | `low` | `hiz` | - | - |
+| `power` | `red_strong` | Vermelho forte | `low` | `high` | - | - |
+| `power` | `power_off` | Power apagado | `low` | `low` | - | - |
+| `net` | `net_green` | Net verde puro (Ethernet OK) | - | - | `high` | `low` |
+| `net` | `net_lime` | Net lima (Wi-Fi OK) | - | - | `high@35` | `high` |
+| `net` | `net_orange` | Net laranja (rede degradada) | - | - | `high@5` | `high` |
+| `net` | `net_red_strong` | Net vermelho forte (sem link) | - | - | `low` | `high` |
 | `net` | `net_off` | Net apagado | - | - | `low` | `low` |
-| `all` | `off` | **Apaga tudo (`all_off`)** | `low` | `high` | `low` | `low` |
+| `all` | `off` | **Apaga tudo (`all_off`)** | `low` | `low` | `low` | `low` |
 
 Além da lista `[[protected_gpios]]`, o `btv-led-ctl` v0.8.0:
 1. Aplica a guarda **`RK322X_CRITICAL_BUS_PINS`** na fronteira do `GpioClient` bloqueando linhas críticas de eMMC (`gpiochip1:22..31`, `gpiochip2:7`), SDMMC (`gpiochip1:16..21`) e UART2 (`gpiochip1:10..11`) mesmo quando o DTB ativo deixa algum pino com `(MUX UNCLAIMED)`.
@@ -101,7 +103,7 @@ Executa leitura não destrutiva `HIGH -> Hi-Z -> read` e `LOW -> Hi-Z -> read` n
 ### Calibrar janela específica (`--window net`), busca binária (`--binary`) ou visão por câmera HTTP (`--camera`)
 ```sh
 # 100% automático via câmera HTTP/MJPEG (ex.: Android IP Webcam) direto na janela NET:
-btv leds calibrate --host 192.168.100.44 --window net --pins gpiochip2:9,gpiochip2:14 --camera http://192.168.100.50:8080/shot.jpg --apply-board
+btv leds calibrate --host 192.168.100.44 --window net --pins gpiochip2:8,gpiochip2:14 --camera http://192.168.100.50:8080/shot.jpg --apply-board
 
 # 100% automático via câmera descobrindo pinos e cores da janela NET:
 btv leds calibrate --host 192.168.100.44 --window net --camera http://192.168.100.50:8080/shot.jpg --apply-board
@@ -109,8 +111,11 @@ btv leds calibrate --host 192.168.100.44 --window net --camera http://192.168.10
 # Sem câmera com busca binária rápida (O(k log N)) na janela NET:
 btv leds calibrate --host 192.168.100.44 --window net --binary --apply-board
 
-# Matriz rápida direta manual em gpiochip2:9 + gpiochip2:14 para calibrar Ethernet/Wi-Fi/Laranja/Vermelho:
-btv leds calibrate --host 192.168.100.44 --window net --pins gpiochip2:9,gpiochip2:14 --apply-board
+# Dimmer global dos LEDs (5..100% mantendo a cor calibrada):
+btv leds set --host 192.168.100.44 --power-mode green_pure --intensity 40 --net-mode activity
+
+# Matriz rápida direta manual em gpiochip2:8 + gpiochip2:14 para calibrar Ethernet/Wi-Fi/Laranja/Vermelho:
+btv leds calibrate --host 192.168.100.44 --window net --pins gpiochip2:8,gpiochip2:14 --apply-board
 
 # Varredura apenas dos candidatos na janela NET (caso o LED de rede use outro pino como gpiochip2:8):
 btv leds calibrate --host 192.168.100.44 --window net --apply-board

@@ -151,7 +151,7 @@ fn renders_runtime_configs_overlay_and_schemas() {
     assert!(dts.contains("/dts-v1/;"));
     assert!(dts.contains("compatible = \"gpio-leds\";"));
     assert!(dts.contains("gpios = <&gpio3 21 0>;"));
-    assert!(dts.contains("gpios = <&gpio0 0 1>;"));
+    assert!(dts.contains("gpios = <&gpio0 1 0>;"));
     assert!(dts.contains("linux,default-trigger = \"netdev\";"));
 
     let sysctl = plan.render_sysctl_conf();
@@ -194,6 +194,7 @@ fn validates_and_renders_led_states_truth_table() {
             chip: "gpiochip2".into(),
             line: 11,
             state: PinDriveState::Low,
+            duty: None,
         }],
     });
     let err = validate_all(&cfg, &board, &profiles).unwrap_err();
@@ -211,11 +212,13 @@ fn validates_and_renders_led_states_truth_table() {
                 chip: "gpiochip3".into(),
                 line: 21,
                 state: PinDriveState::High,
+                duty: None,
             },
             LedPinDrive {
                 chip: "gpiochip3".into(),
                 line: 21,
                 state: PinDriveState::Hiz,
+                duty: None,
             },
         ],
     });
@@ -234,6 +237,39 @@ fn validates_and_renders_led_states_truth_table() {
     let err = validate_all(&cfg, &board, &profiles).unwrap_err();
     assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("at least one pin")));
 
+    // Reject invalid duty cycles (0%, >=100%, or non-HIGH pin)
+    for bad_drive in [
+        LedPinDrive {
+            chip: "gpiochip3".into(),
+            line: 21,
+            state: PinDriveState::High,
+            duty: Some(0),
+        },
+        LedPinDrive {
+            chip: "gpiochip3".into(),
+            line: 21,
+            state: PinDriveState::High,
+            duty: Some(100),
+        },
+        LedPinDrive {
+            chip: "gpiochip3".into(),
+            line: 21,
+            state: PinDriveState::Low,
+            duty: Some(50),
+        },
+    ] {
+        board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
+        board.led_states.push(LedStatePreset {
+            name: "bad_duty".into(),
+            group: LedGroup::Power,
+            color: "orange".into(),
+            description: String::new(),
+            pins: vec![bad_drive],
+        });
+        let err = validate_all(&cfg, &board, &profiles).unwrap_err();
+        assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("duty cycle")));
+    }
+
     // Duplicate state name must be rejected
     board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
     let dup = board.led_states[0].clone();
@@ -241,15 +277,17 @@ fn validates_and_renders_led_states_truth_table() {
     let err = validate_all(&cfg, &board, &profiles).unwrap_err();
     assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("Duplicate LED state name")));
 
-    // Render check with clean board (multi-group: power + net + all)
+    // Render check with clean board (multi-group: power + net + all + PWM duty)
     board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
     let plan = ResolvedPlan::resolve(&cfg, &board, &profiles);
     let leds_txt = plan.render_leds_conf();
+    assert!(leds_txt.contains("gpiochip3:21=high@35"));
     assert!(leds_txt.contains("[state.lime]"));
     assert!(leds_txt.contains("group = power"));
-    assert!(leds_txt.contains("gpiochip0:0=hiz"));
+    assert!(leds_txt.contains("gpiochip0:1=hiz"));
     assert!(leds_txt.contains("[state.power_off]"));
     assert!(leds_txt.contains("[state.net_orange]"));
+    assert!(leds_txt.contains("gpiochip2:8=high@5"));
     assert!(leds_txt.contains("group = net"));
     assert!(leds_txt.contains("[state.net_red_strong]"));
     assert!(leds_txt.contains("[state.off]"));

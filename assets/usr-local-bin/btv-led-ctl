@@ -13,9 +13,10 @@ import signal
 import struct
 import subprocess
 import sys
+import threading
 import time
 
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 CONF_FILE = "/etc/btv/leds.conf"
 STATE_FILE = "/run/btv_power_state"
 PID_FILE = "/run/btv-led-ctl.pid"
@@ -78,20 +79,20 @@ RK322X_CRITICAL_BUS_PINS = {
     ("gpiochip1", 11): "uart2_rx/ir (GPIO1_B3)",
 }
 
-# Candidatos priorizados a partir dos overlays oficiais rk322x-led-conf1..8 e boards SSOT
+# Candidatos priorizados: pinos reais XT-MX5_V01 primeiro + overlays rk322x-led-conf*
 KNOWN_RK322X_LED_PINS = [
     ("gpiochip3", 21),
+    ("gpiochip0", 1),
+    ("gpiochip2", 8),
+    ("gpiochip2", 14),
     ("gpiochip1", 7),
     ("gpiochip0", 0),
-    ("gpiochip0", 1),
     ("gpiochip0", 7),
     ("gpiochip0", 8),
     ("gpiochip0", 17),
     ("gpiochip0", 25),
     ("gpiochip1", 2),
-    ("gpiochip2", 8),
     ("gpiochip2", 9),
-    ("gpiochip2", 14),
 ]
 
 DEFAULT_SEMANTICS = {
@@ -147,14 +148,14 @@ DEFAULT_CONF = {
     "led.power_standby": {
         "label": "btv:red:standby",
         "chip": "gpiochip0",
-        "line": "0",
-        "active_low": "true",
+        "line": "1",
+        "active_low": "false",
         "default_trigger": "none",
     },
     "led.net_link": {
         "label": "btv:green:net",
         "chip": "gpiochip2",
-        "line": "9",
+        "line": "8",
         "active_low": "false",
         "default_trigger": "netdev",
     },
@@ -313,10 +314,25 @@ def load_config(conf_path=CONF_FILE):
                 continue
             pin_part, st_part = item.split("=", 1)
             parsed = _parse_chip_line(pin_part)
-            st = st_part.strip().lower()
+            st_raw = st_part.strip().lower()
+            duty_val = None
+            if "@" in st_raw:
+                st_tok, duty_tok = st_raw.split("@", 1)
+                st = st_tok.strip()
+                try:
+                    d_num = int(duty_tok.strip())
+                    if 1 <= d_num <= 99 and st == "high":
+                        duty_val = d_num
+                except ValueError:
+                    duty_val = None
+            else:
+                st = st_raw
             if parsed and st in VALID_DRIVE_STATES and parsed not in blocked_all and parsed not in seen:
                 seen.add(parsed)
-                entries.append({"chip": parsed[0], "line": parsed[1], "state": st})
+                entry = {"chip": parsed[0], "line": parsed[1], "state": st}
+                if duty_val is not None:
+                    entry["duty"] = duty_val
+                entries.append(entry)
         if entries:
             states[state_name] = entries
             state_meta[state_name] = {"group": group, "color": color}
@@ -909,6 +925,147 @@ def _resolve_net_state(
     return find_net(t_idle, "net_green")
 
 
+def compute_effective_drive(state, base_duty=None, intensity_pct=100):
+    """Combina estado base, duty por pino (1..99) e dimmer perceptual gamma 2.0 (5..100%)."""
+    st = str(state).strip().lower()
+    pct = max(5, min(100, int(intensity_pct)))
+    if st in ("low", "hiz"):
+        return st, None
+    base = 100 if base_duty is None else max(1, min(100, int(base_duty)))
+    scale = (pct / 100.0) ** 2.0 if pct < 100 else 1.0
+    eff = int(round(base * scale))
+    if eff >= 100:
+        return "high", None
+    return "high", max(1, min(99, eff))
+
+
+class PwmController:
+    """Driver PWM 100 Hz em user-space (pure sleep, 0% CPU quando todos pinos sao estaticos)."""
+
+    _BUF_LO = bytearray(64)
+    _BUF_HI = bytearray([1] + [0] * 63)
+
+    def __init__(self, gpio, freq_hz=100.0):
+        self.gpio = gpio
+        self.period = 1.0 / max(20.0, float(freq_hz))
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._stop = False
+        self._dirty = False
+        self._desired = {}
+        self._thread = None
+
+    def start(self):
+        if self._thread is not None:
+            return
+        self._stop = False
+        self._thread = threading.Thread(target=self._run, name="btv-led-pwm", daemon=True)
+        self._thread.start()
+
+    def set_targets(self, targets):
+        """Atualiza mapa {(chip, line): (state, duty_or_none)} de forma atomica."""
+        norm = {}
+        for (chip, line), spec in (targets or {}).items():
+            st, duty = spec
+            d = None if duty is None else max(1, min(99, int(duty)))
+            if st in ("low", "hiz"):
+                d = None
+            norm[(chip, int(line))] = (st, d)
+        with self._lock:
+            if norm == self._desired and not self._dirty:
+                return
+            self._desired = norm
+            self._dirty = True
+        self._wake.set()
+
+    def stop(self):
+        with self._lock:
+            self._stop = True
+        self._wake.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.5)
+            self._thread = None
+
+    def _fast_set(self, key, high):
+        hfd = self.gpio.handles.get(key)
+        if hfd is None:
+            return False
+        try:
+            fcntl.ioctl(
+                hfd,
+                GPIOHANDLE_SET_LINE_VALUES_IOCTL,
+                self._BUF_HI if high else self._BUF_LO,
+            )
+            return True
+        except OSError:
+            return False
+
+    def _run(self):
+        pwm_list = []
+        applied = {}
+        while True:
+            with self._lock:
+                if self._stop:
+                    break
+                if self._dirty:
+                    cur = dict(self._desired)
+                    self._dirty = False
+                    new_pwm = []
+                    for old_k in list(applied.keys()):
+                        if old_k not in cur:
+                            self.gpio.set_state(old_k[0], old_k[1], "hiz")
+                            self.gpio.release_pin(old_k[0], old_k[1])
+                            applied.pop(old_k, None)
+                    for (chip, line), (st, duty) in cur.items():
+                        if duty is not None:
+                            self.gpio.set_state(chip, line, "high")
+                            new_pwm.append((duty, (chip, line)))
+                            applied[(chip, line)] = ("pwm", duty)
+                        else:
+                            if applied.get((chip, line)) != (st, None):
+                                self.gpio.set_state(chip, line, st)
+                                applied[(chip, line)] = (st, None)
+                    pwm_list = new_pwm
+
+            if not pwm_list:
+                self._wake.wait(0.25)
+                self._wake.clear()
+                continue
+
+            t0 = time.monotonic()
+            by_duty = {}
+            for d, key in pwm_list:
+                if not self._fast_set(key, True):
+                    self.gpio.set_state(key[0], key[1], "high")
+                    self._fast_set(key, True)
+                by_duty.setdefault(d, []).append(key)
+
+            aborted = False
+            for d in sorted(by_duty.keys()):
+                with self._lock:
+                    if self._stop or self._dirty:
+                        aborted = True
+                        break
+                rem = (t0 + self.period * (d / 100.0)) - time.monotonic()
+                if rem > 0.00005:
+                    time.sleep(rem)
+                for key in by_duty[d]:
+                    self._fast_set(key, False)
+            if aborted:
+                continue
+            rem_end = (t0 + self.period) - time.monotonic()
+            if rem_end > 0.00005:
+                time.sleep(rem_end)
+
+
+def _conf_sig(path=CONF_FILE):
+    try:
+        st = os.stat(path)
+        return (getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9)), st.st_size)
+    except OSError:
+        return (0, 0)
+
+
 def apply_snapshot(
     cfg,
     gpio,
@@ -920,6 +1077,7 @@ def apply_snapshot(
     transport=None,
     net_status=None,
     power_warning=False,
+    pwm_ctrl=None,
 ):
     leds = cfg["leds"]
     sem = cfg.get("semantics", DEFAULT_SEMANTICS)
@@ -932,140 +1090,162 @@ def apply_snapshot(
         cfg, mode, power_mode, blink_phase=blink_phase, power_warning=power_warning
     )
     driven_pins = set()
+    target_map = {} if pwm_ctrl is not None else None
 
-    if state_name and state_name in cfg.get("states", {}):
-        for entry in cfg["states"][state_name]:
-            gpio.set_state(entry["chip"], entry["line"], entry["state"])
-            driven_pins.add((entry["chip"], entry["line"]))
-    elif mode in ("standby", "shutdown") or power_mode in ("red_standby", "red_intense"):
-        apply_role(gpio, leds.get("power_ok"), False)
-        apply_role(gpio, leds.get("power_standby"), True, pct)
-        apply_role(gpio, leds.get("net_link"), False)
-        apply_role(gpio, leds.get("net_err"), False)
-        return
-    elif mode in ("night", "all_off"):
-        apply_role(gpio, leds.get("power_ok"), False)
-        apply_role(gpio, leds.get("power_standby"), False)
-        apply_role(gpio, leds.get("net_link"), False)
-        apply_role(gpio, leds.get("net_err"), False)
-        return
-    elif (
-        power_mode in ("light_green_mix", "lime_mix")
-        or mode in ("busy", "warning")
-        or power_warning
-    ):
-        apply_role(gpio, leds.get("power_ok"), True, pct)
-        apply_role(gpio, leds.get("power_standby"), True, pct)
-    else:
-        apply_role(gpio, leds.get("power_ok"), blink_phase if mode == "booting" else True, pct)
-        apply_role(gpio, leds.get("power_standby"), False)
+    def emit_pin(chip, line, state, base_duty=None):
+        if target_map is not None:
+            target_map[(chip, line)] = compute_effective_drive(
+                state, base_duty=base_duty, intensity_pct=pct
+            )
+        else:
+            gpio.set_state(chip, line, state)
 
-    # Estados terminais / globais desligam janela Net explicitamente
-    if (
-        mode in ("standby", "shutdown", "night", "all_off")
-        or _state_group(cfg, state_name) == "all"
-        or power_mode in ("red_standby", "red_intense")
-    ):
-        net_off_target, _ = _parse_semantic_target(sem.get("net_off", "net_off"))
-        net_off_name = net_off_target if net_off_target in cfg.get("states", {}) else (
-            "net_off" if "net_off" in cfg.get("states", {}) else None
+    def emit_role(led, active, netdev_iface=None):
+        if not led:
+            return
+        if target_map is not None and not sysfs_led_dir(led["label"]):
+            raw_on = (not active) if led["active_low"] else bool(active)
+            emit_pin(led["chip"], led["line"], "high" if raw_on else "low")
+        else:
+            apply_role(gpio, led, active, pct, netdev_iface=netdev_iface)
+
+    try:
+        if state_name and state_name in cfg.get("states", {}):
+            for entry in cfg["states"][state_name]:
+                emit_pin(entry["chip"], entry["line"], entry["state"], base_duty=entry.get("duty"))
+                driven_pins.add((entry["chip"], entry["line"]))
+        elif mode in ("standby", "shutdown") or power_mode in ("red_standby", "red_intense"):
+            emit_role(leds.get("power_ok"), False)
+            emit_role(leds.get("power_standby"), True)
+            emit_role(leds.get("net_link"), False)
+            emit_role(leds.get("net_err"), False)
+            return
+        elif mode in ("night", "all_off"):
+            emit_role(leds.get("power_ok"), False)
+            emit_role(leds.get("power_standby"), False)
+            emit_role(leds.get("net_link"), False)
+            emit_role(leds.get("net_err"), False)
+            return
+        elif (
+            power_mode in ("light_green_mix", "lime_mix")
+            or mode in ("busy", "warning")
+            or power_warning
+        ):
+            emit_role(leds.get("power_ok"), True)
+            emit_role(leds.get("power_standby"), True)
+        else:
+            emit_role(leds.get("power_ok"), blink_phase if mode == "booting" else True)
+            emit_role(leds.get("power_standby"), False)
+
+        # Estados terminais / globais desligam janela Net explicitamente
+        if (
+            mode in ("standby", "shutdown", "night", "all_off")
+            or _state_group(cfg, state_name) == "all"
+            or power_mode in ("red_standby", "red_intense")
+        ):
+            net_off_target, _ = _parse_semantic_target(sem.get("net_off", "net_off"))
+            net_off_name = net_off_target if net_off_target in cfg.get("states", {}) else (
+                "net_off" if "net_off" in cfg.get("states", {}) else None
+            )
+            if net_off_name:
+                for entry in cfg["states"][net_off_name]:
+                    key = (entry["chip"], entry["line"])
+                    if key not in driven_pins:
+                        emit_pin(entry["chip"], entry["line"], entry["state"], base_duty=entry.get("duty"))
+                        driven_pins.add(key)
+            elif _state_group(cfg, state_name) != "all":
+                nl = leds.get("net_link")
+                ne = leds.get("net_err")
+                if nl and (nl["chip"], nl["line"]) not in driven_pins:
+                    emit_role(nl, False)
+                if ne and (ne["chip"], ne["line"]) not in driven_pins:
+                    emit_role(ne, False)
+            return
+
+        if carrier is None and net_status is None:
+            health = evaluate_net_health(
+                read_net_ifaces(), read_ifaces_with_ipv4(), read_default_route_ifaces()
+            )
+            carrier = health["carrier"]
+            has_ipv4 = health["has_ipv4"]
+            transport = health["transport"]
+            net_status = health["status"]
+            iface = health["active_iface"] or find_active_net_iface()
+        else:
+            if has_ipv4 is None:
+                has_ipv4 = bool(carrier)
+            if transport is None:
+                transport = "wired"
+            if net_status is None:
+                net_status = "down" if not carrier else ("degraded" if not has_ipv4 else "ok")
+            iface = find_active_net_iface()
+
+        net_state_name = _resolve_net_state(
+            cfg,
+            net_mode,
+            carrier,
+            blink_phase,
+            has_ipv4=has_ipv4,
+            txrx_active=txrx_active,
+            transport=transport,
+            net_status=net_status,
         )
-        if net_off_name:
-            for entry in cfg["states"][net_off_name]:
+        if net_state_name and net_state_name in cfg.get("states", {}):
+            for entry in cfg["states"][net_state_name]:
                 key = (entry["chip"], entry["line"])
                 if key not in driven_pins:
-                    gpio.set_state(entry["chip"], entry["line"], entry["state"])
+                    emit_pin(entry["chip"], entry["line"], entry["state"], base_duty=entry.get("duty"))
                     driven_pins.add(key)
-        else:
-            nl = leds.get("net_link")
-            ne = leds.get("net_err")
-            if nl and (nl["chip"], nl["line"]) not in driven_pins:
-                apply_role(gpio, nl, False)
-            if ne and (ne["chip"], ne["line"]) not in driven_pins:
-                apply_role(gpio, ne, False)
-        return
+            return
 
-    if carrier is None and net_status is None:
-        health = evaluate_net_health(
-            read_net_ifaces(), read_ifaces_with_ipv4(), read_default_route_ifaces()
-        )
-        carrier = health["carrier"]
-        has_ipv4 = health["has_ipv4"]
-        transport = health["transport"]
-        net_status = health["status"]
-        iface = health["active_iface"] or find_active_net_iface()
-    else:
-        if has_ipv4 is None:
-            has_ipv4 = bool(carrier)
-        if transport is None:
-            transport = "wired"
-        if net_status is None:
-            net_status = "down" if not carrier else ("degraded" if not has_ipv4 else "ok")
-        iface = find_active_net_iface()
+        nl = leds.get("net_link")
+        ne = leds.get("net_err")
+        nl_free = bool(nl) and (nl["chip"], nl["line"]) not in driven_pins
+        ne_free = bool(ne) and (ne["chip"], ne["line"]) not in driven_pins
 
-    net_state_name = _resolve_net_state(
-        cfg,
-        net_mode,
-        carrier,
-        blink_phase,
-        has_ipv4=has_ipv4,
-        txrx_active=txrx_active,
-        transport=transport,
-        net_status=net_status,
-    )
-    if net_state_name and net_state_name in cfg.get("states", {}):
-        for entry in cfg["states"][net_state_name]:
-            key = (entry["chip"], entry["line"])
-            if key not in driven_pins:
-                gpio.set_state(entry["chip"], entry["line"], entry["state"])
-                driven_pins.add(key)
-        return
-
-    nl = leds.get("net_link")
-    ne = leds.get("net_err")
-    nl_free = bool(nl) and (nl["chip"], nl["line"]) not in driven_pins
-    ne_free = bool(ne) and (ne["chip"], ne["line"]) not in driven_pins
-
-    if net_mode == "off":
-        if nl_free:
-            apply_role(gpio, nl, False)
-        if ne_free:
-            apply_role(gpio, ne, False)
-    elif net_mode in ("solid_red", "solid_red_strong", "solid_red_weak"):
-        if nl_free:
-            apply_role(gpio, nl, False)
-        if ne_free:
-            apply_role(gpio, ne, True, pct)
-    elif net_mode == "solid_orange":
-        if nl_free:
-            apply_role(gpio, nl, True, pct)
-        if ne_free:
-            apply_role(gpio, ne, True, pct)
-    elif net_mode in ("solid_green", "solid", "solid_lime"):
-        if nl_free:
-            apply_role(gpio, nl, carrier, pct)
-        if ne_free:
-            apply_role(gpio, ne, False)
-    else:  # activity / activity_orange
-        if carrier:
-            if net_status == "degraded" or not has_ipv4 or net_mode == "activity_orange":
-                if nl_free:
-                    apply_role(gpio, nl, True, pct)
-                if ne_free:
-                    apply_role(gpio, ne, True if (net_status == "degraded" or not has_ipv4) else blink_phase, pct)
+        if net_mode == "off":
+            if nl_free:
+                emit_role(nl, False)
+            if ne_free:
+                emit_role(ne, False)
+        elif net_mode in ("solid_red", "solid_red_strong", "solid_red_weak"):
+            if nl_free:
+                emit_role(nl, False)
+            if ne_free:
+                emit_role(ne, True)
+        elif net_mode == "solid_orange":
+            if nl_free:
+                emit_role(nl, True)
+            if ne_free:
+                emit_role(ne, True)
+        elif net_mode in ("solid_green", "solid", "solid_lime"):
+            if nl_free:
+                emit_role(nl, carrier)
+            if ne_free:
+                emit_role(ne, False)
+        else:  # activity / activity_orange
+            if carrier:
+                if net_status == "degraded" or not has_ipv4 or net_mode == "activity_orange":
+                    if nl_free:
+                        emit_role(nl, True)
+                    if ne_free:
+                        emit_role(ne, True if (net_status == "degraded" or not has_ipv4) else blink_phase)
+                else:
+                    if nl_free:
+                        if sysfs_led_dir(nl["label"]) and iface and not txrx_active:
+                            apply_role(gpio, nl, True, pct, netdev_iface=iface)
+                        else:
+                            emit_role(nl, blink_phase if txrx_active else True)
+                    if ne_free:
+                        emit_role(ne, False)
             else:
                 if nl_free:
-                    if sysfs_led_dir(nl["label"]) and iface and not txrx_active:
-                        apply_role(gpio, nl, True, pct, netdev_iface=iface)
-                    else:
-                        apply_role(gpio, nl, blink_phase if txrx_active else True, pct)
+                    emit_role(nl, False)
                 if ne_free:
-                    apply_role(gpio, ne, False)
-        else:
-            if nl_free:
-                apply_role(gpio, nl, False)
-            if ne_free:
-                apply_role(gpio, ne, True, pct)
+                    emit_role(ne, True)
+    finally:
+        if pwm_ctrl is not None and target_map:
+            pwm_ctrl.set_targets(target_map)
 
 
 def _read_daemon_pid():
@@ -1120,8 +1300,10 @@ def run_daemon():
         pass
 
     cfg = load_config()
-    conf_mtime = os.stat(CONF_FILE).st_mtime if os.path.exists(CONF_FILE) else 0.0
+    conf_sig = _conf_sig(CONF_FILE)
     gpio = GpioClient(cfg["protected"])
+    pwm_ctrl = PwmController(gpio, freq_hz=100.0)
+    pwm_ctrl.start()
 
     running = True
 
@@ -1147,101 +1329,107 @@ def run_daemon():
     temp_mc = read_soc_temp_mc()
     thermal_warn = bool(temp_mc is not None and temp_mc >= THERMAL_WARN_HIGH_MC)
 
-    apply_snapshot(
-        cfg,
-        gpio,
-        blink_phase=True,
-        carrier=health["carrier"],
-        has_ipv4=health["has_ipv4"],
-        txrx_active=False,
-        transport=health["transport"],
-        net_status=health["status"],
-        power_warning=thermal_warn,
-    )
-
-    while running:
-        if os.path.exists(CONF_FILE):
-            try:
-                cur_mtime = os.stat(CONF_FILE).st_mtime
-                if cur_mtime != conf_mtime:
-                    conf_mtime = cur_mtime
-                    cfg = load_config()
-                    gpio.protected = set(cfg["protected"]) | set(RK322X_CRITICAL_BUS_PINS.keys())
-            except OSError:
-                pass
-
-        ifaces_info = read_net_ifaces()
-        cur_iface_sig = tuple(
-            (k, v["carrier"], v["operstate"]) for k, v in sorted(ifaces_info.items())
+    try:
+        apply_snapshot(
+            cfg,
+            gpio,
+            blink_phase=True,
+            carrier=health["carrier"],
+            has_ipv4=health["has_ipv4"],
+            txrx_active=False,
+            transport=health["transport"],
+            net_status=health["status"],
+            power_warning=thermal_warn,
+            pwm_ctrl=pwm_ctrl,
         )
-        blink_phase = not blink_phase
 
-        if cur_iface_sig != prev_iface_sig or (loop_count % 9 == 0):
-            ipv4_ifaces = read_ifaces_with_ipv4()
-            route_ifaces = read_default_route_ifaces()
-            prev_iface_sig = cur_iface_sig
-            temp_mc = read_soc_temp_mc()
-            if temp_mc is not None:
-                if temp_mc >= THERMAL_WARN_HIGH_MC:
-                    thermal_warn = True
-                elif temp_mc <= THERMAL_WARN_CLEAR_MC:
-                    thermal_warn = False
-        loop_count += 1
+        while running:
+            cur_sig = _conf_sig(CONF_FILE)
+            if cur_sig != conf_sig:
+                conf_sig = cur_sig
+                cfg = load_config()
+                gpio.protected = set(cfg["protected"]) | set(RK322X_CRITICAL_BUS_PINS.keys())
 
-        health = evaluate_net_health(ifaces_info, ipv4_ifaces, route_ifaces)
-        txrx_active = bool(
-            health["active_iface"]
-            and health["active_iface"] == last_active_iface
-            and abs(health["active_bytes"] - last_active_bytes) > 1024
-        )
-        last_active_iface = health["active_iface"]
-        last_active_bytes = health["active_bytes"]
+            ifaces_info = read_net_ifaces()
+            cur_iface_sig = tuple(
+                (k, v["carrier"], v["operstate"]) for k, v in sorted(ifaces_info.items())
+            )
+            blink_phase = not blink_phase
 
-        if cfg["power_mode"] == "breathe" and read_power_state() in ("wake", "online"):
-            wave = (math.sin(tick) + 1.0) / 2.0
-            tick += 0.4
-            led_ok = cfg["leds"].get("power_ok")
-            if led_ok and sysfs_led_dir(led_ok["label"]):
-                apply_role(gpio, led_ok, True, max(10, int(wave * cfg["intensity_pct"])))
+            if cur_iface_sig != prev_iface_sig or (loop_count % 9 == 0):
+                ipv4_ifaces = read_ifaces_with_ipv4()
+                route_ifaces = read_default_route_ifaces()
+                prev_iface_sig = cur_iface_sig
+                temp_mc = read_soc_temp_mc()
+                if temp_mc is not None:
+                    if temp_mc >= THERMAL_WARN_HIGH_MC:
+                        thermal_warn = True
+                    elif temp_mc <= THERMAL_WARN_CLEAR_MC:
+                        thermal_warn = False
+            loop_count += 1
+
+            health = evaluate_net_health(ifaces_info, ipv4_ifaces, route_ifaces)
+            txrx_active = bool(
+                health["active_iface"]
+                and health["active_iface"] == last_active_iface
+                and abs(health["active_bytes"] - last_active_bytes) > 1024
+            )
+            last_active_iface = health["active_iface"]
+            last_active_bytes = health["active_bytes"]
+
+            if cfg["power_mode"] == "breathe" and read_power_state() in ("wake", "online"):
+                wave = (math.sin(tick) + 1.0) / 2.0
+                tick += 0.4
+                led_ok = cfg["leds"].get("power_ok")
+                if led_ok and sysfs_led_dir(led_ok["label"]):
+                    apply_role(gpio, led_ok, True, max(10, int(wave * cfg["intensity_pct"])))
+                else:
+                    eff_cfg = dict(cfg)
+                    eff_cfg["intensity_pct"] = max(8, int(round(wave * cfg["intensity_pct"])))
+                    apply_snapshot(
+                        eff_cfg,
+                        gpio,
+                        blink_phase=True,
+                        carrier=health["carrier"],
+                        has_ipv4=health["has_ipv4"],
+                        txrx_active=txrx_active,
+                        transport=health["transport"],
+                        net_status=health["status"],
+                        power_warning=thermal_warn,
+                        pwm_ctrl=pwm_ctrl,
+                    )
+                time.sleep(0.15)
             else:
                 apply_snapshot(
                     cfg,
                     gpio,
-                    blink_phase=(wave > 0.35),
+                    blink_phase=blink_phase,
                     carrier=health["carrier"],
                     has_ipv4=health["has_ipv4"],
                     txrx_active=txrx_active,
                     transport=health["transport"],
                     net_status=health["status"],
                     power_warning=thermal_warn,
+                    pwm_ctrl=pwm_ctrl,
                 )
-            time.sleep(0.15)
-        else:
+                time.sleep(0.35)
+
+        cur_state = read_power_state()
+        if cur_state in ("standby", "shutdown", "night", "all_off", "busy", "warning"):
             apply_snapshot(
                 cfg,
                 gpio,
-                blink_phase=blink_phase,
-                carrier=health["carrier"],
-                has_ipv4=health["has_ipv4"],
-                txrx_active=txrx_active,
-                transport=health["transport"],
-                net_status=health["status"],
-                power_warning=thermal_warn,
+                state_override=cur_state,
+                carrier=False,
+                has_ipv4=False,
+                transport="none",
+                net_status="down",
+                pwm_ctrl=pwm_ctrl,
             )
-            time.sleep(0.35)
-
-    cur_state = read_power_state()
-    if cur_state in ("standby", "shutdown", "night", "all_off", "busy", "warning"):
-        apply_snapshot(
-            cfg,
-            gpio,
-            state_override=cur_state,
-            carrier=False,
-            has_ipv4=False,
-            transport="none",
-            net_status="down",
-        )
-    gpio.close_all()
+            time.sleep(0.05)
+    finally:
+        pwm_ctrl.stop()
+        gpio.close_all()
 
 
 # ---------------------------------------------------------------------------
@@ -1507,15 +1695,20 @@ def apply_named_state(cfg, state_name):
     group = _state_group(cfg, state_name)
     if group == "net":
         _update_conf_global("net_mode", state_name, CONF_FILE)
+        if read_power_state() in ("standby", "shutdown", "night", "all_off"):
+            write_power_state("wake")
     else:
         _update_conf_global("power_mode", state_name, CONF_FILE)
         st = "standby" if state_name == "red_standby" else ("night" if state_name in ("off", "all_off") else "wake")
         write_power_state(st)
     if is_daemon_running():
-        time.sleep(0.45)
+        time.sleep(0.6)
     else:
         spawn_daemon_detached()
-    pins_txt = ", ".join(f"{p['chip']}:{p['line']}={p['state']}" for p in states[state_name])
+    pins_txt = ", ".join(
+        f"{p['chip']}:{p['line']}={p['state']}" + (f"@{p['duty']}" if p.get("duty") is not None else "")
+        for p in states[state_name]
+    )
     print(f"[leds] Estado [{group}] '{state_name}' aplicado: {pins_txt}")
     return 0
 
@@ -2360,7 +2553,12 @@ def handle_rpc_request(cfg, gpio, req):
                 target_keys.add(parsed)
                 validated.append({"chip": parsed[0], "line": parsed[1], "state": state})
 
-        if req.get("release_others", True):
+        if req.get("hiz_others"):
+            for held_key in list(getattr(gpio, "handles", {}).keys()):
+                if held_key not in target_keys:
+                    gpio.set_state(held_key[0], held_key[1], "hiz")
+                    gpio.release_pin(held_key[0], held_key[1])
+        elif req.get("release_others", True):
             for held_key in list(getattr(gpio, "handles", {}).keys()):
                 if held_key not in target_keys:
                     gpio.release_pin(held_key[0], held_key[1])
@@ -2538,8 +2736,8 @@ def run_calibrate(
             else:
                 iso_default_window = target_window if target_window in ("power", "net") else None
                 win_hint = target_window if iso_default_window else "p=/n="
-                print(f"\n--- Etapa 2: Isolamento Tri-State individual ({len(candidates)} pinos candidatos, hiz -> low -> high) ---")
-                step_seq = [(c, st) for c in candidates for st in ("hiz", "low", "high")]
+                print(f"\n--- Etapa 2: Isolamento Tri-State individual ({len(candidates)} pinos candidatos, low -> high -> hiz) ---")
+                step_seq = [(c, st) for c in candidates for st in ("low", "high", "hiz")]
                 obs_map = {}
                 idx = 0
                 last_pin = None
@@ -2549,6 +2747,7 @@ def run_calibrate(
                     chip, line = cand["chip"], cand["line"]
                     key = (chip, line)
                     if last_pin and last_pin != key:
+                        gpio.set_state(last_pin[0], last_pin[1], "hiz")
                         gpio.release_pin(last_pin[0], last_pin[1])
                     last_pin = key
 
@@ -2877,7 +3076,7 @@ def print_status(cfg):
 def _apply_semantic_cli(cfg, sem_state):
     write_power_state(sem_state)
     if is_daemon_running():
-        time.sleep(0.45)
+        time.sleep(0.6)
         return
     release_kernel_gpio_leds()
     gpio = GpioClient(cfg["protected"])

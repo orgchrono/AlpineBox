@@ -185,7 +185,10 @@ BTV_POWER_SCANCODES=\"{}\"\n",
             let pins_spec: Vec<String> = preset
                 .pins
                 .iter()
-                .map(|p| format!("{}:{}={}", p.chip, p.line, p.state.as_str()))
+                .map(|p| match p.duty {
+                    Some(duty) => format!("{}:{}={}@{}", p.chip, p.line, p.state.as_str(), duty),
+                    None => format!("{}:{}={}", p.chip, p.line, p.state.as_str()),
+                })
                 .collect();
             let color = if preset.color.is_empty() {
                 preset.name.as_str()
