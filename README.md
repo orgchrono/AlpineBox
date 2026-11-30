@@ -17,6 +17,8 @@ Refatoração do monolito legado ([`legacy/btv.sh`](legacy/btv.sh)) em uma arqui
 ```text
 AlpineBox/
 ├── Cargo.toml                 # Workspace Rust (btv-schema + btv-cli)
+├── AGENTS.md                  # Regras SSOT e guardrails de hardware/deploy para agentes
+├── .agents/skills/            # Skills on-demand (calibração óptica LED e workflow SSOT/OTA)
 ├── btv.example.toml           # Modelo de configuração da máquina
 ├── sources.toml               # Fontes externas e SHA-256
 ├── boards/                    # SSOT de hardware por placa (TOML) + presets/rk322x-led-overlays.toml
@@ -69,8 +71,11 @@ AlpineBox/
    btv test                           # Suite automatizada E2E via SSH (system, desktop, services, leds)
    btv leds status                    # Mostra backend (sysfs / gpio-ioctl) e tabela-verdade [[led_states]]
    btv leds inspect                   # Poda pinmux-pins + debugfs para listar apenas pinos realmente livres
-   btv leds calibrate                 # Calibrador deterministico em 4 fases (high/low/hiz -> 5+ cores)
+   btv leds electrical-probe          # Sondagem elétrica não destrutiva para priorizar candidatos LED
+   btv leds calibrate [--camera URL]  # Calibrador Tri-State interativo ou óptico automático via câmera HTTP/MJPEG
    btv leds state lime                # Aplica estado nomeado (green, lime, orange, red_weak, red_strong, off)
+   btv leds semantic warning          # Aplica papel semântico (booting, online, busy, warning, standby, shutdown, night)
+   btv leds set --intensity 40        # Dimmer PWM 100 Hz global (5..100%) preservando proporção de cores
    btv leds test-cycle                # Cicla visualmente pelos estados configurados com readback debugfs
    btv leds probe                     # Probe legado seguro via /dev/gpiochip* (ignora pinos USED do kernel)
    btv leds gen-dts                   # Gera Device Tree Overlay btv-leds-overlay.dts
