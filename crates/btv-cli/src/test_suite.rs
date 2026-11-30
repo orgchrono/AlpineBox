@@ -184,11 +184,38 @@ def check_kernel_memory():
 
 def check_openrc_clean():
     boot_ok = os.path.exists("/etc/runlevels/boot/btv-performance")
+    early_ok = os.path.exists("/etc/runlevels/sysinit/btv-leds-early")
+    ready_ok = os.path.exists("/etc/runlevels/default/btv-boot-ready")
     default_conflict = os.path.exists("/etc/runlevels/default/btv-performance")
+    deptree_live = read_text("/run/openrc/deptree")
+    deptree_cache = read_text("/var/cache/rc/deptree")
+    required_svcs = [
+        svc
+        for svc in ("btv-leds-early", "btv-boot-ready")
+        if os.path.exists(f"/etc/init.d/{{svc}}")
+    ]
+    deptree_ok = all(
+        (svc in deptree_live) and ((not deptree_cache) or (svc in deptree_cache))
+        for svc in required_svcs
+    )
     st = run_cmd(["rc-service", "btv-performance", "status"])
     started = st.returncode == 0 and "started" in (st.stdout + st.stderr)
-    ok = boot_ok and (not default_conflict) and started
-    return ok, f"boot={{boot_ok}} default_conflict={{default_conflict}} status_rc={{st.returncode}}"
+    power_state = read_text("/run/btv_power_state").strip()
+    not_stuck_booting = power_state != "booting"
+    ok = (
+        boot_ok
+        and early_ok
+        and ready_ok
+        and (not default_conflict)
+        and deptree_ok
+        and started
+        and not_stuck_booting
+    )
+    return ok, (
+        f"boot={{boot_ok}} early={{early_ok}} ready={{ready_ok}} "
+        f"default_conflict={{default_conflict}} deptree_ok={{deptree_ok}} "
+        f"status_rc={{st.returncode}} power_state={{power_state}}"
+    )
 
 
 def check_clock_valid():

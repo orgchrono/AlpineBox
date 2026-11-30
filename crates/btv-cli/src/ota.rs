@@ -371,7 +371,14 @@ if command -v apk >/dev/null 2>&1; then
         fi
         rm -rf /var/cache/apk/* 2>/dev/null || true
     fi
-    find /etc/init.d /etc/runlevels /etc/conf.d -exec touch -d "2025-01-01 00:00:00" {{}} + 2>/dev/null || true
+    find /etc/init.d /etc/runlevels /etc/conf.d -exec touch -h -d "2025-01-01 00:00:00" {{}} + 2>/dev/null || \
+        find /etc/init.d /etc/runlevels /etc/conf.d -exec touch -d "2025-01-01 00:00:00" {{}} + 2>/dev/null || true
+    rm -f /var/cache/rc/deptree /var/cache/rc/depconfig /run/openrc/deptree /run/openrc/depconfig 2>/dev/null || true
+    /sbin/rc-update -u >/dev/null 2>&1 || /usr/libexec/rc/bin/rc-depend -u >/dev/null 2>&1 || true
+    mkdir -p /var/cache/rc 2>/dev/null || true
+    [ -f /run/openrc/deptree ] && cp -f /run/openrc/deptree /var/cache/rc/deptree 2>/dev/null || true
+    [ -f /run/openrc/depconfig ] && cp -f /run/openrc/depconfig /var/cache/rc/depconfig 2>/dev/null || true
+    touch -d "2025-01-01 00:00:01" /run/openrc/deptree /run/openrc/depconfig /var/cache/rc/deptree /var/cache/rc/depconfig 2>/dev/null || true
 elif command -v apt-get >/dev/null 2>&1; then
     if [ "$SKIP_PKGS" -eq 1 ]; then
         echo ">>> [4/6] Pacotes Debian ignorados (--skip-packages)"

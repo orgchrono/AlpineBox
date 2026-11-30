@@ -1114,6 +1114,19 @@ standby = red_weak
         finally:
             os.unlink(tmp_path)
 
+    def test_should_auto_finish_boot_failsafe_and_manual_booting_preserved(self):
+        # Conclui boot imediatamente quando /run/openrc/started/local existir antes de btv_boot_done
+        self.assertTrue(btv_led_ctl.should_auto_finish_boot("booting", False, True, 0.0))
+        # Conclui boot apos BOOTING_FAILSAFE_SEC (40s) mesmo sem marcador started/local
+        self.assertTrue(btv_led_ctl.should_auto_finish_boot("booting", False, False, 40.0))
+        self.assertTrue(btv_led_ctl.should_auto_finish_boot("booting", False, False, 45.0))
+        # Antes de 40s e sem started/local, mantem booting ativo
+        self.assertFalse(btv_led_ctl.should_auto_finish_boot("booting", False, False, 12.0))
+        # Preserva `btv leds semantic booting` manual apos boot ja concluido (/run/btv_boot_done=True)
+        self.assertFalse(btv_led_ctl.should_auto_finish_boot("booting", True, True, 120.0))
+        # Nunca dispara fora do estado booting
+        self.assertFalse(btv_led_ctl.should_auto_finish_boot("wake", False, True, 100.0))
+
 
 if __name__ == "__main__":
     unittest.main()

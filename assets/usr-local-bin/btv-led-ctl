@@ -16,11 +16,14 @@ import sys
 import threading
 import time
 
-VERSION = "0.9.3"
+VERSION = "0.9.4"
 CONF_FILE = "/etc/btv/leds.conf"
 STATE_FILE = "/run/btv_power_state"
 PID_FILE = "/run/btv-led-ctl.pid"
 CALIBRATION_OUT = "/tmp/btv-led-calibration.json"
+BOOT_DONE_FILE = "/run/btv_boot_done"
+OPENRC_LOCAL_STARTED = "/run/openrc/started/local"
+BOOTING_FAILSAFE_SEC = 40.0
 
 PINMUX_FILE = "/sys/kernel/debug/pinctrl/pinctrl-rockchip-pinctrl/pinmux-pins"
 PINCONF_FILE = "/sys/kernel/debug/pinctrl/pinctrl-rockchip-pinctrl/pinconf-pins"
@@ -1431,6 +1434,12 @@ def spawn_daemon_detached():
     time.sleep(0.3)
 
 
+def should_auto_finish_boot(cur_state, boot_done_exists, openrc_local_exists, booting_elapsed_sec):
+    if cur_state != "booting" or boot_done_exists:
+        return False
+    return bool(openrc_local_exists or (booting_elapsed_sec is not None and booting_elapsed_sec >= BOOTING_FAILSAFE_SEC))
+
+
 def run_daemon():
     stop_other_daemons()
     release_kernel_gpio_leds()
@@ -1458,6 +1467,7 @@ def run_daemon():
     blink_phase = True
     tick = 0.0
     loop_count = 0
+    booting_since = None
     ifaces_info = read_net_ifaces()
     prev_iface_sig = tuple(
         (k, v["carrier"], v["operstate"]) for k, v in sorted(ifaces_info.items())
@@ -1517,6 +1527,26 @@ def run_daemon():
             )
             last_active_iface = health["active_iface"]
             last_active_bytes = health["active_bytes"]
+
+            cur_mode = read_power_state()
+            if cur_mode == "booting":
+                if booting_since is None:
+                    booting_since = time.monotonic()
+                if should_auto_finish_boot(
+                    cur_mode,
+                    os.path.exists(BOOT_DONE_FILE),
+                    os.path.exists(OPENRC_LOCAL_STARTED),
+                    time.monotonic() - booting_since,
+                ):
+                    try:
+                        with open(BOOT_DONE_FILE, "w", encoding="utf-8") as f:
+                            f.write("1\n")
+                    except OSError:
+                        pass
+                    write_power_state("wake")
+                    booting_since = None
+            else:
+                booting_since = None
 
             if cfg["power_mode"] == "breathe" and read_power_state() in ("wake", "online"):
                 wave = (math.sin(tick) + 1.0) / 2.0
