@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use schemars::schema_for;
 use serde::{Deserialize, Serialize};
 
-use crate::board::{BoardSpec, LedSemanticsSpec, XorgDriver};
+use crate::board::{BoardSpec, LedRole, LedSemanticsSpec, XorgDriver};
 use crate::config::{LedBehaviorPreset, SourcesManifest, UserConfig};
 use crate::profile::{HubLink, OpenRcSpec, PackageList, ProfileSpec};
 use crate::SchemaError;
@@ -258,10 +258,14 @@ BTV_POWER_TRIPLE_TAP_WINDOW_MS=\"{}\"\n",
             let bank = led.chip.trim_start_matches("gpiochip");
             let flag = if led.active_low { 1 } else { 0 };
             let node_name = led.role.as_str().replace('_', "-");
+            let default_state = match led.role {
+                LedRole::PowerOk => "on",
+                LedRole::PowerStandby | LedRole::NetLink | LedRole::NetErr => "off",
+            };
             let _ = write!(
                 out,
-                "\n\t\t\t\t{} {{\n\t\t\t\t\tlabel = \"{}\";\n\t\t\t\t\tgpios = <&gpio{} {} {}>;\n\t\t\t\t\tlinux,default-trigger = \"{}\";\n\t\t\t\t}};\n",
-                node_name, led.label, bank, led.line, flag, led.default_trigger
+                "\n\t\t\t\t{} {{\n\t\t\t\t\tlabel = \"{}\";\n\t\t\t\t\tgpios = <&gpio{} {} {}>;\n\t\t\t\t\tlinux,default-trigger = \"{}\";\n\t\t\t\t\tdefault-state = \"{}\";\n\t\t\t\t}};\n",
+                node_name, led.label, bank, led.line, flag, led.default_trigger, default_state
             );
         }
 

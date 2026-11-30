@@ -52,12 +52,26 @@ start() {
     done
 
     if [ -x /usr/local/bin/btv-led-ctl ]; then
-        printf "wake\n" > /run/btv_power_state 2>/dev/null || true
-        if ls /sys/class/leds/btv:* >/dev/null 2>&1; then
-            /usr/bin/python3 /usr/local/bin/btv-led-ctl --wake >/dev/null 2>&1 || true
+        if [ -f /run/btv_boot_done ]; then
+            printf "wake\n" > /run/btv_power_state 2>/dev/null || true
         else
-            start-stop-daemon --start --background --make-pidfile --pidfile /run/btv-led-ctl.pid \
-                --exec /usr/bin/python3 -- /usr/local/bin/btv-led-ctl --daemon >/dev/null 2>&1 || true
+            CUR_POWER_STATE=$(cat /run/btv_power_state 2>/dev/null || true)
+            if [ -z "$CUR_POWER_STATE" ] || [ "$CUR_POWER_STATE" = "shutdown" ]; then
+                printf "booting\n" > /run/btv_power_state 2>/dev/null || true
+            fi
+        fi
+        if ls /sys/class/leds/btv:* >/dev/null 2>&1; then
+            if [ -f /run/btv_boot_done ]; then
+                /usr/bin/python3 /usr/local/bin/btv-led-ctl --wake >/dev/null 2>&1 || true
+            else
+                /usr/bin/python3 /usr/local/bin/btv-led-ctl --booting >/dev/null 2>&1 || true
+            fi
+        else
+            LED_PID=$(cat /run/btv-led-ctl.pid 2>/dev/null || true)
+            if [ -z "$LED_PID" ] || ! kill -0 "$LED_PID" 2>/dev/null; then
+                start-stop-daemon --start --background --make-pidfile --pidfile /run/btv-led-ctl.pid \
+                    --exec /usr/bin/python3 -- /usr/local/bin/btv-led-ctl --daemon >/dev/null 2>&1 || true
+            fi
         fi
     fi
 

@@ -160,6 +160,8 @@ fn renders_runtime_configs_overlay_and_schemas() {
     assert!(dts.contains("gpios = <&gpio3 21 0>;"));
     assert!(dts.contains("gpios = <&gpio0 1 0>;"));
     assert!(dts.contains("linux,default-trigger = \"netdev\";"));
+    assert!(dts.contains("default-state = \"on\";"));
+    assert!(dts.contains("default-state = \"off\";"));
 
     let sysctl = plan.render_sysctl_conf();
     assert!(sysctl.contains("vm.oom_kill_allocating_task=0"));

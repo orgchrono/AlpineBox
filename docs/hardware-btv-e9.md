@@ -50,11 +50,14 @@ Tabela-verdade completa multi-janela em [`boards/btv-e9-xt-mx5.toml`](../boards/
 | `net` | `net_off` | Net apagado | - | - | `low` | `low` |
 | `all` | `off` | **Apaga tudo (`all_off`)** | `low` | `low` | `low` | `low` |
 
-Além da lista `[[protected_gpios]]`, o `btv-led-ctl` v0.8.0:
+Além da lista `[[protected_gpios]]`, o `btv-led-ctl` (`v0.9.3+`) e os serviços OpenRC de boot garantem:
 1. Aplica a guarda **`RK322X_CRITICAL_BUS_PINS`** na fronteira do `GpioClient` bloqueando linhas críticas de eMMC (`gpiochip1:22..31`, `gpiochip2:7`), SDMMC (`gpiochip1:16..21`) e UART2 (`gpiochip1:10..11`) mesmo quando o DTB ativo deixa algum pino com `(MUX UNCLAIMED)`.
-2. Desvincula automaticamente o driver genérico `gpio-leds` (`/sys/class/leds/working` com trigger `[timer]`) via `/sys/bus/platform/drivers/leds-gpio/unbind` quando não há overlay `btv:*` ativo, impedindo que o LED Power fique piscando verde fora de hora.
+2. **Sequência limpa de boot nos LEDs (`btv-leds-early` -> `btv-performance` -> `btv-boot-ready`)**:
+   - Nos ~3–5 s iniciais (U-Boot + kernel + initramfs), antes do espaço de usuário subir, o DTB ativo (`/boot/rk322x-box.dtb`) mantém `gpio-leds/working` (`gpiochip3:21`, trigger `timer`) sem nós para o `NET`.
+   - Assim que o `sysinit` inicia, `btv-leds-early` desvincula `/sys/bus/platform/drivers/leds-gpio/unbind` (`gpio-leds`), grava `booting` em `/run/btv_power_state` e inicia o daemon `btv-led-ctl` em PWM 100 Hz: `POWER` pisca verde calibrado (`35%` PWM, `0:1=low` sem vazamento no acrílico) e `NET` fica **totalmente apagado (`net_off`)** durante todo o carregamento dos drivers e da rede.
+   - Somente ao final do runlevel `default` (após `networking`, `NetworkManager`, `sshd` e `btv-ir-remote`), `btv-boot-ready` grava `/run/btv_boot_done` e chama `btv-led-ctl --online`, acendendo `POWER` verde sólido (`green`) e liberando a indicação real da janela `NET`.
 
-### Máquina de Estados Semântica (`[led_semantics]`) — v0.8.0 Simétrica
+### Máquina de Estados Semântica (`[led_semantics]`) — v0.9.3 Simétrica
 
 Cada janela segue uma escala visual simétrica onde o estado do sistema ou da rede é mapeado para presets físicos de `[[led_states]]`:
 

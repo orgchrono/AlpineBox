@@ -6,7 +6,7 @@ Este repositório é gerenciado como **Single Source of Truth (SSOT)**. Mantenha
 - **Hardware da placa**: `boards/<placa>.toml` (ex.: `boards/btv-e9-xt-mx5.toml`) define `[[protected_gpios]]`, `[[leds]]` (com `window`, `channel`, `off_state`, `default_duty`/`standby_duty`), `[led_semantics]` (14 papéis) e `[[led_states]]`. Presets de comportamento ficam em `boards/presets/led-behaviors.toml`.
 - **Perfis e máquina**: `profiles/*.toml`, `sources.toml` e `btv.example.toml` (`btv.toml` é local/ignorado; `[leds]`, `[leds.semantics]` e `[power]`).
 - **Schema & Renderização**: alterações em structs públicas de `crates/btv-schema/src/{board,config,profile,render,validate}.rs` EXIGEM regenerar `schemas/*.schema.json` via `btv schema export`.
-- **Assets na Box**: `assets/usr-local-bin/btv-led-ctl` é o único controlador ativo (`v0.9.1+`, atual `v0.9.2`); nunca reintroduzir escrita direta em `/dev/mem` ou edição manual em `legacy/btv.sh`.
+- **Assets na Box**: `assets/usr-local-bin/btv-led-ctl` é o único controlador ativo (`v0.9.1+`, atual `v0.9.3`); nunca reintroduzir escrita direta em `/dev/mem` ou edição manual em `legacy/btv.sh`. Na inicialização OpenRC, `btv-leds-early` (`sysinit`) inicia `booting` (`NET` apagado via `net_off`) e somente `btv-boot-ready` (`default`) libera `online` + leitura real de rede.
 
 ## 2. Guardrails Críticos de Hardware (RK3229 / BTV E9)
 - **Pinos proibidos em probe/calibração/LED**:

@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 
-VERSION = "0.9.2"
+VERSION = "0.9.3"
 CONF_FILE = "/etc/btv/leds.conf"
 STATE_FILE = "/run/btv_power_state"
 PID_FILE = "/run/btv-led-ctl.pid"
@@ -1278,9 +1278,9 @@ def apply_snapshot(
             emit_role(leds.get("power_ok"), blink_phase if mode == "booting" else True)
             emit_role(leds.get("power_standby"), False)
 
-        # Estados terminais / globais desligam janela Net explicitamente
+        # Estados de boot, terminais e globais desligam a janela Net explicitamente
         if (
-            mode in ("standby", "shutdown", "night", "all_off")
+            mode in ("booting", "standby", "shutdown", "night", "all_off")
             or _state_group(cfg, state_name) == "all"
             or power_mode in ("red_standby", "red_intense")
         ):

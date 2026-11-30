@@ -570,12 +570,15 @@ net_off = net_off
                 )
                 return calls
 
-            self.assertEqual(
-                capture("booting", blink=True, carrier=False)[("gpiochip3", 21)], "high"
-            )
-            self.assertEqual(
-                capture("booting", blink=False, carrier=False)[("gpiochip3", 21)], "low"
-            )
+            boot_on = capture("booting", blink=True, carrier=False)
+            self.assertEqual(boot_on[("gpiochip3", 21)], "high")
+            self.assertEqual(boot_on[("gpiochip2", 9)], "low")
+            self.assertEqual(boot_on[("gpiochip2", 14)], "low")
+
+            boot_off = capture("booting", blink=False, carrier=True, has_ipv4=True)
+            self.assertEqual(boot_off[("gpiochip3", 21)], "low")
+            self.assertEqual(boot_off[("gpiochip2", 9)], "low")
+            self.assertEqual(boot_off[("gpiochip2", 14)], "low")
             self.assertEqual(capture("busy")[("gpiochip0", 0)], "hiz")
 
             warn_calls = capture("warning")
@@ -1049,6 +1052,35 @@ standby = red_weak
             self.assertEqual(t_standby[("gpiochip3", 21)], ("low", None))
             self.assertEqual(t_standby[("gpiochip0", 1)], ("high", 4))
             self.assertEqual(t_standby[("gpiochip2", 8)], ("low", None))
+
+            # booting keeps NET off (2:8 and 2:14 low) while Power blinks green@35
+            boot_pwm_cfg = {
+                **cfg,
+                "states": {
+                    **cfg["states"],
+                    "net_off": [
+                        {"chip": "gpiochip2", "line": 8, "state": "low"},
+                        {"chip": "gpiochip2", "line": 14, "state": "low"},
+                    ],
+                },
+                "semantics": {**cfg["semantics"], "booting": "blink:green", "net_off": "net_off"},
+            }
+            btv_led_ctl.apply_snapshot(
+                boot_pwm_cfg, fg, state_override="booting", blink_phase=True, carrier=False, pwm_ctrl=fake_pwm
+            )
+            t_boot_hi = recorded[-1]
+            self.assertEqual(t_boot_hi[("gpiochip3", 21)], ("high", 35))
+            self.assertEqual(t_boot_hi[("gpiochip0", 1)], ("low", None))
+            self.assertEqual(t_boot_hi[("gpiochip2", 8)], ("low", None))
+            self.assertEqual(t_boot_hi[("gpiochip2", 14)], ("low", None))
+
+            btv_led_ctl.apply_snapshot(
+                boot_pwm_cfg, fg, state_override="booting", blink_phase=False, carrier=True, has_ipv4=True, pwm_ctrl=fake_pwm
+            )
+            t_boot_lo = recorded[-1]
+            self.assertEqual(t_boot_lo[("gpiochip3", 21)], ("low", None))
+            self.assertEqual(t_boot_lo[("gpiochip2", 8)], ("low", None))
+            self.assertEqual(t_boot_lo[("gpiochip2", 14)], ("low", None))
 
             # Fallback without truth-table states uses standby_duty + off_state
             legacy_cfg = {**cfg, "states": {}}

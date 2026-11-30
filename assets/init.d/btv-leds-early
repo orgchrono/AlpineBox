@@ -1,0 +1,33 @@
+#!/sbin/openrc-run
+description="BTV E9 Early Boot LEDs (unbind kernel working timer, keep NET off during boot)"
+
+depend() {
+    need devfs sysfs
+    before udev udev-trigger udev-settle modules bootmisc btv-performance
+}
+
+start() {
+    ebegin "Inicializando LEDs de boot BTV E9 (Power booting, Net apagado)"
+    if [ ! -f /run/btv_boot_done ]; then
+        printf "booting\n" > /run/btv_power_state 2>/dev/null || true
+    fi
+    if [ -e /sys/bus/platform/drivers/leds-gpio/gpio-leds ] && ! ls /sys/class/leds/btv:* >/dev/null 2>&1; then
+        printf "gpio-leds" > /sys/bus/platform/drivers/leds-gpio/unbind 2>/dev/null || true
+    fi
+    if [ -x /usr/bin/python3 ] && [ -x /usr/local/bin/btv-led-ctl ]; then
+        if ls /sys/class/leds/btv:* >/dev/null 2>&1; then
+            /usr/bin/python3 /usr/local/bin/btv-led-ctl --booting >/dev/null 2>&1 || true
+        else
+            LED_PID=$(cat /run/btv-led-ctl.pid 2>/dev/null || true)
+            if [ -z "$LED_PID" ] || ! kill -0 "$LED_PID" 2>/dev/null; then
+                start-stop-daemon --start --background --make-pidfile --pidfile /run/btv-led-ctl.pid \
+                    --exec /usr/bin/python3 -- /usr/local/bin/btv-led-ctl --daemon >/dev/null 2>&1 || true
+            fi
+        fi
+    fi
+    eend 0
+}
+
+stop() {
+    eend 0
+}

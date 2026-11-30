@@ -199,7 +199,7 @@ if [ "$DO_BACKUP" -eq 1 ]; then
     mkdir -p /var/backups/btv
     BACKUP_PATH="/var/backups/btv/pre_$(date -u +%Y%m%d_%H%M%S 2>/dev/null || echo 0).tar.gz"
     ITEMS=""
-    for p in etc/btv etc/X11 etc/chrony etc/NetworkManager/conf.d etc/asound.conf etc/sysctl.conf etc/init.d/btv-performance etc/init.d/btv-ir-remote \
+    for p in etc/btv etc/X11 etc/chrony etc/NetworkManager/conf.d etc/asound.conf etc/sysctl.conf etc/init.d/btv-performance etc/init.d/btv-ir-remote etc/init.d/btv-leds-early etc/init.d/btv-boot-ready \
              usr/local/bin/btv-autologin usr/local/bin/btv-start-desktop usr/local/bin/btv-open-url \
              usr/local/bin/btv-hdmi-init usr/local/bin/btv-led-ctl usr/local/bin/btv-web-hub \
              usr/local/bin/btv-ir-mouse-daemon usr/local/bin/btv-theme-switcher \
@@ -309,6 +309,8 @@ if command -v apk >/dev/null 2>&1; then
     rm -f /etc/runlevels/boot/hwclock /etc/runlevels/boot/postmarketos-zram-swap /etc/runlevels/default/postmarketos-zram-swap \
           /etc/runlevels/boot/zram-init /etc/runlevels/default/zram-init /etc/runlevels/default/alsa \
           /etc/runlevels/default/swapfile /etc/runlevels/default/btv-performance /etc/runlevels/default/dbus \
+          /etc/runlevels/boot/btv-leds-early /etc/runlevels/default/btv-leds-early \
+          /etc/runlevels/sysinit/btv-boot-ready /etc/runlevels/boot/btv-boot-ready \
           /etc/init.d/zram-init /etc/init.d/postmarketos-zram-swap 2>/dev/null || true
 
     mkdir -p /etc/runlevels/sysinit /etc/runlevels/boot /etc/runlevels/default

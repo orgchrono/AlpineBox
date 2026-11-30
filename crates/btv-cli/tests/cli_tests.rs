@@ -167,6 +167,8 @@ fn builds_ota_tar_with_expected_critical_files() {
         "rootfs/etc/sysctl.conf",
         "rootfs/etc/init.d/btv-performance",
         "rootfs/etc/init.d/btv-ir-remote",
+        "rootfs/etc/init.d/btv-leds-early",
+        "rootfs/etc/init.d/btv-boot-ready",
         "rootfs/usr/local/bin/btv-autologin",
         "rootfs/usr/local/bin/btv-start-desktop",
         "rootfs/usr/local/bin/btv-open-url",
