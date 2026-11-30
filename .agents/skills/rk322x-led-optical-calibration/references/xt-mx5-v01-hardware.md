@@ -5,13 +5,13 @@ Resultado confirmado por varredura óptica limpa nos 71 GPIOs livres seguros via
 ## Pinos Ativos vs. Pinos Sem Efeito
 - **Ativos nos 2 LEDs bicolores**:
   - `gpiochip3:21` (`GPIO3_C5` / `power_ok`): trilho verde do `POWER` (com leve acoplamento óptico no acrílico até `NET`/`IR` a 100%).
-  - `gpiochip0:1` (`GPIO0_A1` / `power_standby`, pull-up interno): canal vermelho do `POWER` (`hiz` = fraco via pull-up; `high` = forte; `low` = desligado).
+  - `gpiochip0:1` (`GPIO0_A1` / `power_standby`, pull-up interno): canal vermelho do `POWER` (`hiz` = vazamento fraco ~2% insuficiente em ambiente claro; `high@18` = vermelho fraco visível para standby; `high` = forte; `low` = desligado).
   - `gpiochip2:8` (`GPIO2_B0` / `net_link`, 8 mA): canal verde do `NET`.
   - `gpiochip2:14` (`GPIO2_B6` / `net_err`, 8 mA): canal vermelho do `NET`.
 - **Sem efeito óptico**: `gpiochip0:0`, `gpiochip2:9`, `gpiochip0:17`, `gpiochip0:25`, `gpiochip1:7` (driver `working`). A janela `IR` recebe apenas vazamento óptico pelo acrílico.
 
 ## Tabela-Verdade Calibrada (`boards/btv-e9-xt-mx5.toml`)
-- `power`: `green` (`3:21=high@35, 0:1=low`), `lime` (`3:21=high, 0:1=high`), `orange` (`3:21=high@12, 0:1=high`), `red_weak` (`3:21=low, 0:1=hiz`), `red_strong` (`3:21=low, 0:1=high`), `power_off` (`3:21=low, 0:1=low`).
+- `power`: `green` (`3:21=high@35, 0:1=low`), `lime` (`3:21=high, 0:1=high`), `orange` (`3:21=high@12, 0:1=high`), `red_weak` (`3:21=low, 0:1=high@18`), `red_strong` (`3:21=low, 0:1=high`), `power_off` (`3:21=low, 0:1=low`).
 - `net`: `net_green` (`2:8=high, 2:14=low`), `net_lime` (`2:8=high@35, 2:14=high`), `net_orange` (`2:8=high@5, 2:14=high`), `net_red_strong` (`2:8=low, 2:14=high`), `net_off` (`2:8=low, 2:14=low`).
 - `all`: `off` (`3:21=low, 0:1=low, 2:8=low, 2:14=low`).
 

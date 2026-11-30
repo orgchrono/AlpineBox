@@ -27,7 +27,7 @@ Além disso, qualquer pino com `mux_owner != (MUX UNCLAIMED)` em `/sys/kernel/de
 
 Na placa **XT-MX5_V01** real, apenas **4 pinos GPIO** controlam os LEDs frontais (validado opticamente por câmera em todos os 71 pinos livres seguros; `gpiochip0:0` e `gpiochip2:9` não produzem efeito visual):
 - **`gpiochip3:21`** (`GPIO3_C5`, trilho verde compartilhado): aciona o verde do `POWER` (com leve vazamento ótico pelo acrílico até `NET`/`IR` quando em 100%). Com PWM `35%`, mantém o `POWER` verde nítido e libera vermelho puro no `NET`.
-- **`gpiochip0:1`** (`GPIO0_A1`, com pull-up interno): canal vermelho do `POWER` (`low` = apagado, `hiz` = vermelho fraco via pull-up, `high` = vermelho forte).
+- **`gpiochip0:1`** (`GPIO0_A1`, com pull-up interno): canal vermelho do `POWER` (`low` = apagado, `hiz` = vazamento microampère quase invisível ~2%, `high@18` = vermelho fraco visível em standby, `high` = vermelho forte).
 - **`gpiochip2:8`** (`GPIO2_B0`, 8 mA): canal verde do `NET`.
 - **`gpiochip2:14`** (`GPIO2_B6`, 8 mA): canal vermelho do `NET`.
 
@@ -40,7 +40,7 @@ Tabela-verdade completa multi-janela em [`boards/btv-e9-xt-mx5.toml`](../boards/
 | `power` | `green` | Verde puro | `high@35` | `low` | - | - |
 | `power` | `lime` | Lima vivo (verde + vermelho) | `high` | `high` | - | - |
 | `power` | `orange` | Laranja (verde 12% + vermelho) | `high@12` | `high` | - | - |
-| `power` | `red_weak` | Vermelho fraco (`hiz`/pull-up) | `low` | `hiz` | - | - |
+| `power` | `red_weak` | Vermelho fraco visível (standby) | `low` | `high@18` | - | - |
 | `power` | `red_strong` | Vermelho forte | `low` | `high` | - | - |
 | `power` | `power_off` | Power apagado | `low` | `low` | - | - |
 | `net` | `net_green` | Net verde puro (Ethernet OK) | - | - | `high` | `low` |
@@ -74,6 +74,30 @@ Cada janela segue uma escala visual simétrica onde o estado do sistema ou da re
 | `net` | `net_degraded` | `net_orange` | Link físico ativo sem IPv4 válido ou sem rota default |
 | `net` | `net_down` | `net_red_strong` | Cabo/Wi-Fi desconectado (sem carrier) |
 | `net` | `net_off` | `net_off` | Janela Net apagada |
+
+### Presets de Comportamento & Controle Power IR (`btv.toml` / `boards/presets/led-behaviors.toml`)
+
+O usuário pode alternar presets completos ou sobrescrever papéis semânticos individuais em `[leds.semantics]`, além de configurar o botão Power do controle IR em `[power]`:
+
+| Preset (`[leds] preset`) | Comportamento |
+| :--- | :--- |
+| `standard` *(padrão)* | Power (`blink:green` -> `green` -> `lime` -> `orange` -> `red_weak` em standby -> `red_strong` em shutdown) + Net (`net_green` Ethernet / `net_lime` Wi-Fi com blink TX/RX). |
+| `cinema` | Remove blink TX/RX mantendo cores contínuas e standby `red_weak`. |
+| `stealth` | Apaga Power (`online` e `standby`) e Net em uso normal; acende apenas em `busy`, `warning`, falha de rede ou `shutdown`. |
+| `night_dim` | Noturno sem piscadas, intensidade sugerida de `35%` mantendo `standby = red_weak` legível. |
+| `diagnostic` | Destaca `busy`, `warning`, `net_degraded` e `net_down` com `blink:`. |
+
+Troca rápida em runtime:
+```sh
+btv leds preset --list --host 192.168.100.44
+btv leds preset cinema --host 192.168.100.44
+btv leds preset standard --host 192.168.100.44
+```
+
+No controle remoto IR (`btv-ir-mouse-daemon`, `/etc/btv/runtime.env`), `[power]` oferece `button_action`:
+- `standby_3tap_poweroff` *(padrão)*: 1 toque alterna `Wake <-> Standby` (HDMI off + LED `standby` = `red_weak` com Net apagado); 3 toques rápidos dentro de `triple_tap_window_ms` (padrão `2500 ms`) aplicam `--shutdown` (`red_strong`) e chamam `/sbin/poweroff`.
+- `standby_toggle`: alterna apenas `Wake <-> Standby` sem desligar por 3 toques.
+- `poweroff`: desliga imediatamente no primeiro toque (`--shutdown` + `/sbin/poweroff`).
 
 ---
 

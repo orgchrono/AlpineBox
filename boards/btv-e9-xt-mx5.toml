@@ -96,6 +96,11 @@ chip = "gpiochip3"
 line = 21
 active_low = false
 default_trigger = "default-on"
+window = "power"
+channel = "green"
+off_state = "low"
+default_duty = 35
+description = "Verde Power (limitado a 35% PWM em uso normal para evitar vazamento no acrilico Net)"
 
 [[leds]]
 role = "power_standby"
@@ -104,6 +109,11 @@ chip = "gpiochip0"
 line = 1
 active_low = false
 default_trigger = "none"
+window = "power"
+channel = "red"
+off_state = "low"
+standby_duty = 18
+description = "Vermelho Power (Hi-Z vaza apenas ~2%; red_weak usa HIGH@18% PWM para standby visivel)"
 
 [[leds]]
 role = "net_link"
@@ -112,6 +122,10 @@ chip = "gpiochip2"
 line = 8
 active_low = false
 default_trigger = "netdev"
+window = "net"
+channel = "green"
+off_state = "low"
+description = "Verde Net (cabo=100%, Wi-Fi lime=35%+red, degradado orange=5%+red)"
 
 [[leds]]
 role = "net_err"
@@ -120,6 +134,10 @@ chip = "gpiochip2"
 line = 14
 active_low = false
 default_trigger = "none"
+window = "net"
+channel = "red"
+off_state = "low"
+description = "Vermelho Net (sem link em HIGH; combina com verde para lime/orange)"
 
 [led_semantics]
 booting = "blink:green"
@@ -171,10 +189,10 @@ pins = [
 name = "red_weak"
 group = "power"
 color = "red_weak"
-description = "Vermelho fraco no Power: verde desligado e canal vermelho em Hi-Z (pull-up interno)"
+description = "Vermelho fraco visivel no Power (standby): verde apagado e canal vermelho em PWM 18% HIGH"
 pins = [
   { chip = "gpiochip3", line = 21, state = "low" },
-  { chip = "gpiochip0", line = 1, state = "hiz" },
+  { chip = "gpiochip0", line = 1, state = "high", duty = 18 },
 ]
 
 [[led_states]]

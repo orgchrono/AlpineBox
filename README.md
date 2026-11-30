@@ -21,7 +21,7 @@ AlpineBox/
 ├── .agents/skills/            # Skills on-demand (calibração óptica LED e workflow SSOT/OTA)
 ├── btv.example.toml           # Modelo de configuração da máquina
 ├── sources.toml               # Fontes externas e SHA-256
-├── boards/                    # SSOT de hardware por placa (TOML) + presets/rk322x-led-overlays.toml
+├── boards/                    # SSOT de hardware por placa (TOML) + presets/led-behaviors.toml + rk322x-led-overlays.toml
 ├── profiles/                  # SSOT de workloads/perfis (TOML)
 ├── schemas/                   # JSON Schemas exportados via `btv schema export`
 ├── assets/                    # Arquivos reais injetados na Box
@@ -75,6 +75,7 @@ AlpineBox/
    btv leds calibrate [--camera URL]  # Calibrador Tri-State interativo ou óptico automático via câmera HTTP/MJPEG
    btv leds state lime                # Aplica estado nomeado (green, lime, orange, red_weak, red_strong, off)
    btv leds semantic warning          # Aplica papel semântico (booting, online, busy, warning, standby, shutdown, night)
+   btv leds preset cinema             # Lista ou aplica preset de comportamento (standard, cinema, stealth, night_dim, diagnostic)
    btv leds set --intensity 40        # Dimmer PWM 100 Hz global (5..100%) preservando proporção de cores
    btv leds test-cycle                # Cicla visualmente pelos estados configurados com readback debugfs
    btv leds probe                     # Probe legado seguro via /dev/gpiochip* (ignora pinos USED do kernel)

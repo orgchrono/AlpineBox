@@ -377,11 +377,30 @@
           "default": false,
           "type": "boolean"
         },
+        "channel": {
+          "description": "Canal fisico dentro da janela (ex.: \"green\", \"red\"). Inferido a partir de `role` se omitido.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "chip": {
           "type": "string"
         },
+        "default_duty": {
+          "description": "Duty PWM padrao calibrado (1..=99%) em regime normal (None = 100% continuo).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
+        },
         "default_trigger": {
           "default": "none",
+          "type": "string"
+        },
+        "description": {
           "type": "string"
         },
         "label": {
@@ -392,8 +411,39 @@
           "format": "uint32",
           "minimum": 0.0
         },
+        "off_state": {
+          "description": "Estado eletrico seguro para manter este canal apagado (inferido de `active_low` se omitido).",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PinDriveState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "role": {
           "$ref": "#/definitions/LedRole"
+        },
+        "standby_duty": {
+          "description": "Duty PWM calibrado (1..=99%) para uso em standby neste pino, quando aplicavel.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "window": {
+          "description": "Janela optica/grupo a que este pino pertence (inferido a partir de `role` se omitido).",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LedGroup"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },

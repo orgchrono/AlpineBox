@@ -16,11 +16,50 @@ ssh_pubkey_path = ""
 usb_gadget_ip = "172.16.42.1"
 
 [leds]
-# Opções power_mode: "green_pure" | "light_green_mix" | "lime" | "orange" | "red_weak" | "red_strong" | "breathe" | "red_standby" | "off"
+# Presets prontos de comportamento semantico (veja boards/presets/led-behaviors.toml):
+#   "standard"   -> Power verde/lime/laranja + standby red_weak; Net cabo (verde) / Wi-Fi (lime) com blink TX/RX
+#   "cinema"     -> Sala/TV: remove blink TX/RX mantendo cores estaticas e standby red_weak
+#   "stealth"    -> Quarto: apaga Power (online e standby) e Net normal; acende apenas em busy/warning/erro/shutdown
+#   "night_dim"  -> Noturno suave: sem blink (use intensity_pct = 35 para reduzir brilho global)
+#   "diagnostic" -> Diagnostico: destaca busy/warning/net_degraded/net_down com blink
+preset = "standard"
+# Modo manual de fallback / legado (quando daemon roda sem [[led_states]]):
+# power_mode: "green_pure" | "light_green_mix" | "lime" | "orange" | "red_weak" | "red_strong" | "breathe" | "red_standby" | "off"
 power_mode = "green_pure"
-# Opções net_mode: "activity" | "solid_green" | "solid_red" | "off"
+# net_mode: "activity" | "activity_orange" | "solid_green" | "solid_lime" | "solid_orange" | "solid_red_weak" | "solid_red_strong" | "solid_red" | "off"
 net_mode = "activity"
+# Dimmer perceptual global em operacao normal (5..=100%)
 intensity_pct = 100
+# Dimmer especifico durante standby (5..=100%). Quando definido, substitui intensity_pct em standby.
+# standby_intensity_pct = 80
+
+# Sobrescritas manuais por papel semantico (opcional; tem prioridade sobre `preset`):
+# Estados disponiveis em btv-e9-xt-mx5:
+#   Power -> green | lime | orange | red_weak | red_strong | power_off | off (+ prefixo "blink:")
+#   Net   -> net_green | net_lime | net_orange | net_red_strong | net_off (+ prefixo "blink:")
+[leds.semantics]
+# online = "green"
+# busy = "lime"
+# warning = "orange"
+# standby = "red_weak"
+# shutdown = "red_strong"
+# night = "off"
+# net_eth_idle = "net_green"
+# net_eth_txrx = "blink:net_green"
+# net_wifi_idle = "net_lime"
+# net_wifi_txrx = "blink:net_lime"
+# net_degraded = "net_orange"
+# net_down = "net_red_strong"
+# net_off = "net_off"
+
+[power]
+# Comportamento ao pressionar Power no controle remoto IR:
+#   "standby_3tap_poweroff" -> 1 toque alterna Wake <-> Standby; 3 toques rapidos desliga (/sbin/poweroff)
+#   "standby_toggle"        -> Sempre alterna entre Wake e Standby (sem desligar por 3 toques)
+#   "poweroff"              -> 1 toque desliga imediatamente (/sbin/poweroff)
+button_action = "standby_3tap_poweroff"
+# Janela entre toques do Power para acionar desligamento em 3 toques (500..=10000 ms)
+triple_tap_window_ms = 2500
 
 [desktop]
 # Opções theme: "Nura-CyberDark" | "Nura-Nordic-Blue" | "Nura-MacOS-Glass" | "winter"

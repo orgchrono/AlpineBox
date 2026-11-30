@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use schemars::schema_for;
 use serde::{Deserialize, Serialize};
 
-use crate::board::{BoardSpec, XorgDriver};
-use crate::config::{SourcesManifest, UserConfig};
+use crate::board::{BoardSpec, LedSemanticsSpec, XorgDriver};
+use crate::config::{LedBehaviorPreset, SourcesManifest, UserConfig};
 use crate::profile::{HubLink, OpenRcSpec, PackageList, ProfileSpec};
 use crate::SchemaError;
 
@@ -15,6 +15,8 @@ use crate::SchemaError;
 pub struct ResolvedPlan {
     pub board: BoardSpec,
     pub config: UserConfig,
+    #[serde(default)]
+    pub effective_led_semantics: LedSemanticsSpec,
     pub xorg_driver: XorgDriver,
     pub zram_mb: u32,
     pub zram_algo: String,
@@ -68,9 +70,12 @@ impl ResolvedPlan {
         packages.alpine_optional.retain(|p| !seen_alp_req.contains(p));
         packages.debian_optional.retain(|p| !seen_deb_req.contains(p));
 
+        let effective_led_semantics = config.leds.resolve_semantics(&board.led_semantics);
+
         Self {
             board: board.clone(),
             config: config.clone(),
+            effective_led_semantics,
             xorg_driver: config.desktop.xorg_driver.unwrap_or(board.boot.xorg_driver),
             zram_mb: config.memory.zram_mb.unwrap_or(board.memory.default_zram_mb),
             zram_algo: config
@@ -128,7 +133,9 @@ BTV_BLACKLIST_MODULES=\"{}\"\n\
 BTV_SARADC_THRESHOLD=\"{}\"\n\
 BTV_MASKROM_HOLD_SEC=\"{}\"\n\
 BTV_ALLOW_DESTRUCTIVE_MASKROM=\"{}\"\n\
-BTV_POWER_SCANCODES=\"{}\"\n",
+BTV_POWER_SCANCODES=\"{}\"\n\
+BTV_IR_POWER_ACTION=\"{}\"\n\
+BTV_POWER_TRIPLE_TAP_WINDOW_MS=\"{}\"\n",
             self.board.id,
             self.config.device.hostname,
             self.config.device.user,
@@ -149,6 +156,8 @@ BTV_POWER_SCANCODES=\"{}\"\n",
             self.board.buttons.maskrom_hold_sec,
             if self.board.buttons.allow_destructive_maskrom { "1" } else { "0" },
             power_codes.join(","),
+            self.config.power.button_action.as_str(),
+            self.config.power.triple_tap_window_ms,
         )
     }
 
@@ -161,24 +170,37 @@ BTV_POWER_SCANCODES=\"{}\"\n",
             .collect();
 
         let mut out = format!(
-            "[global]\npower_mode = {}\nnet_mode = {}\nintensity_pct = {}\n\n[protected]\npins = {}\n",
+            "[global]\npreset = {}\npower_mode = {}\nnet_mode = {}\nintensity_pct = {}\n",
+            self.config.leds.preset.as_str(),
             self.config.leds.power_mode.as_str(),
             self.config.leds.net_mode.as_str(),
             self.config.leds.intensity_pct,
-            protected.join(",")
         );
+        if let Some(standby_pct) = self.config.leds.effective_standby_intensity_pct() {
+            let _ = writeln!(out, "standby_intensity_pct = {standby_pct}");
+        }
+        let _ = write!(out, "\n[protected]\npins = {}\n", protected.join(","));
 
         for led in &self.board.leds {
             let _ = write!(
                 out,
-                "\n[led.{}]\nlabel = {}\nchip = {}\nline = {}\nactive_low = {}\ndefault_trigger = {}\n",
+                "\n[led.{}]\nlabel = {}\nchip = {}\nline = {}\nactive_low = {}\ndefault_trigger = {}\nwindow = {}\nchannel = {}\noff_state = {}\n",
                 led.role.as_str(),
                 led.label,
                 led.chip,
                 led.line,
                 led.active_low,
-                led.default_trigger
+                led.default_trigger,
+                led.effective_window().as_str(),
+                led.effective_channel(),
+                led.effective_off_state().as_str(),
             );
+            if let Some(duty) = led.default_duty {
+                let _ = writeln!(out, "default_duty = {duty}");
+            }
+            if let Some(duty) = led.standby_duty {
+                let _ = writeln!(out, "standby_duty = {duty}");
+            }
         }
 
         for preset in &self.board.led_states {
@@ -205,39 +227,25 @@ BTV_POWER_SCANCODES=\"{}\"\n",
             );
         }
 
-        let sem = &self.board.led_semantics;
-        let _ = write!(
-            out,
-            "\n[semantics]\n\
-booting = {}\n\
-online = {}\n\
-busy = {}\n\
-warning = {}\n\
-standby = {}\n\
-shutdown = {}\n\
-night = {}\n\
-net_eth_idle = {}\n\
-net_eth_txrx = {}\n\
-net_wifi_idle = {}\n\
-net_wifi_txrx = {}\n\
-net_degraded = {}\n\
-net_down = {}\n\
-net_off = {}\n",
-            sem.booting,
-            sem.online,
-            sem.busy,
-            sem.warning,
-            sem.standby,
-            sem.shutdown,
-            sem.night,
-            sem.net_eth_idle,
-            sem.net_eth_txrx,
-            sem.net_wifi_idle,
-            sem.net_wifi_txrx,
-            sem.net_degraded,
-            sem.net_down,
-            sem.net_off
-        );
+        out.push_str("\n[semantics]\n");
+        for (role, target) in self.effective_led_semantics.entries() {
+            let _ = writeln!(out, "{role} = {target}");
+        }
+
+        for preset in LedBehaviorPreset::ALL {
+            let _ = writeln!(out, "\n[preset.{}]", preset.as_str());
+            let _ = writeln!(out, "description = {}", preset.description());
+            if let Some(intensity) = preset.suggested_intensity_pct() {
+                let _ = writeln!(out, "intensity_pct = {intensity}");
+            }
+            if let Some(standby_intensity) = preset.suggested_standby_intensity_pct() {
+                let _ = writeln!(out, "standby_intensity_pct = {standby_intensity}");
+            }
+            let resolved = preset.apply_to(&self.board.led_semantics);
+            for (role, target) in resolved.entries() {
+                let _ = writeln!(out, "{role} = {target}");
+            }
+        }
         out
     }
 

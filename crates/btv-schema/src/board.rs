@@ -77,6 +77,49 @@ pub struct LedSemanticsSpec {
     pub net_off: String,
 }
 
+impl LedSemanticsSpec {
+    pub fn entries(&self) -> [(&'static str, &str); 14] {
+        [
+            ("booting", &self.booting),
+            ("online", &self.online),
+            ("busy", &self.busy),
+            ("warning", &self.warning),
+            ("standby", &self.standby),
+            ("shutdown", &self.shutdown),
+            ("night", &self.night),
+            ("net_eth_idle", &self.net_eth_idle),
+            ("net_eth_txrx", &self.net_eth_txrx),
+            ("net_wifi_idle", &self.net_wifi_idle),
+            ("net_wifi_txrx", &self.net_wifi_txrx),
+            ("net_degraded", &self.net_degraded),
+            ("net_down", &self.net_down),
+            ("net_off", &self.net_off),
+        ]
+    }
+
+    pub fn set_role(&mut self, role: &str, target: String) -> bool {
+        let slot = match role {
+            "booting" => &mut self.booting,
+            "online" => &mut self.online,
+            "busy" => &mut self.busy,
+            "warning" => &mut self.warning,
+            "standby" => &mut self.standby,
+            "shutdown" => &mut self.shutdown,
+            "night" => &mut self.night,
+            "net_eth_idle" => &mut self.net_eth_idle,
+            "net_eth_txrx" => &mut self.net_eth_txrx,
+            "net_wifi_idle" => &mut self.net_wifi_idle,
+            "net_wifi_txrx" => &mut self.net_wifi_txrx,
+            "net_degraded" => &mut self.net_degraded,
+            "net_down" => &mut self.net_down,
+            "net_off" => &mut self.net_off,
+            _ => return false,
+        };
+        *slot = target;
+        true
+    }
+}
+
 impl Default for LedSemanticsSpec {
     fn default() -> Self {
         Self {
@@ -203,6 +246,20 @@ impl LedRole {
             Self::NetErr => "net_err",
         }
     }
+
+    pub fn default_window(self) -> LedGroup {
+        match self {
+            Self::PowerOk | Self::PowerStandby => LedGroup::Power,
+            Self::NetLink | Self::NetErr => LedGroup::Net,
+        }
+    }
+
+    pub fn default_channel(self) -> &'static str {
+        match self {
+            Self::PowerOk | Self::NetLink => "green",
+            Self::PowerStandby | Self::NetErr => "red",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -215,6 +272,44 @@ pub struct LedSpec {
     pub active_low: bool,
     #[serde(default = "default_trigger")]
     pub default_trigger: String,
+    /// Janela optica/grupo a que este pino pertence (inferido a partir de `role` se omitido).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<LedGroup>,
+    /// Canal fisico dentro da janela (ex.: "green", "red"). Inferido a partir de `role` se omitido.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// Estado eletrico seguro para manter este canal apagado (inferido de `active_low` se omitido).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off_state: Option<PinDriveState>,
+    /// Duty PWM padrao calibrado (1..=99%) em regime normal (None = 100% continuo).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_duty: Option<u8>,
+    /// Duty PWM calibrado (1..=99%) para uso em standby neste pino, quando aplicavel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standby_duty: Option<u8>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+}
+
+impl LedSpec {
+    pub fn effective_window(&self) -> LedGroup {
+        self.window.unwrap_or_else(|| self.role.default_window())
+    }
+
+    pub fn effective_channel(&self) -> &str {
+        self.channel
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| self.role.default_channel())
+    }
+
+    pub fn effective_off_state(&self) -> PinDriveState {
+        self.off_state.unwrap_or(if self.active_low {
+            PinDriveState::High
+        } else {
+            PinDriveState::Low
+        })
+    }
 }
 
 fn default_trigger() -> String {

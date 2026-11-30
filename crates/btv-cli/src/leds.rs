@@ -63,6 +63,14 @@ pub enum LedsAction {
         host: Option<String>,
         role: String,
     },
+    /// Aplica ou lista presets prontos de comportamento de LEDs (standard, cinema, stealth, night_dim, diagnostic)
+    Preset {
+        #[arg(long)]
+        host: Option<String>,
+        name: Option<String>,
+        #[arg(long)]
+        list: bool,
+    },
     /// Executa ciclo visual pelos estados [[led_states]] com readback em debugfs
     TestCycle {
         #[arg(long)]
@@ -655,6 +663,41 @@ pub fn handle_leds_capture(
             let _ = writeln!(captured, "{msg}");
             if !quiet {
                 println!("{msg}");
+            }
+        }
+        LedsAction::Preset { host, name, list } => {
+            let ip = pick_host(ctx, host.as_deref(), quiet)?;
+            sync_led_script_and_conf(ctx, &ip)?;
+            if list || name.is_none() {
+                let out = run_ssh_command(
+                    &ip,
+                    &ctx.config.device,
+                    "/usr/bin/python3 /usr/local/bin/btv-led-ctl --list-presets",
+                )?;
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                captured.push_str(&stdout);
+                if !quiet {
+                    print!("{stdout}");
+                }
+                if !out.status.success() {
+                    bail!("Failed to list LED presets: {}", String::from_utf8_lossy(&out.stderr));
+                }
+            } else if let Some(preset_name) = name {
+                let normalized = preset_name.trim().to_ascii_lowercase();
+                validate_ident("preset", &normalized)?;
+                let inner = format!("/usr/bin/python3 /usr/local/bin/btv-led-ctl --preset {normalized}");
+                let out = run_privileged_ssh(&ip, &ctx.config.device, &inner)?;
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                captured.push_str(&stdout);
+                if !quiet {
+                    print!("{stdout}");
+                }
+                if !out.status.success() {
+                    bail!(
+                        "Failed to apply LED preset '{normalized}': {}",
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                }
             }
         }
         LedsAction::TestCycle { host, delay, group } => {

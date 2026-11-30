@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::board::XorgDriver;
+use crate::board::{LedSemanticsSpec, XorgDriver};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct UserConfig {
@@ -11,6 +11,8 @@ pub struct UserConfig {
     pub device: DeviceConfig,
     #[serde(default)]
     pub leds: LedUserConfig,
+    #[serde(default)]
+    pub power: PowerUserConfig,
     #[serde(default)]
     pub desktop: DesktopConfig,
     #[serde(default)]
@@ -103,28 +105,249 @@ impl NetLedMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LedBehaviorPreset {
+    #[default]
+    Standard,
+    Cinema,
+    Stealth,
+    NightDim,
+    Diagnostic,
+}
+
+impl LedBehaviorPreset {
+    pub const ALL: [Self; 5] = [
+        Self::Standard,
+        Self::Cinema,
+        Self::Stealth,
+        Self::NightDim,
+        Self::Diagnostic,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Cinema => "cinema",
+            Self::Stealth => "stealth",
+            Self::NightDim => "night_dim",
+            Self::Diagnostic => "diagnostic",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Standard => "Padrao equilibrado: Power verde/lime/laranja e red_weak visivel em standby; Net diferencia Ethernet (verde) de Wi-Fi (lime) com blink TX/RX.",
+            Self::Cinema => "Sala/TV: remove piscadas TX/RX no Ethernet/Wi-Fi mantendo status continuo e standby red_weak.",
+            Self::Stealth => "Discreto/Quarto: apaga Power (online e standby) e Net em uso normal; acende apenas em busy, warning, falha de rede ou shutdown.",
+            Self::NightDim => "Noturno suave: sem piscadas e intensidade sugerida de 35% (mantendo standby red_weak legivel).",
+            Self::Diagnostic => "Diagnostico: destaca busy, warning, net_degraded e net_down com blink.",
+        }
+    }
+
+    pub fn suggested_intensity_pct(self) -> Option<u8> {
+        match self {
+            Self::NightDim => Some(35),
+            _ => None,
+        }
+    }
+
+    pub fn suggested_standby_intensity_pct(self) -> Option<u8> {
+        match self {
+            Self::NightDim => Some(100),
+            _ => None,
+        }
+    }
+
+    pub fn role_overrides(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Standard => &[],
+            Self::Cinema => &[
+                ("booting", "green"),
+                ("net_eth_txrx", "net_green"),
+                ("net_wifi_txrx", "net_lime"),
+            ],
+            Self::Stealth => &[
+                ("booting", "green"),
+                ("online", "off"),
+                ("standby", "off"),
+                ("net_eth_idle", "net_off"),
+                ("net_eth_txrx", "net_off"),
+                ("net_wifi_idle", "net_off"),
+                ("net_wifi_txrx", "net_off"),
+            ],
+            Self::NightDim => &[
+                ("booting", "green"),
+                ("net_eth_txrx", "net_green"),
+                ("net_wifi_txrx", "net_lime"),
+                ("standby", "red_weak"),
+            ],
+            Self::Diagnostic => &[
+                ("busy", "blink:lime"),
+                ("warning", "blink:orange"),
+                ("net_degraded", "blink:net_orange"),
+                ("net_down", "blink:net_red_strong"),
+            ],
+        }
+    }
+
+    pub fn apply_to(self, base: &LedSemanticsSpec) -> LedSemanticsSpec {
+        let mut out = base.clone();
+        for &(role, target) in self.role_overrides() {
+            out.set_role(role, target.to_string());
+        }
+        out
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LedSemanticsOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub booting: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub online: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standby: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shutdown: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub night: Option<String>,
+    #[serde(default, alias = "net_idle", skip_serializing_if = "Option::is_none")]
+    pub net_eth_idle: Option<String>,
+    #[serde(default, alias = "net_txrx", skip_serializing_if = "Option::is_none")]
+    pub net_eth_txrx: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net_wifi_idle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net_wifi_txrx: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net_degraded: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net_down: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net_off: Option<String>,
+}
+
+impl LedSemanticsOverride {
+    pub fn entries(&self) -> [(&'static str, Option<&str>); 14] {
+        [
+            ("booting", self.booting.as_deref()),
+            ("online", self.online.as_deref()),
+            ("busy", self.busy.as_deref()),
+            ("warning", self.warning.as_deref()),
+            ("standby", self.standby.as_deref()),
+            ("shutdown", self.shutdown.as_deref()),
+            ("night", self.night.as_deref()),
+            ("net_eth_idle", self.net_eth_idle.as_deref()),
+            ("net_eth_txrx", self.net_eth_txrx.as_deref()),
+            ("net_wifi_idle", self.net_wifi_idle.as_deref()),
+            ("net_wifi_txrx", self.net_wifi_txrx.as_deref()),
+            ("net_degraded", self.net_degraded.as_deref()),
+            ("net_down", self.net_down.as_deref()),
+            ("net_off", self.net_off.as_deref()),
+        ]
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct LedUserConfig {
+    /// Preset de comportamento semantico (standard, cinema, stealth, night_dim, diagnostic).
+    #[serde(default)]
+    pub preset: LedBehaviorPreset,
     #[serde(default)]
     pub power_mode: PowerLedMode,
     #[serde(default)]
     pub net_mode: NetLedMode,
+    /// Dimmer global em regime normal (5..=100%).
     #[serde(default = "default_intensity")]
     pub intensity_pct: u8,
+    /// Dimmer especifico durante standby (5..=100%). Quando definido, substitui `intensity_pct` no standby.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standby_intensity_pct: Option<u8>,
+    /// Sobrescritas manuais por papel semantico (`[leds.semantics]`). Tem prioridade sobre `preset`.
+    #[serde(default)]
+    pub semantics: LedSemanticsOverride,
+}
+
+impl LedUserConfig {
+    pub fn resolve_semantics(&self, board_base: &LedSemanticsSpec) -> LedSemanticsSpec {
+        let mut out = self.preset.apply_to(board_base);
+        for (role, val) in self.semantics.entries() {
+            if let Some(target) = val {
+                out.set_role(role, target.to_string());
+            }
+        }
+        out
+    }
+
+    pub fn effective_standby_intensity_pct(&self) -> Option<u8> {
+        self.standby_intensity_pct
+            .or_else(|| self.preset.suggested_standby_intensity_pct())
+    }
 }
 
 impl Default for LedUserConfig {
     fn default() -> Self {
         Self {
+            preset: LedBehaviorPreset::Standard,
             power_mode: PowerLedMode::GreenPure,
             net_mode: NetLedMode::Activity,
             intensity_pct: 100,
+            standby_intensity_pct: None,
+            semantics: LedSemanticsOverride::default(),
         }
     }
 }
 
 fn default_intensity() -> u8 {
     100
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IrPowerAction {
+    #[default]
+    #[serde(rename = "standby_3tap_poweroff")]
+    Standby3tapPoweroff,
+    StandbyToggle,
+    Poweroff,
+}
+
+impl IrPowerAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standby3tapPoweroff => "standby_3tap_poweroff",
+            Self::StandbyToggle => "standby_toggle",
+            Self::Poweroff => "poweroff",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PowerUserConfig {
+    /// Acao ao pressionar Power no controle remoto IR (standby_3tap_poweroff, standby_toggle, poweroff).
+    #[serde(default)]
+    pub button_action: IrPowerAction,
+    /// Janela em ms entre toques no Power para confirmar desligamento em 3 toques.
+    #[serde(default = "default_triple_tap_window_ms")]
+    pub triple_tap_window_ms: u32,
+}
+
+impl Default for PowerUserConfig {
+    fn default() -> Self {
+        Self {
+            button_action: IrPowerAction::Standby3tapPoweroff,
+            triple_tap_window_ms: default_triple_tap_window_ms(),
+        }
+    }
+}
+
+fn default_triple_tap_window_ms() -> u32 {
+    2500
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

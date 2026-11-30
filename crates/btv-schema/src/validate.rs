@@ -5,6 +5,30 @@ use crate::config::UserConfig;
 use crate::profile::ProfileSpec;
 use crate::SchemaError;
 
+fn validate_semantic_target<'a>(role_name: &str, raw_target: &'a str) -> Result<&'a str, SchemaError> {
+    let trimmed = raw_target.trim();
+    if trimmed.is_empty()
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == ':')
+    {
+        return Err(SchemaError::Validation(format!(
+            "Invalid led_semantics.{role_name} target '{raw_target}'"
+        )));
+    }
+    let target_state = trimmed.strip_prefix("blink:").unwrap_or(trimmed);
+    if target_state.is_empty()
+        || !target_state
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(SchemaError::Validation(format!(
+            "Invalid state reference '{target_state}' in led_semantics.{role_name}"
+        )));
+    }
+    Ok(target_state)
+}
+
 fn validate_gpio_pin(
     owner: &str,
     chip: &str,
@@ -67,6 +91,22 @@ pub fn validate_all(
         )));
     }
 
+    if let Some(standby_pct) = config.leds.standby_intensity_pct
+        && !(5..=100).contains(&standby_pct)
+    {
+        return Err(SchemaError::Validation(format!(
+            "leds.standby_intensity_pct {} must be between 5 and 100",
+            standby_pct
+        )));
+    }
+
+    if !(500..=10000).contains(&config.power.triple_tap_window_ms) {
+        return Err(SchemaError::Validation(format!(
+            "power.triple_tap_window_ms {} must be between 500 and 10000",
+            config.power.triple_tap_window_ms
+        )));
+    }
+
     if board.ram_mb == 0 {
         return Err(SchemaError::Validation("board.ram_mb must be > 0".into()));
     }
@@ -121,6 +161,41 @@ pub fn validate_all(
                 led.role.as_str(),
                 board.id
             )));
+        }
+        if let Some(ch) = led.channel.as_deref()
+            && (ch.is_empty()
+                || !ch
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        {
+            return Err(SchemaError::Validation(format!(
+                "Invalid channel '{}' on LED '{}'",
+                ch,
+                led.role.as_str()
+            )));
+        }
+        if let Some(off) = led.off_state {
+            let conflicts = (!led.active_low && off == PinDriveState::High)
+                || (led.active_low && off == PinDriveState::Low);
+            if conflicts {
+                return Err(SchemaError::Validation(format!(
+                    "LED '{}' off_state '{}' conflicts with active_low = {}",
+                    led.role.as_str(),
+                    off.as_str(),
+                    led.active_low
+                )));
+            }
+        }
+        for (duty_kind, duty_opt) in [("default_duty", led.default_duty), ("standby_duty", led.standby_duty)] {
+            if let Some(duty) = duty_opt
+                && !(1..=99).contains(&duty)
+            {
+                return Err(SchemaError::Validation(format!(
+                    "Invalid {} ({duty}%) on LED '{}' (expected 1..=99)",
+                    duty_kind,
+                    led.role.as_str()
+                )));
+            }
         }
     }
 
@@ -185,41 +260,38 @@ pub fn validate_all(
         }
     }
 
-    for (role_name, raw_target) in [
-        ("booting", &board.led_semantics.booting),
-        ("online", &board.led_semantics.online),
-        ("busy", &board.led_semantics.busy),
-        ("warning", &board.led_semantics.warning),
-        ("standby", &board.led_semantics.standby),
-        ("shutdown", &board.led_semantics.shutdown),
-        ("night", &board.led_semantics.night),
-        ("net_eth_idle", &board.led_semantics.net_eth_idle),
-        ("net_eth_txrx", &board.led_semantics.net_eth_txrx),
-        ("net_wifi_idle", &board.led_semantics.net_wifi_idle),
-        ("net_wifi_txrx", &board.led_semantics.net_wifi_txrx),
-        ("net_degraded", &board.led_semantics.net_degraded),
-        ("net_down", &board.led_semantics.net_down),
-        ("net_off", &board.led_semantics.net_off),
-    ] {
-        let trimmed = raw_target.trim();
-        if trimmed.is_empty()
-            || !trimmed
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == ':')
-        {
-            return Err(SchemaError::Validation(format!(
-                "Invalid led_semantics.{role_name} target '{raw_target}'"
-            )));
+    for (role_name, raw_target) in board.led_semantics.entries() {
+        validate_semantic_target(role_name, raw_target)?;
+    }
+
+    let effective_semantics = config.leds.resolve_semantics(&board.led_semantics);
+    for (role_name, raw_target) in effective_semantics.entries() {
+        validate_semantic_target(role_name, raw_target)?;
+    }
+
+    if !board.led_states.is_empty() {
+        for &(role_name, raw_target) in config.leds.preset.role_overrides() {
+            let target_state = validate_semantic_target(role_name, raw_target)?;
+            if !seen_state_names.contains(target_state) {
+                return Err(SchemaError::Validation(format!(
+                    "Preset '{}' maps leds.semantics.{} to unknown state '{}' in board '{}'",
+                    config.leds.preset.as_str(),
+                    role_name,
+                    target_state,
+                    board.id
+                )));
+            }
         }
-        let target_state = trimmed.strip_prefix("blink:").unwrap_or(trimmed);
-        if target_state.is_empty()
-            || !target_state
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        {
-            return Err(SchemaError::Validation(format!(
-                "Invalid state reference '{target_state}' in led_semantics.{role_name}"
-            )));
+        for (role_name, opt_target) in config.leds.semantics.entries() {
+            if let Some(raw_target) = opt_target {
+                let target_state = validate_semantic_target(role_name, raw_target)?;
+                if !seen_state_names.contains(target_state) {
+                    return Err(SchemaError::Validation(format!(
+                        "leds.semantics.{} references unknown state '{}' in board '{}'",
+                        role_name, target_state, board.id
+                    )));
+                }
+            }
         }
     }
 

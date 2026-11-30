@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 
-VERSION = "0.9.1"
+VERSION = "0.9.2"
 CONF_FILE = "/etc/btv/leds.conf"
 STATE_FILE = "/run/btv_power_state"
 PID_FILE = "/run/btv-led-ctl.pid"
@@ -129,8 +129,60 @@ SEMANTIC_ROLE_ORDER = (
     "net_off",
 )
 
+DEFAULT_PRESETS = {
+    "standard": {
+        "description": "Padrao equilibrado: Power verde/lime/laranja e red_weak visivel em standby; Net diferencia Ethernet (verde) de Wi-Fi (lime) com blink TX/RX.",
+        "semantics": dict(DEFAULT_SEMANTICS),
+    },
+    "cinema": {
+        "description": "Sala/TV: remove piscadas TX/RX no Ethernet/Wi-Fi mantendo status continuo e standby red_weak.",
+        "semantics": {
+            **DEFAULT_SEMANTICS,
+            "booting": "green",
+            "net_eth_txrx": "net_green",
+            "net_wifi_txrx": "net_lime",
+        },
+    },
+    "stealth": {
+        "description": "Discreto/Quarto: apaga Power (online e standby) e Net em uso normal; acende apenas em busy, warning, falha de rede ou shutdown.",
+        "semantics": {
+            **DEFAULT_SEMANTICS,
+            "booting": "green",
+            "online": "off",
+            "standby": "off",
+            "net_eth_idle": "net_off",
+            "net_eth_txrx": "net_off",
+            "net_wifi_idle": "net_off",
+            "net_wifi_txrx": "net_off",
+        },
+    },
+    "night_dim": {
+        "description": "Noturno suave: sem piscadas e intensidade sugerida de 35% (mantendo standby red_weak legivel).",
+        "intensity_pct": 35,
+        "standby_intensity_pct": 100,
+        "semantics": {
+            **DEFAULT_SEMANTICS,
+            "booting": "green",
+            "net_eth_txrx": "net_green",
+            "net_wifi_txrx": "net_lime",
+            "standby": "red_weak",
+        },
+    },
+    "diagnostic": {
+        "description": "Diagnostico: destaca busy, warning, net_degraded e net_down com blink.",
+        "semantics": {
+            **DEFAULT_SEMANTICS,
+            "busy": "blink:lime",
+            "warning": "blink:orange",
+            "net_degraded": "blink:net_orange",
+            "net_down": "blink:net_red_strong",
+        },
+    },
+}
+
 DEFAULT_CONF = {
     "global": {
+        "preset": "standard",
         "power_mode": "green_pure",
         "net_mode": "activity",
         "intensity_pct": "100",
@@ -258,7 +310,7 @@ def _parse_chip_line(spec):
 
 
 def load_config(conf_path=CONF_FILE):
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=None)
     for sec, vals in DEFAULT_CONF.items():
         cp[sec] = dict(vals)
     if conf_path and os.path.exists(conf_path):
@@ -279,13 +331,41 @@ def load_config(conf_path=CONF_FILE):
             chip = cp.get(sec, "chip", fallback="").strip()
             line = cp.getint(sec, "line", fallback=-1)
             if chip and 0 <= line < 32 and (chip, line) not in blocked_all:
+                active_low = parse_bool(cp.get(sec, "active_low", fallback="false"))
+                default_window = "power" if role.startswith("power_") else "net"
+                default_channel = "green" if role in ("power_ok", "net_link") else "red"
+                default_off = "high" if active_low else "low"
+                off_state = cp.get(sec, "off_state", fallback=default_off).strip().lower()
+                if off_state not in VALID_DRIVE_STATES:
+                    off_state = default_off
+                default_duty = None
+                if cp.has_option(sec, "default_duty"):
+                    try:
+                        d_val = cp.getint(sec, "default_duty")
+                        if 1 <= d_val <= 99:
+                            default_duty = d_val
+                    except ValueError:
+                        default_duty = None
+                standby_duty = None
+                if cp.has_option(sec, "standby_duty"):
+                    try:
+                        sd_val = cp.getint(sec, "standby_duty")
+                        if 1 <= sd_val <= 99:
+                            standby_duty = sd_val
+                    except ValueError:
+                        standby_duty = None
                 leds[role] = {
                     "role": role,
                     "label": cp.get(sec, "label", fallback=f"btv:{role}").strip(),
                     "chip": chip,
                     "line": line,
-                    "active_low": parse_bool(cp.get(sec, "active_low", fallback="false")),
+                    "active_low": active_low,
                     "default_trigger": cp.get(sec, "default_trigger", fallback="none").strip(),
+                    "window": cp.get(sec, "window", fallback=default_window).strip().lower() or default_window,
+                    "channel": cp.get(sec, "channel", fallback=default_channel).strip().lower() or default_channel,
+                    "off_state": off_state,
+                    "default_duty": default_duty,
+                    "standby_duty": standby_duty,
                 }
 
     states = {}
@@ -347,15 +427,67 @@ def load_config(conf_path=CONF_FILE):
         if val:
             semantics[role_key] = val
 
+    presets = {
+        k: {
+            "description": v.get("description", ""),
+            "intensity_pct": v.get("intensity_pct"),
+            "standby_intensity_pct": v.get("standby_intensity_pct"),
+            "semantics": dict(v.get("semantics", DEFAULT_SEMANTICS)),
+        }
+        for k, v in DEFAULT_PRESETS.items()
+    }
+    for sec in cp.sections():
+        if not sec.startswith("preset."):
+            continue
+        p_name = sec[7:].strip().lower()
+        if not p_name:
+            continue
+        p_sem = dict(presets.get(p_name, {}).get("semantics", semantics))
+        for role_key in SEMANTIC_ROLE_ORDER:
+            if cp.has_option(sec, role_key):
+                val = cp.get(sec, role_key).strip().lower()
+                if val:
+                    p_sem[role_key] = val
+        p_int = presets.get(p_name, {}).get("intensity_pct")
+        if cp.has_option(sec, "intensity_pct"):
+            try:
+                p_int = max(5, min(100, cp.getint(sec, "intensity_pct")))
+            except ValueError:
+                pass
+        p_standby_int = presets.get(p_name, {}).get("standby_intensity_pct")
+        if cp.has_option(sec, "standby_intensity_pct"):
+            try:
+                p_standby_int = max(5, min(100, cp.getint(sec, "standby_intensity_pct")))
+            except ValueError:
+                pass
+        presets[p_name] = {
+            "description": cp.get(sec, "description", fallback=presets.get(p_name, {}).get("description", "")).strip(),
+            "intensity_pct": p_int,
+            "standby_intensity_pct": p_standby_int,
+            "semantics": p_sem,
+        }
+
+    standby_intensity_pct = None
+    if cp.has_option("global", "standby_intensity_pct"):
+        raw_si = cp.get("global", "standby_intensity_pct", fallback="").strip()
+        if raw_si:
+            try:
+                standby_intensity_pct = max(5, min(100, int(raw_si)))
+            except ValueError:
+                standby_intensity_pct = None
+
     return {
+        "preset": cp.get("global", "preset", fallback="standard").strip().lower() or "standard",
         "power_mode": cp.get("global", "power_mode", fallback="green_pure").strip().lower(),
         "net_mode": cp.get("global", "net_mode", fallback="activity").strip().lower(),
         "intensity_pct": max(5, min(100, cp.getint("global", "intensity_pct", fallback=100))),
+        "standby_intensity_pct": standby_intensity_pct,
         "protected": protected,
         "leds": leds,
         "states": states,
         "state_meta": state_meta,
         "semantics": semantics,
+        "presets": presets,
     }
 
 
@@ -1085,6 +1217,8 @@ def apply_snapshot(
     power_mode = cfg["power_mode"]
     net_mode = cfg["net_mode"]
     pct = cfg["intensity_pct"]
+    if mode == "standby" and cfg.get("standby_intensity_pct") is not None:
+        pct = cfg["standby_intensity_pct"]
 
     state_name = _resolve_power_state(
         cfg, mode, power_mode, blink_phase=blink_phase, power_warning=power_warning
@@ -1100,12 +1234,17 @@ def apply_snapshot(
         else:
             gpio.set_state(chip, line, state)
 
-    def emit_role(led, active, netdev_iface=None):
+    def emit_role(led, active, netdev_iface=None, duty_override=None):
         if not led:
             return
         if target_map is not None and not sysfs_led_dir(led["label"]):
-            raw_on = (not active) if led["active_low"] else bool(active)
-            emit_pin(led["chip"], led["line"], "high" if raw_on else "low")
+            if active:
+                st = "low" if led["active_low"] else "high"
+                duty = duty_override if duty_override is not None else led.get("default_duty")
+            else:
+                st = led.get("off_state") or ("high" if led["active_low"] else "low")
+                duty = None
+            emit_pin(led["chip"], led["line"], st, base_duty=duty)
         else:
             apply_role(gpio, led, active, pct, netdev_iface=netdev_iface)
 
@@ -1115,8 +1254,10 @@ def apply_snapshot(
                 emit_pin(entry["chip"], entry["line"], entry["state"], base_duty=entry.get("duty"))
                 driven_pins.add((entry["chip"], entry["line"]))
         elif mode in ("standby", "shutdown") or power_mode in ("red_standby", "red_intense"):
+            p_standby = leds.get("power_standby")
+            standby_duty = p_standby.get("standby_duty") if (p_standby and mode == "standby") else None
             emit_role(leds.get("power_ok"), False)
-            emit_role(leds.get("power_standby"), True)
+            emit_role(p_standby, True, duty_override=standby_duty)
             emit_role(leds.get("net_link"), False)
             emit_role(leds.get("net_err"), False)
             return
@@ -1672,7 +1813,7 @@ def run_inspect(cfg, as_json=False):
 
 
 def _update_conf_global(key, val, conf_path=CONF_FILE):
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=None)
     if os.path.exists(conf_path):
         cp.read(conf_path, encoding="utf-8")
     if not cp.has_section("global"):
@@ -3040,9 +3181,12 @@ def run_probe():
 def print_status(cfg):
     print(f"btv-led-ctl v{VERSION}")
     kernel_working = "BOUND(working)" if is_kernel_gpio_leds_bound() else "unbound"
+    si_pct = cfg.get("standby_intensity_pct")
+    si_txt = f" standby_intensity={si_pct}%" if si_pct is not None else ""
     print(
-        f"state={read_power_state()} power_mode={cfg['power_mode']} net_mode={cfg['net_mode']} "
-        f"intensity={cfg['intensity_pct']}% kernel_gpio_leds={kernel_working}"
+        f"state={read_power_state()} preset={cfg.get('preset', 'standard')} "
+        f"power_mode={cfg['power_mode']} net_mode={cfg['net_mode']} "
+        f"intensity={cfg['intensity_pct']}%{si_txt} kernel_gpio_leds={kernel_working}"
     )
     health = evaluate_net_health(
         read_net_ifaces(), read_ifaces_with_ipv4(), read_default_route_ifaces()
@@ -3058,7 +3202,13 @@ def print_status(cfg):
         if not led:
             continue
         sys_ok = "sysfs" if sysfs_led_dir(led["label"]) else "gpio-ioctl"
-        print(f"  {role:14s} -> {led['chip']}:{led['line']} ({rk_pin_name(led['chip'], led['line'])}) label={led['label']} backend={sys_ok}")
+        meta = f"[{led.get('window', '?')}/{led.get('channel', '?')} off={led.get('off_state', 'low')}"
+        if led.get("default_duty") is not None:
+            meta += f" duty={led['default_duty']}%"
+        if led.get("standby_duty") is not None:
+            meta += f" standby={led['standby_duty']}%"
+        meta += "]"
+        print(f"  {role:14s} -> {led['chip']}:{led['line']} ({rk_pin_name(led['chip'], led['line'])}) label={led['label']} backend={sys_ok} {meta}")
     if cfg.get("states"):
         summary = ", ".join(
             f"[{_state_group(cfg, sname)}] {sname}({cfg.get('state_meta', {}).get(sname, {}).get('color', sname)})"
@@ -3071,6 +3221,56 @@ def print_status(cfg):
             for row in cov["mapped"]
         )
         print(f"  semantics      -> {sem_pairs}")
+
+
+def print_presets(cfg):
+    cur = cfg.get("preset", "standard")
+    presets = cfg.get("presets", DEFAULT_PRESETS)
+    print(f"Presets disponiveis (ativo: {cur}):")
+    for pname, meta in presets.items():
+        mark = "*" if pname == cur else " "
+        desc = meta.get("description", "")
+        print(f" {mark} {pname:12s} - {desc}")
+
+
+def apply_preset(cfg, preset_name, conf_path=CONF_FILE):
+    key = (preset_name or "").strip().lower()
+    presets = cfg.get("presets", DEFAULT_PRESETS)
+    if key not in presets:
+        avail = ", ".join(sorted(presets.keys()))
+        sys.stderr.write(f"[erro] Preset '{preset_name}' desconhecido. Disponiveis: {avail}\n")
+        return 1
+    p_meta = presets[key]
+    cp = configparser.ConfigParser(interpolation=None)
+    if conf_path and os.path.exists(conf_path):
+        cp.read(conf_path, encoding="utf-8")
+    if not cp.has_section("global"):
+        cp.add_section("global")
+    prev_preset = cp.get("global", "preset", fallback="standard").strip().lower()
+    cp.set("global", "preset", key)
+    if p_meta.get("intensity_pct") is not None:
+        cp.set("global", "intensity_pct", str(p_meta["intensity_pct"]))
+    elif prev_preset == "night_dim" and cp.get("global", "intensity_pct", fallback="").strip() == "35":
+        cp.set("global", "intensity_pct", "100")
+    if p_meta.get("standby_intensity_pct") is not None:
+        cp.set("global", "standby_intensity_pct", str(p_meta["standby_intensity_pct"]))
+    elif prev_preset == "night_dim" and cp.get("global", "standby_intensity_pct", fallback="").strip() == "100":
+        cp.remove_option("global", "standby_intensity_pct")
+    if not cp.has_section("semantics"):
+        cp.add_section("semantics")
+    for role_key, target in p_meta.get("semantics", {}).items():
+        cp.set("semantics", role_key, target)
+    parent = os.path.dirname(conf_path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(conf_path, "w", encoding="utf-8") as f:
+        cp.write(f)
+    if is_daemon_running():
+        time.sleep(0.5)
+    else:
+        spawn_daemon_detached()
+    print(f"[leds] Preset '{key}' aplicado ({p_meta.get('description', '')})")
+    return 0
 
 
 def _apply_semantic_cli(cfg, sem_state):
@@ -3097,6 +3297,11 @@ def main():
     if arg in ("--status", "--report"):
         print_status(cfg)
         return
+    if arg == "--list-presets":
+        print_presets(cfg)
+        return
+    if arg == "--preset" and len(args) >= 2:
+        sys.exit(apply_preset(cfg, args[1].strip()))
     if arg == "--stop":
         stop_other_daemons()
         return

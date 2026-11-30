@@ -3,10 +3,10 @@
 Este repositório é gerenciado como **Single Source of Truth (SSOT)**. Mantenha estas regras sempre ativas em qualquer tarefa de código, documentação, calibração ou deploy.
 
 ## 1. Fluxo SSOT & Fontes Canônicas
-- **Hardware da placa**: `boards/<placa>.toml` (ex.: `boards/btv-e9-xt-mx5.toml`) define `[[protected_gpios]]`, `[[leds]]`, `[led_semantics]` (14 papéis) e `[[led_states]]`.
-- **Perfis e máquina**: `profiles/*.toml`, `sources.toml` e `btv.example.toml` (`btv.toml` é local/ignorado).
+- **Hardware da placa**: `boards/<placa>.toml` (ex.: `boards/btv-e9-xt-mx5.toml`) define `[[protected_gpios]]`, `[[leds]]` (com `window`, `channel`, `off_state`, `default_duty`/`standby_duty`), `[led_semantics]` (14 papéis) e `[[led_states]]`. Presets de comportamento ficam em `boards/presets/led-behaviors.toml`.
+- **Perfis e máquina**: `profiles/*.toml`, `sources.toml` e `btv.example.toml` (`btv.toml` é local/ignorado; `[leds]`, `[leds.semantics]` e `[power]`).
 - **Schema & Renderização**: alterações em structs públicas de `crates/btv-schema/src/{board,config,profile,render,validate}.rs` EXIGEM regenerar `schemas/*.schema.json` via `btv schema export`.
-- **Assets na Box**: `assets/usr-local-bin/btv-led-ctl` é o único controlador ativo (`v0.9.1+`); nunca reintroduzir escrita direta em `/dev/mem` ou edição manual em `legacy/btv.sh`.
+- **Assets na Box**: `assets/usr-local-bin/btv-led-ctl` é o único controlador ativo (`v0.9.1+`, atual `v0.9.2`); nunca reintroduzir escrita direta em `/dev/mem` ou edição manual em `legacy/btv.sh`.
 
 ## 2. Guardrails Críticos de Hardware (RK3229 / BTV E9)
 - **Pinos proibidos em probe/calibração/LED**:
@@ -20,7 +20,8 @@ Este repositório é gerenciado como **Single Source of Truth (SSOT)**. Mantenha
 ## 3. Controlador de LEDs, PWM & Dimmer (`btv-led-ctl`)
 - `LedPinDrive.state` permanece restrito a `high | low | hiz` (compatível com `--verify-electrical` em `debugfs`); PWM é opcional via `duty: Some(1..=99)` (`high@<duty>` no `leds.conf`).
 - `PwmController` roda no daemon a 100 Hz com `time.sleep` puro (**proibido** busy-wait spin-loop; `0%` CPU quando todos os pinos são estáticos).
-- O dimmer global (`intensity_pct` `5..100`) usa curva perceptual gamma 2.0 (`(pct/100)^2` para `pct < 100`) preservando a razão de mistura entre canais RGB/bicolores.
+- O dimmer global (`intensity_pct` `5..100`) e o dimmer específico de standby (`standby_intensity_pct` `5..100`) usam curva perceptual gamma 2.0 (`(pct/100)^2` para `pct < 100`) preservando a razão de mistura entre canais RGB/bicolores.
+- Em `btv-ir-mouse-daemon`, nunca disparar `--standby` ao entrar em `/sbin/poweroff`; aplicar sempre `btv-led-ctl --shutdown` conforme `BTV_IR_POWER_ACTION`.
 - Em `btv-led-ctl --gpio-rpc`, autentique com `sudo -n true 2>/dev/null || printf '%s\n' '<pw>' | sudo -S -v 2>/dev/null; exec sudo -n ...` para nunca vazar senha no `stdin` JSON-line.
 
 ## 4. Ambiente Windows, Finais de Linha & Rede da Box

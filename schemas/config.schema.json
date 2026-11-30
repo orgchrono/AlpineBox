@@ -34,7 +34,9 @@
       "default": {
         "intensity_pct": 100,
         "net_mode": "activity",
-        "power_mode": "green_pure"
+        "power_mode": "green_pure",
+        "preset": "standard",
+        "semantics": {}
       },
       "allOf": [
         {
@@ -51,6 +53,17 @@
       "allOf": [
         {
           "$ref": "#/definitions/MemoryOverride"
+        }
+      ]
+    },
+    "power": {
+      "default": {
+        "button_action": "standby_3tap_poweroff",
+        "triple_tap_window_ms": 2500
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/PowerUserConfig"
         }
       ]
     },
@@ -158,10 +171,118 @@
         }
       }
     },
+    "IrPowerAction": {
+      "type": "string",
+      "enum": [
+        "standby_3tap_poweroff",
+        "standby_toggle",
+        "poweroff"
+      ]
+    },
+    "LedBehaviorPreset": {
+      "type": "string",
+      "enum": [
+        "standard",
+        "cinema",
+        "stealth",
+        "night_dim",
+        "diagnostic"
+      ]
+    },
+    "LedSemanticsOverride": {
+      "type": "object",
+      "properties": {
+        "booting": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "busy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "net_degraded": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "net_down": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "net_eth_idle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "net_eth_txrx": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "net_off": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "net_wifi_idle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "net_wifi_txrx": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "night": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "online": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shutdown": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "standby": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warning": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "LedUserConfig": {
       "type": "object",
       "properties": {
         "intensity_pct": {
+          "description": "Dimmer global em regime normal (5..=100%).",
           "default": 100,
           "type": "integer",
           "format": "uint8",
@@ -182,6 +303,33 @@
               "$ref": "#/definitions/PowerLedMode"
             }
           ]
+        },
+        "preset": {
+          "description": "Preset de comportamento semantico (standard, cinema, stealth, night_dim, diagnostic).",
+          "default": "standard",
+          "allOf": [
+            {
+              "$ref": "#/definitions/LedBehaviorPreset"
+            }
+          ]
+        },
+        "semantics": {
+          "description": "Sobrescritas manuais por papel semantico (`[leds.semantics]`). Tem prioridade sobre `preset`.",
+          "default": {},
+          "allOf": [
+            {
+              "$ref": "#/definitions/LedSemanticsOverride"
+            }
+          ]
+        },
+        "standby_intensity_pct": {
+          "description": "Dimmer especifico durante standby (5..=100%). Quando definido, substitui `intensity_pct` no standby.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
         }
       }
     },
@@ -239,6 +387,27 @@
         "red_standby",
         "off"
       ]
+    },
+    "PowerUserConfig": {
+      "type": "object",
+      "properties": {
+        "button_action": {
+          "description": "Acao ao pressionar Power no controle remoto IR (standby_3tap_poweroff, standby_toggle, poweroff).",
+          "default": "standby_3tap_poweroff",
+          "allOf": [
+            {
+              "$ref": "#/definitions/IrPowerAction"
+            }
+          ]
+        },
+        "triple_tap_window_ms": {
+          "description": "Janela em ms entre toques no Power para confirmar desligamento em 3 toques.",
+          "default": 2500,
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      }
     },
     "XorgDriver": {
       "type": "string",

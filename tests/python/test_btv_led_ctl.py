@@ -948,6 +948,140 @@ net_eth_idle = net_green
             hgpio.history.index(("rel", "gpiochip0", 1)),
         )
 
+    def test_coherent_led_metadata_standby_intensity_and_presets(self):
+        ini = """
+[global]
+preset = standard
+power_mode = green_pure
+net_mode = activity
+intensity_pct = 100
+standby_intensity_pct = 50
+
+[protected]
+pins = gpiochip2:11
+
+[led.power_ok]
+label = btv:green:power
+chip = gpiochip3
+line = 21
+active_low = false
+default_trigger = default-on
+window = power
+channel = green
+off_state = low
+default_duty = 35
+
+[led.power_standby]
+label = btv:red:standby
+chip = gpiochip0
+line = 1
+active_low = false
+default_trigger = none
+window = power
+channel = red
+off_state = low
+standby_duty = 18
+
+[state.green]
+group = power
+color = green
+pins = gpiochip3:21=high@35,gpiochip0:1=low
+
+[state.red_weak]
+group = power
+color = red_weak
+pins = gpiochip3:21=low,gpiochip0:1=high@18
+
+[state.off]
+group = all
+color = all_off
+pins = gpiochip3:21=low,gpiochip0:1=low,gpiochip2:8=low,gpiochip2:14=low
+
+[state.net_green]
+group = net
+color = green
+pins = gpiochip2:8=high,gpiochip2:14=low
+
+[state.net_off]
+group = net
+color = off
+pins = gpiochip2:8=low,gpiochip2:14=low
+
+[semantics]
+online = green
+standby = red_weak
+night = off
+net_eth_idle = net_green
+net_off = net_off
+
+[preset.stealth]
+description = Discreto
+online = off
+standby = off
+net_eth_idle = net_off
+
+[preset.night_dim]
+description = Noturno suave: sem piscadas e intensidade sugerida de 35% (mantendo standby red_weak legivel).
+intensity_pct = 35
+standby_intensity_pct = 100
+standby = red_weak
+"""
+        with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as tmp:
+            tmp.write(ini)
+            tmp_path = tmp.name
+        try:
+            cfg = btv_led_ctl.load_config(tmp_path)
+            self.assertEqual(cfg["preset"], "standard")
+            self.assertEqual(cfg["standby_intensity_pct"], 50)
+            self.assertEqual(cfg["leds"]["power_ok"]["default_duty"], 35)
+            self.assertEqual(cfg["leds"]["power_standby"]["standby_duty"], 18)
+            self.assertEqual(cfg["leds"]["power_standby"]["off_state"], "low")
+
+            recorded = []
+            fake_pwm = types.SimpleNamespace(set_targets=lambda t: recorded.append(dict(t)))
+            fg = types.SimpleNamespace(set_state=lambda *a: True)
+
+            # standby uses standby_intensity_pct=50 (scale 0.25 -> 18 * 0.25 = 4.5 -> round-to-even 4) and net_off
+            btv_led_ctl.apply_snapshot(
+                cfg, fg, state_override="standby", carrier=True, has_ipv4=True, transport="wired", net_status="ok", pwm_ctrl=fake_pwm
+            )
+            t_standby = recorded[-1]
+            self.assertEqual(t_standby[("gpiochip3", 21)], ("low", None))
+            self.assertEqual(t_standby[("gpiochip0", 1)], ("high", 4))
+            self.assertEqual(t_standby[("gpiochip2", 8)], ("low", None))
+
+            # Fallback without truth-table states uses standby_duty + off_state
+            legacy_cfg = {**cfg, "states": {}}
+            btv_led_ctl.apply_snapshot(
+                legacy_cfg, fg, state_override="standby", carrier=False, has_ipv4=False, pwm_ctrl=fake_pwm
+            )
+            self.assertEqual(recorded[-1][("gpiochip0", 1)], ("high", 4))
+            self.assertEqual(recorded[-1][("gpiochip3", 21)], ("low", None))
+
+            # Runtime preset switch updates [global] preset + [semantics], and night_dim <-> standard restores intensity
+            with mock.patch.object(btv_led_ctl, "is_daemon_running", return_value=True), \
+                 mock.patch.object(btv_led_ctl.time, "sleep"):
+                self.assertEqual(btv_led_ctl.apply_preset(cfg, "stealth", conf_path=tmp_path), 0)
+                self.assertEqual(btv_led_ctl.apply_preset(cfg, "does_not_exist", conf_path=tmp_path), 1)
+            reloaded = btv_led_ctl.load_config(tmp_path)
+            self.assertEqual(reloaded["preset"], "stealth")
+            self.assertEqual(reloaded["semantics"]["standby"], "off")
+            self.assertEqual(reloaded["semantics"]["online"], "off")
+
+            with mock.patch.object(btv_led_ctl, "is_daemon_running", return_value=True), \
+                 mock.patch.object(btv_led_ctl.time, "sleep"):
+                self.assertEqual(btv_led_ctl.apply_preset(reloaded, "night_dim", conf_path=tmp_path), 0)
+                night_cfg = btv_led_ctl.load_config(tmp_path)
+                self.assertEqual(night_cfg["intensity_pct"], 35)
+                self.assertEqual(night_cfg["standby_intensity_pct"], 100)
+                self.assertEqual(btv_led_ctl.apply_preset(night_cfg, "standard", conf_path=tmp_path), 0)
+                restored_cfg = btv_led_ctl.load_config(tmp_path)
+                self.assertEqual(restored_cfg["preset"], "standard")
+                self.assertEqual(restored_cfg["intensity_pct"], 100)
+                self.assertEqual(restored_cfg["semantics"]["standby"], "red_weak")
+        finally:
+            os.unlink(tmp_path)
+
 
 if __name__ == "__main__":
     unittest.main()

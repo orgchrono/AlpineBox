@@ -16,8 +16,9 @@ pub use board::{
 };
 pub use config::{
     AlpineSource, AudioOutput, DesktopConfig, DeviceConfig, ImageSource, ImagesManifest,
-    LedUserConfig, MemoryOverride, NetLedMode, PowerLedMode, RkbinSource, RuntimeState,
-    SourcesManifest, UserConfig,
+    IrPowerAction, LedBehaviorPreset, LedSemanticsOverride, LedUserConfig, MemoryOverride,
+    NetLedMode, PowerLedMode, PowerUserConfig, RkbinSource, RuntimeState, SourcesManifest,
+    UserConfig,
 };
 pub use profile::{HubLink, OpenRcSpec, PackageList, ProfileSpec};
 pub use render::{export_json_schemas, ResolvedPlan};

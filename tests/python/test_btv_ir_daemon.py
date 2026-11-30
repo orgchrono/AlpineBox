@@ -27,6 +27,73 @@ class TestBtvIrMouseDaemon(unittest.TestCase):
                 self.assertEqual(restarted, [True])
                 self.assertEqual(called_reboot_or_dd, [])
 
+    def _load_daemon_with_env(self, extra_env):
+        loader = importlib.machinery.SourceFileLoader("btv_ir_mouse_daemon", str(DAEMON_PATH))
+        spec = importlib.util.spec_from_loader("btv_ir_mouse_daemon", loader)
+        mod = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "platform", sys.platform):
+            orig_exists = mod.__dict__.get("__name__")
+            loader.exec_module(mod)
+        mod.IR_POWER_ACTION = extra_env.get("BTV_IR_POWER_ACTION", "standby_3tap_poweroff")
+        mod.TRIPLE_TAP_WINDOW_SEC = float(extra_env.get("BTV_POWER_TRIPLE_TAP_WINDOW_MS", "2500")) / 1000.0
+        mod.in_standby = False
+        mod.last_power_ts = 0.0
+        mod.power_tap_count = 0
+        return mod
+
+    def test_power_button_standby_toggle_3tap_poweroff_and_shutdown_led(self):
+        mod = self._load_daemon_with_env({"BTV_IR_POWER_ACTION": "standby_3tap_poweroff"})
+        popens = []
+        clock = {"t": 100.0}
+        standby_state = {"val": "wake"}
+
+        with mock.patch.object(mod.subprocess, "Popen", side_effect=lambda cmd, **k: popens.append(list(cmd))), \
+             mock.patch.object(mod.time, "time", side_effect=lambda: clock["t"]), \
+             mock.patch.object(mod.time, "sleep"), \
+             mock.patch.object(mod, "_is_standby_active", side_effect=lambda: standby_state["val"] == "standby"), \
+             mock.patch.object(mod.glob, "glob", return_value=[]):
+            # 1st tap -> standby
+            mod.handle_power_button()
+            self.assertTrue(mod.in_standby)
+            standby_state["val"] = "standby"
+            self.assertEqual(popens[-1], ["/usr/local/bin/btv-led-ctl", "--standby"])
+
+            # 2nd tap -> wake
+            clock["t"] += 1.0
+            mod.handle_power_button()
+            self.assertFalse(mod.in_standby)
+            standby_state["val"] = "wake"
+            self.assertEqual(popens[-1], ["/usr/local/bin/btv-led-ctl", "--wake"])
+
+            # 3rd tap inside window -> --shutdown (NOT --standby) + /sbin/poweroff
+            clock["t"] += 1.0
+            mod.handle_power_button()
+            self.assertIn(["/usr/local/bin/btv-led-ctl", "--shutdown"], popens)
+            self.assertIn(["/sbin/poweroff"], popens)
+
+        # standby_toggle mode never calls /sbin/poweroff even on 4 taps
+        mod_toggle = self._load_daemon_with_env({"BTV_IR_POWER_ACTION": "standby_toggle"})
+        toggle_calls = []
+        t2 = {"t": 200.0}
+        with mock.patch.object(mod_toggle.subprocess, "Popen", side_effect=lambda cmd, **k: toggle_calls.append(list(cmd))), \
+             mock.patch.object(mod_toggle.time, "time", side_effect=lambda: t2["t"]), \
+             mock.patch.object(mod_toggle, "_is_standby_active", side_effect=lambda: mod_toggle.in_standby), \
+             mock.patch.object(mod_toggle.glob, "glob", return_value=[]):
+            for _ in range(4):
+                t2["t"] += 1.0
+                mod_toggle.handle_power_button()
+            self.assertNotIn(["/sbin/poweroff"], toggle_calls)
+
+        # poweroff mode shuts down immediately on 1st tap
+        mod_po = self._load_daemon_with_env({"BTV_IR_POWER_ACTION": "poweroff"})
+        po_calls = []
+        with mock.patch.object(mod_po.subprocess, "Popen", side_effect=lambda cmd, **k: po_calls.append(list(cmd))), \
+             mock.patch.object(mod_po.time, "time", return_value=300.0), \
+             mock.patch.object(mod_po.time, "sleep"):
+            mod_po.handle_power_button()
+            self.assertIn(["/usr/local/bin/btv-led-ctl", "--shutdown"], po_calls)
+            self.assertIn(["/sbin/poweroff"], po_calls)
+
 
 if __name__ == "__main__":
     unittest.main()

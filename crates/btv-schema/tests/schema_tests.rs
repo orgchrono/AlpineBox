@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 
 use btv_schema::{
     export_json_schemas, load_board, load_profiles, load_toml, validate_all, BoardSpec,
-    LedGroup, LedPinDrive, LedRole, LedSemanticsSpec, LedSpec, LedStatePreset, PinDriveState,
-    ProfileSpec, ResolvedPlan, SchemaError, SourcesManifest, UserConfig,
+    IrPowerAction, LedBehaviorPreset, LedGroup, LedPinDrive, LedRole, LedSemanticsSpec, LedSpec,
+    LedStatePreset, PinDriveState, ProfileSpec, ResolvedPlan, SchemaError, SourcesManifest,
+    UserConfig,
 };
 
 fn repo_root() -> PathBuf {
@@ -118,6 +119,12 @@ fn rejects_duplicate_led_role() {
         line: 15,
         active_low: false,
         default_trigger: "none".into(),
+        window: None,
+        channel: None,
+        off_state: None,
+        default_duty: None,
+        standby_duty: None,
+        description: String::new(),
     });
     let err = validate_all(&cfg, &board, &profiles).unwrap_err();
     assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("Duplicate LED role")));
@@ -284,7 +291,16 @@ fn validates_and_renders_led_states_truth_table() {
     assert!(leds_txt.contains("gpiochip3:21=high@35"));
     assert!(leds_txt.contains("[state.lime]"));
     assert!(leds_txt.contains("group = power"));
-    assert!(leds_txt.contains("gpiochip0:1=hiz"));
+    assert!(leds_txt.contains("gpiochip0:1=high@18"));
+    assert!(leds_txt.contains("preset = standard"));
+    assert!(leds_txt.contains("window = power"));
+    assert!(leds_txt.contains("channel = green"));
+    assert!(leds_txt.contains("off_state = low"));
+    assert!(leds_txt.contains("default_duty = 35"));
+    assert!(leds_txt.contains("standby_duty = 18"));
+    assert!(leds_txt.contains("[preset.cinema]"));
+    assert!(leds_txt.contains("[preset.stealth]"));
+    assert!(plan.render_runtime_env().contains("BTV_IR_POWER_ACTION=\"standby_3tap_poweroff\""));
     assert!(leds_txt.contains("[state.power_off]"));
     assert!(leds_txt.contains("[state.net_orange]"));
     assert!(leds_txt.contains("gpiochip2:8=high@5"));
@@ -316,4 +332,76 @@ net_txrx = "blink:custom_eth"
     assert_eq!(legacy_sem.net_eth_txrx, "blink:custom_eth");
     assert_eq!(legacy_sem.net_wifi_idle, "net_lime");
     assert_eq!(legacy_sem.warning, "orange");
+}
+
+#[test]
+fn resolves_led_presets_manual_overrides_and_rejects_incoherent_specs() {
+    let root = repo_root();
+    let base_cfg: UserConfig = load_toml(&root.join("btv.example.toml")).unwrap();
+    let board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
+    let profiles = load_profiles(&root.join("profiles"), &base_cfg.profiles).unwrap();
+    let state_names: std::collections::HashSet<&str> =
+        board.led_states.iter().map(|s| s.name.as_str()).collect();
+
+    // Every built-in preset must resolve cleanly and cover valid [[led_states]] on btv-e9-xt-mx5
+    for preset in LedBehaviorPreset::ALL {
+        let mut cfg = base_cfg.clone();
+        cfg.leds.preset = preset;
+        validate_all(&cfg, &board, &profiles).unwrap();
+        let resolved = cfg.leds.resolve_semantics(&board.led_semantics);
+        for (role, target) in resolved.entries() {
+            let clean = target.strip_prefix("blink:").unwrap_or(target);
+            assert!(
+                state_names.contains(clean),
+                "preset {} role {} resolved to unknown state {}",
+                preset.as_str(),
+                role,
+                clean
+            );
+        }
+    }
+
+    // Manual override in [leds.semantics] + standby_intensity_pct + [power] action
+    let mut custom = base_cfg.clone();
+    custom.leds.preset = LedBehaviorPreset::Stealth;
+    custom.leds.semantics.standby = Some("red_weak".into());
+    custom.leds.standby_intensity_pct = Some(60);
+    custom.power.button_action = IrPowerAction::StandbyToggle;
+    custom.power.triple_tap_window_ms = 1800;
+    validate_all(&custom, &board, &profiles).unwrap();
+
+    let plan = ResolvedPlan::resolve(&custom, &board, &profiles);
+    assert_eq!(plan.effective_led_semantics.online, "off");
+    assert_eq!(plan.effective_led_semantics.standby, "red_weak");
+    assert_eq!(plan.effective_led_semantics.net_eth_idle, "net_off");
+    let leds_txt = plan.render_leds_conf();
+    assert!(leds_txt.contains("preset = stealth"));
+    assert!(leds_txt.contains("standby_intensity_pct = 60"));
+    assert!(leds_txt.contains("\nstandby = red_weak\n"));
+    let env_txt = plan.render_runtime_env();
+    assert!(env_txt.contains("BTV_IR_POWER_ACTION=\"standby_toggle\""));
+    assert!(env_txt.contains("BTV_POWER_TRIPLE_TAP_WINDOW_MS=\"1800\""));
+
+    // Reject unknown manual override target
+    let mut bad_sem = custom.clone();
+    bad_sem.leds.semantics.standby = Some("nonexistent_red".into());
+    assert!(validate_all(&bad_sem, &board, &profiles).is_err());
+
+    // Reject invalid standby intensity or triple-tap window
+    let mut bad_si = custom.clone();
+    bad_si.leds.standby_intensity_pct = Some(2);
+    assert!(validate_all(&bad_si, &board, &profiles).is_err());
+
+    let mut bad_win = custom.clone();
+    bad_win.power.triple_tap_window_ms = 100;
+    assert!(validate_all(&bad_win, &board, &profiles).is_err());
+
+    // Reject incoherent off_state (active_low=false with off_state=high) or default_duty=100
+    let mut bad_board = board.clone();
+    bad_board.leds[0].off_state = Some(PinDriveState::High);
+    assert!(validate_all(&base_cfg, &bad_board, &profiles).is_err());
+
+    let mut bad_duty_board = board.clone();
+    bad_duty_board.leds[0].default_duty = Some(100);
+    assert!(validate_all(&base_cfg, &bad_duty_board, &profiles).is_err());
 }

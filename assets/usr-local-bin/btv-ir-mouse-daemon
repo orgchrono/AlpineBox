@@ -39,6 +39,8 @@ def load_runtime_env():
         "BTV_MASKROM_HOLD_SEC": "5",
         "BTV_ALLOW_DESTRUCTIVE_MASKROM": "0",
         "BTV_POWER_SCANCODES": "0x140,0x145,0x40,0x00ff40,0xfe0140,0xfb0408",
+        "BTV_IR_POWER_ACTION": "standby_3tap_poweroff",
+        "BTV_POWER_TRIPLE_TAP_WINDOW_MS": "2500",
     }
     p = "/etc/btv/runtime.env"
     if os.path.exists(p):
@@ -61,6 +63,14 @@ BTV_USER = CFG["BTV_USER"]
 SARADC_THRESHOLD = int(CFG["BTV_SARADC_THRESHOLD"])
 MASKROM_HOLD_SEC = max(3.0, float(CFG["BTV_MASKROM_HOLD_SEC"]))
 ALLOW_DESTRUCTIVE_MASKROM = CFG.get("BTV_ALLOW_DESTRUCTIVE_MASKROM", "0").strip().lower() in ("1", "true", "yes")
+IR_POWER_ACTION = CFG.get("BTV_IR_POWER_ACTION", "standby_3tap_poweroff").strip().lower()
+if IR_POWER_ACTION not in ("standby_3tap_poweroff", "standby_toggle", "poweroff"):
+    IR_POWER_ACTION = "standby_3tap_poweroff"
+try:
+    TRIPLE_TAP_WINDOW_SEC = max(0.5, min(10.0, int(CFG.get("BTV_POWER_TRIPLE_TAP_WINDOW_MS", "2500")) / 1000.0))
+except ValueError:
+    TRIPLE_TAP_WINDOW_SEC = 2.5
+POWER_STATE_FILE = "/run/btv_power_state"
 POWER_SCANCODES = set()
 for tok in CFG["BTV_POWER_SCANCODES"].split(","):
     tok = tok.strip()
@@ -176,6 +186,22 @@ def monitor_physical_update_button():
         time.sleep(0.25)
 
 
+def _is_standby_active():
+    try:
+        if os.path.exists(POWER_STATE_FILE):
+            return open(POWER_STATE_FILE, "r", encoding="utf-8").read().strip().lower() == "standby"
+    except OSError:
+        pass
+    return in_standby
+
+
+def _trigger_poweroff():
+    global in_standby
+    in_standby = True
+    subprocess.Popen(["/usr/local/bin/btv-led-ctl", "--shutdown"])
+    subprocess.Popen(["/sbin/poweroff"])
+
+
 def set_hdmi_and_leds(wake_up):
     global in_standby
     in_standby = not wake_up
@@ -199,15 +225,18 @@ def handle_power_button():
     now = time.time()
     if now - last_power_ts < 0.8:
         return
-    power_tap_count = (power_tap_count + 1) if (now - last_power_ts < 2.5) else 1
+    power_tap_count = (power_tap_count + 1) if (now - last_power_ts < TRIPLE_TAP_WINDOW_SEC) else 1
     last_power_ts = now
 
-    if power_tap_count >= 3:
-        subprocess.Popen(["/usr/local/bin/btv-led-ctl", "--standby"])
-        subprocess.Popen(["/sbin/poweroff"])
+    if IR_POWER_ACTION == "poweroff":
+        _trigger_poweroff()
         time.sleep(5)
         return
-    set_hdmi_and_leds(wake_up=in_standby)
+    if IR_POWER_ACTION == "standby_3tap_poweroff" and power_tap_count >= 3:
+        _trigger_poweroff()
+        time.sleep(5)
+        return
+    set_hdmi_and_leds(wake_up=_is_standby_active())
 
 
 def is_ir_or_board_key_device(ev_path):
@@ -260,7 +289,7 @@ def main():
                         continue
                     for offset in range(0, len(data) - EVENT_SIZE + 1, EVENT_SIZE):
                         _, _, ev_type, code, val = struct.unpack(EVENT_FORMAT, data[offset : offset + EVENT_SIZE])
-                        if ev_type == EV_MSC and code == MSC_SCAN and val in POWER_SCANCODES:
+                        if ev_type == EV_MSC and code == MSC_SCAN and (val & 0xFFFFFFFF) in POWER_SCANCODES:
                             handle_power_button()
                             continue
                         if ev_type != EV_KEY or val == 0:
