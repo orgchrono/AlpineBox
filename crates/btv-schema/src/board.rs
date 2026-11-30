@@ -176,9 +176,32 @@ pub struct LedPinDrive {
     pub state: PinDriveState,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LedGroup {
+    #[default]
+    Power,
+    Net,
+    All,
+}
+
+impl LedGroup {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Power => "power",
+            Self::Net => "net",
+            Self::All => "all",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LedStatePreset {
     pub name: String,
+    #[serde(default)]
+    pub group: LedGroup,
+    #[serde(default)]
+    pub color: String,
     #[serde(default)]
     pub description: String,
     pub pins: Vec<LedPinDrive>,

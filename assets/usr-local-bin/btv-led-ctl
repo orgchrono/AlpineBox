@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Controlador deterministico Tri-State e calibrador de LEDs para placas RK322x."""
+"""Controlador deterministico Tri-State multi-janela e calibrador de LEDs RK322x."""
 
 import configparser
 import fcntl
@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 CONF_FILE = "/etc/btv/leds.conf"
 STATE_FILE = "/run/btv_power_state"
 PID_FILE = "/run/btv-led-ctl.pid"
@@ -33,14 +33,43 @@ GPIOHANDLE_REQUEST_OUTPUT = 0x02
 GPIOLINE_FLAG_KERNEL = 0x01
 
 VALID_DRIVE_STATES = ("high", "low", "hiz")
+DRIVE_ORDER = {"high": 0, "low": 1, "hiz": 2}
 
-# Candidatos priorizados a partir dos overlays oficiais rk322x-led-conf1..8
+
+def rk_pin_name(chip, line):
+    try:
+        bank = int(str(chip).replace("/dev/gpiochip", "").replace("gpiochip", ""))
+        port = "ABCD"[(int(line) // 8) & 0x3]
+        return f"GPIO{bank}_{port}{int(line) % 8}"
+    except Exception:
+        return f"{chip}:{line}"
+
+
+# Pinos criticos de barramento do SoC RK322x (eMMC/SDMMC/UART2) protegidos mesmo se
+# o DTB ativo os deixar com (MUX UNCLAIMED). Nunca devem receber ioctl de probe/LED.
+RK322X_CRITICAL_BUS_PINS = {
+    **{("gpiochip1", line): f"sdmmc ({rk_pin_name('gpiochip1', line)})" for line in range(16, 22)},
+    ("gpiochip1", 22): "emmc_cmd (GPIO1_C6)",
+    ("gpiochip1", 23): "emmc_pwr_or_strobe (GPIO1_C7)",
+    **{
+        ("gpiochip1", line): f"emmc_bus8 D{line - 24} ({rk_pin_name('gpiochip1', line)})"
+        for line in range(24, 32)
+    },
+    ("gpiochip2", 7): "emmc_clk (GPIO2_A7)",
+    ("gpiochip1", 10): "uart2_tx (GPIO1_B2)",
+    ("gpiochip1", 11): "uart2_rx/ir (GPIO1_B3)",
+}
+
+# Candidatos priorizados a partir dos overlays oficiais rk322x-led-conf1..8 e boards SSOT
 KNOWN_RK322X_LED_PINS = [
     ("gpiochip3", 21),
     ("gpiochip1", 7),
     ("gpiochip0", 0),
     ("gpiochip0", 1),
+    ("gpiochip0", 7),
     ("gpiochip0", 8),
+    ("gpiochip0", 17),
+    ("gpiochip0", 25),
     ("gpiochip1", 2),
     ("gpiochip2", 8),
     ("gpiochip2", 9),
@@ -88,14 +117,61 @@ DEFAULT_CONF = {
 
 ROLES = ("power_ok", "power_standby", "net_link", "net_err")
 
-COLOR_CODE_MAP = {
+COLOR_ALIASES = {
     "o": "off",
+    "off": "off",
+    "apagado": "off",
     "g": "green",
+    "green": "green",
+    "verde": "green",
+    "gw": "green_weak",
+    "green_weak": "green_weak",
+    "verde_fraco": "green_weak",
     "l": "lime",
-    "w": "red_weak",
-    "r": "red_strong",
+    "lime": "lime",
+    "lima": "lime",
+    "y": "yellow",
+    "yellow": "yellow",
+    "amarelo": "yellow",
     "a": "orange",
+    "orange": "orange",
+    "laranja": "orange",
+    "w": "red_weak",
+    "vf": "red_weak",
+    "wf": "red_weak",
+    "red_weak": "red_weak",
+    "vermelho_fraco": "red_weak",
+    "r": "red_strong",
+    "red": "red_strong",
+    "red_strong": "red_strong",
+    "vermelho": "red_strong",
+    "vermelho_forte": "red_strong",
+    "b": "blue",
+    "blue": "blue",
+    "azul": "blue",
+    "k": "blink",
+    "blink": "blink",
+    "piscando": "blink",
 }
+
+RESERVED_CMD_TOKENS = {"q", "quit", "sair", "r", "repeat", "repetir", "u", "undo", "voltar", "back", "x", "all_off", "alloff", "blackout", "apagou", "tudo_apagado", "same", "igual"}
+
+_RE_CUSTOM_COLOR = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+STATE_COLOR_ORDER = [
+    "green",
+    "green_weak",
+    "lime",
+    "yellow",
+    "orange",
+    "amber",
+    "blue",
+    "red_weak",
+    "red_strong",
+    "blink",
+    "off",
+    "all_off",
+]
 
 
 def parse_bool(val, default=False):
@@ -133,6 +209,7 @@ def load_config(conf_path=CONF_FILE):
         parsed = _parse_chip_line(tok.strip())
         if parsed:
             protected.add(parsed)
+    blocked_all = protected | set(RK322X_CRITICAL_BUS_PINS.keys())
 
     leds = {}
     for role in ROLES:
@@ -140,7 +217,7 @@ def load_config(conf_path=CONF_FILE):
         if cp.has_section(sec):
             chip = cp.get(sec, "chip", fallback="").strip()
             line = cp.getint(sec, "line", fallback=-1)
-            if chip and 0 <= line < 32 and (chip, line) not in protected:
+            if chip and 0 <= line < 32 and (chip, line) not in blocked_all:
                 leds[role] = {
                     "role": role,
                     "label": cp.get(sec, "label", fallback=f"btv:{role}").strip(),
@@ -151,12 +228,22 @@ def load_config(conf_path=CONF_FILE):
                 }
 
     states = {}
+    state_meta = {}
     for sec in cp.sections():
         if not sec.startswith("state."):
             continue
         state_name = sec[6:].strip()
         if not state_name:
             continue
+        default_group = (
+            "all"
+            if state_name in ("off", "all_off")
+            else ("net" if state_name.startswith("net_") else "power")
+        )
+        group = cp.get(sec, "group", fallback=default_group).strip().lower()
+        if group not in ("power", "net", "all"):
+            group = default_group
+        color = cp.get(sec, "color", fallback=state_name).strip().lower()
         raw_state = cp.get(sec, "pins", fallback="")
         entries = []
         seen = set()
@@ -167,11 +254,12 @@ def load_config(conf_path=CONF_FILE):
             pin_part, st_part = item.split("=", 1)
             parsed = _parse_chip_line(pin_part)
             st = st_part.strip().lower()
-            if parsed and st in VALID_DRIVE_STATES and parsed not in protected and parsed not in seen:
+            if parsed and st in VALID_DRIVE_STATES and parsed not in blocked_all and parsed not in seen:
                 seen.add(parsed)
                 entries.append({"chip": parsed[0], "line": parsed[1], "state": st})
         if entries:
             states[state_name] = entries
+            state_meta[state_name] = {"group": group, "color": color}
 
     return {
         "power_mode": cp.get("global", "power_mode", fallback="green_pure").strip().lower(),
@@ -180,16 +268,8 @@ def load_config(conf_path=CONF_FILE):
         "protected": protected,
         "leds": leds,
         "states": states,
+        "state_meta": state_meta,
     }
-
-
-def rk_pin_name(chip, line):
-    try:
-        bank = int(str(chip).replace("/dev/gpiochip", "").replace("gpiochip", ""))
-        port = "ABCD"[(int(line) // 8) & 0x3]
-        return f"GPIO{bank}_{port}{int(line) % 8}"
-    except Exception:
-        return f"{chip}:{line}"
 
 
 def sysfs_led_dir(label):
@@ -248,7 +328,7 @@ class GpioClient:
     """Wrapper seguro exclusivamente via /dev/gpiochip* ioctl (high / low / hiz, zero /dev/mem)."""
 
     def __init__(self, protected_pins):
-        self.protected = set(protected_pins)
+        self.protected = set(protected_pins) | set(RK322X_CRITICAL_BUS_PINS.keys())
         self.handles = {}
         self.handle_dirs = {}
 
@@ -268,7 +348,7 @@ class GpioClient:
         state = str(state).strip().lower()
         if state not in VALID_DRIVE_STATES:
             return False
-        if (chip, line) in self.protected or line < 0 or line >= 32:
+        if (chip, line) in self.protected or (chip, line) in RK322X_CRITICAL_BUS_PINS or line < 0 or line >= 32:
             return False
 
         key = (chip, line)
@@ -368,25 +448,82 @@ def write_power_state(state):
         pass
 
 
-def _resolve_truth_table_state(cfg, mode, power_mode):
-    states = cfg.get("states", {})
-    if mode == "standby":
-        if "red_standby" in states:
-            return "red_standby"
-        if "red_strong" in states:
-            return "red_strong"
+def _state_group(cfg, state_name):
+    if not state_name:
         return None
-    if power_mode in states:
-        return power_mode
-    if power_mode == "green_pure" and "green" in states:
-        return "green"
-    if power_mode == "light_green_mix" and "lime" in states:
-        return "lime"
-    if power_mode == "red_standby" and "red_strong" in states:
-        return "red_strong"
-    if power_mode == "red_intense" and "red_strong" in states:
-        return "red_strong"
+    meta = cfg.get("state_meta", {}).get(state_name)
+    if meta and meta.get("group"):
+        return meta["group"]
+    if state_name in ("off", "all_off"):
+        return "all"
+    if state_name.startswith("net_"):
+        return "net"
+    return "power"
+
+
+def _resolve_truth_table_state(cfg, mode, power_mode):
+    return _resolve_power_state(cfg, mode, power_mode)
+
+
+def _resolve_power_state(cfg, mode, power_mode):
+    states = cfg.get("states", {})
+
+    def find_power(*cands):
+        for name in cands:
+            if name in states and _state_group(cfg, name) in ("power", "all"):
+                return name
+        return None
+
+    if mode == "standby":
+        return find_power("red_standby", "red_strong", "off")
+    direct = find_power(power_mode)
+    if direct:
+        return direct
+    if power_mode == "green_pure":
+        return find_power("green")
+    if power_mode in ("light_green_mix", "lime_mix"):
+        return find_power("lime")
+    if power_mode in ("red_standby", "red_intense"):
+        return find_power("red_strong")
+    if power_mode == "off":
+        return find_power("off", "power_off")
     return None
+
+
+def _resolve_net_state(cfg, net_mode, carrier, blink_phase):
+    states = cfg.get("states", {})
+
+    def find_net(*cands):
+        for name in cands:
+            if name in states and _state_group(cfg, name) == "net":
+                return name
+        return None
+
+    direct = find_net(net_mode)
+    if direct:
+        return direct
+
+    mode_key = (net_mode or "activity").strip().lower()
+    if mode_key == "off":
+        return find_net("net_off")
+    if mode_key in ("solid_green", "solid"):
+        return find_net("net_green" if carrier else "net_off", "net_off")
+    if mode_key == "solid_lime":
+        return find_net("net_lime", "net_green")
+    if mode_key == "solid_orange":
+        return find_net("net_orange")
+    if mode_key == "solid_red_weak":
+        return find_net("net_red_weak", "net_red_strong")
+    if mode_key in ("solid_red_strong", "solid_red"):
+        return find_net("net_red_strong", "net_red")
+    if mode_key == "activity_orange":
+        if carrier:
+            return find_net("net_orange" if blink_phase else "net_off", "net_orange")
+        return find_net("net_red_strong", "net_red", "net_orange")
+    # activity (default)
+    if carrier:
+        return find_net("net_green" if blink_phase else "net_off", "net_green")
+    return find_net("net_red_strong", "net_red", "net_orange", "net_off")
 
 
 def apply_snapshot(cfg, gpio, state_override=None, blink_phase=True, carrier=None):
@@ -396,7 +533,7 @@ def apply_snapshot(cfg, gpio, state_override=None, blink_phase=True, carrier=Non
     net_mode = cfg["net_mode"]
     pct = cfg["intensity_pct"]
 
-    state_name = _resolve_truth_table_state(cfg, mode, power_mode)
+    state_name = _resolve_power_state(cfg, mode, power_mode)
     driven_pins = set()
 
     if state_name and state_name in cfg.get("states", {}):
@@ -416,7 +553,7 @@ def apply_snapshot(cfg, gpio, state_override=None, blink_phase=True, carrier=Non
         apply_role(gpio, leds.get("power_ok"), True, pct)
         apply_role(gpio, leds.get("power_standby"), False)
 
-    if mode == "standby" or state_name == "off" or power_mode in ("red_standby", "red_intense"):
+    if mode == "standby" or _state_group(cfg, state_name) == "all" or power_mode in ("red_standby", "red_intense"):
         nl = leds.get("net_link")
         ne = leds.get("net_err")
         if nl and (nl["chip"], nl["line"]) not in driven_pins:
@@ -429,6 +566,15 @@ def apply_snapshot(cfg, gpio, state_override=None, blink_phase=True, carrier=Non
         carrier, _ = net_stats()
     iface = find_active_net_iface()
 
+    net_state_name = _resolve_net_state(cfg, net_mode, carrier, blink_phase)
+    if net_state_name and net_state_name in cfg.get("states", {}):
+        for entry in cfg["states"][net_state_name]:
+            key = (entry["chip"], entry["line"])
+            if key not in driven_pins:
+                gpio.set_state(entry["chip"], entry["line"], entry["state"])
+                driven_pins.add(key)
+        return
+
     nl = leds.get("net_link")
     ne = leds.get("net_err")
     nl_free = bool(nl) and (nl["chip"], nl["line"]) not in driven_pins
@@ -439,25 +585,30 @@ def apply_snapshot(cfg, gpio, state_override=None, blink_phase=True, carrier=Non
             apply_role(gpio, nl, False)
         if ne_free:
             apply_role(gpio, ne, False)
-    elif net_mode == "solid_red":
+    elif net_mode in ("solid_red", "solid_red_strong", "solid_red_weak"):
         if nl_free:
             apply_role(gpio, nl, False)
         if ne_free:
             apply_role(gpio, ne, True, pct)
-    elif net_mode in ("solid_green", "solid"):
+    elif net_mode == "solid_orange":
+        if nl_free:
+            apply_role(gpio, nl, True, pct)
+        if ne_free:
+            apply_role(gpio, ne, True, pct)
+    elif net_mode in ("solid_green", "solid", "solid_lime"):
         if nl_free:
             apply_role(gpio, nl, carrier, pct)
         if ne_free:
             apply_role(gpio, ne, False)
-    else:  # activity
+    else:  # activity / activity_orange
         if carrier:
             if nl_free:
-                if sysfs_led_dir(nl["label"]) and iface:
+                if sysfs_led_dir(nl["label"]) and iface and net_mode == "activity":
                     apply_role(gpio, nl, True, pct, netdev_iface=iface)
                 else:
                     apply_role(gpio, nl, blink_phase, pct)
             if ne_free:
-                apply_role(gpio, ne, False)
+                apply_role(gpio, ne, net_mode == "activity_orange" and blink_phase, pct)
         else:
             if nl_free:
                 apply_role(gpio, nl, False)
@@ -540,7 +691,7 @@ def run_daemon():
                 if cur_mtime != conf_mtime:
                     conf_mtime = cur_mtime
                     cfg = load_config()
-                    gpio.protected = set(cfg["protected"])
+                    gpio.protected = set(cfg["protected"]) | set(RK322X_CRITICAL_BUS_PINS.keys())
             except OSError:
                 pass
 
@@ -693,6 +844,7 @@ def classify_pins(protected, pinmux, debug_gpio, pinconf, lineinfo_busy=None):
     busy_ioctl = lineinfo_busy or {}
     known_order = {pin: idx for idx, pin in enumerate(KNOWN_RK322X_LED_PINS)}
     protected_list = []
+    bus_reserved = []
     mux_claimed = []
     gpio_claimed = []
     known_candidates = []
@@ -722,6 +874,16 @@ def classify_pins(protected, pinmux, debug_gpio, pinconf, lineinfo_busy=None):
                 })
                 continue
 
+            if key in RK322X_CRITICAL_BUS_PINS:
+                bus_reserved.append({
+                    "chip": chip,
+                    "line": line,
+                    "rk": rk,
+                    "reason": RK322X_CRITICAL_BUS_PINS[key],
+                    "mux_owner": pm.get("mux_owner") or "",
+                })
+                continue
+
             dg_cons = dg.get("consumer", "")
             busy_reason = None
             if dg_cons and dg_cons != "btv-led":
@@ -733,11 +895,14 @@ def classify_pins(protected, pinmux, debug_gpio, pinconf, lineinfo_busy=None):
                 gpio_claimed.append({"chip": chip, "line": line, "rk": rk, "consumer": busy_reason})
                 continue
 
+            pc_low = pc.lower()
+            has_pull_bias = ("pull up" in pc_low) or ("pull down" in pc_low)
             item = {
                 "chip": chip,
                 "line": line,
                 "rk": rk,
                 "pinconf": pc,
+                "has_pull_bias": has_pull_bias,
                 "current_consumer": dg_cons or None,
                 "current_dir": dg.get("direction"),
                 "current_level": dg.get("level"),
@@ -750,6 +915,7 @@ def classify_pins(protected, pinmux, debug_gpio, pinconf, lineinfo_busy=None):
     known_candidates.sort(key=lambda x: known_order[(x["chip"], x["line"])])
     return {
         "protected": protected_list,
+        "bus_reserved": bus_reserved,
         "mux_claimed": mux_claimed,
         "gpio_claimed": gpio_claimed,
         "known_led_candidates": known_candidates,
@@ -770,31 +936,36 @@ def run_inspect(cfg, as_json=False):
     if as_json:
         print(json.dumps(cls, indent=2))
         return
-    print(f"=== BTV LED INSPECT v{VERSION} (Poda deterministica RK3229) ===")
+    print(f"=== BTV LED INSPECT v{VERSION} (Poda deterministica RK322x + Protecao Barramento) ===")
     print(
-        f"Protegidos: {len(cls['protected'])} | Mux kernel: {len(cls['mux_claimed'])} | "
-        f"GPIO driver: {len(cls['gpio_claimed'])} | Candidatos LED conhecidos: {len(cls['known_led_candidates'])} | "
-        f"Livres extras: {len(cls['free_unclaimed'])}"
+        f"Protegidos: {len(cls['protected'])} | Bus reservado (eMMC/SD/UART): {len(cls['bus_reserved'])} | "
+        f"Mux kernel: {len(cls['mux_claimed'])} | GPIO driver: {len(cls['gpio_claimed'])} | "
+        f"Candidatos LED: {len(cls['known_led_candidates'])} | Livres extras: {len(cls['free_unclaimed'])}"
     )
     print("\n--- Candidatos prioritarios (overlays rk322x-led-conf*) ---")
     for c in cls["known_led_candidates"]:
         cur = f"{c['current_dir']} {c['current_level']}" if c["current_dir"] else "idle"
-        print(f"  {c['chip']}:{c['line']:2d} ({c['rk']}) [{cur}] | {c['pinconf']}")
-    print("\n--- Pinos GPIO ocupados por drivers/protegidos ---")
+        pull_tag = " [PULL]" if c.get("has_pull_bias") else ""
+        print(f"  {c['chip']}:{c['line']:2d} ({c['rk']}) [{cur}]{pull_tag} | {c['pinconf']}")
+    print("\n--- Pinos GPIO protegidos / barramento critico ---")
     for p in cls["protected"]:
         print(f"  [PROTEGIDO] {p['chip']}:{p['line']:2d} ({p['rk']}) {p['consumer']}")
+    for b in cls["bus_reserved"]:
+        print(f"  [BUS-SAFE]  {b['chip']}:{b['line']:2d} ({b['rk']}) {b['reason']}")
     for g in cls["gpio_claimed"]:
         print(f"  [DRIVER]    {g['chip']}:{g['line']:2d} ({g['rk']}) consumer={g['consumer']}")
 
 
-def _update_conf_power_mode(state_name, conf_path=CONF_FILE):
+def _update_conf_global(key, val, conf_path=CONF_FILE):
     cp = configparser.ConfigParser()
     if os.path.exists(conf_path):
         cp.read(conf_path, encoding="utf-8")
     if not cp.has_section("global"):
         cp.add_section("global")
-    cp.set("global", "power_mode", state_name)
-    os.makedirs(os.path.dirname(conf_path), exist_ok=True)
+    cp.set("global", key, val)
+    parent = os.path.dirname(conf_path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     with open(conf_path, "w", encoding="utf-8") as f:
         cp.write(f)
 
@@ -805,15 +976,19 @@ def apply_named_state(cfg, state_name):
         avail = ", ".join(sorted(states.keys())) or "(nenhum)"
         sys.stderr.write(f"[erro] Estado '{state_name}' nao definido em {CONF_FILE}. Disponiveis: {avail}\n")
         return 1
-    _update_conf_power_mode(state_name, CONF_FILE)
-    st = "standby" if state_name == "red_standby" else "wake"
-    write_power_state(st)
+    group = _state_group(cfg, state_name)
+    if group == "net":
+        _update_conf_global("net_mode", state_name, CONF_FILE)
+    else:
+        _update_conf_global("power_mode", state_name, CONF_FILE)
+        st = "standby" if state_name == "red_standby" else "wake"
+        write_power_state(st)
     if is_daemon_running():
         time.sleep(0.45)
     else:
         spawn_daemon_detached()
     pins_txt = ", ".join(f"{p['chip']}:{p['line']}={p['state']}" for p in states[state_name])
-    print(f"[leds] Estado '{state_name}' aplicado: {pins_txt}")
+    print(f"[leds] Estado [{group}] '{state_name}' aplicado: {pins_txt}")
     return 0
 
 
@@ -822,12 +997,12 @@ def verify_electrical(cfg):
     errors = []
     pre_gpio = parse_debug_gpio(_read_text_safe(DEBUG_GPIO_FILE))
     protected_violations = []
-    for chip, line in sorted(cfg["protected"]):
+    for chip, line in sorted(cfg["protected"] | set(RK322X_CRITICAL_BUS_PINS.keys())):
         entry = pre_gpio.get((chip, line))
         if entry and entry.get("consumer") == "btv-led":
             protected_violations.append(f"{chip}:{line}")
     if protected_violations:
-        errors.append(f"Protected pins held by btv-led: {', '.join(protected_violations)}")
+        errors.append(f"Protected/bus pins held by btv-led: {', '.join(protected_violations)}")
 
     was_daemon = is_daemon_running()
     prev_state = read_power_state()
@@ -869,7 +1044,7 @@ def verify_electrical(cfg):
                     "observed": f"{obs['direction']} {obs['level']}",
                     "ok": ok,
                 })
-            states_checked.append({"state": sname, "pins": pin_results})
+            states_checked.append({"state": sname, "group": _state_group(cfg, sname), "pins": pin_results})
     finally:
         gpio.close_all()
         write_power_state(prev_state)
@@ -886,18 +1061,30 @@ def verify_electrical(cfg):
     return 0 if report["ok"] else 1
 
 
-def run_test_cycle(cfg, delay_sec=1.5):
+def run_test_cycle(cfg, delay_sec=1.5, group_filter="all"):
     states = cfg.get("states", {})
     if not states:
         print(f"Nenhum estado [state.*] definido em {CONF_FILE}.")
         return 1
+    gf = (group_filter or "all").strip().lower()
+    selected = [
+        (sname, plist)
+        for sname, plist in states.items()
+        if gf == "all" or _state_group(cfg, sname) == gf
+    ]
+    if not selected:
+        print(f"Nenhum estado encontrado para o grupo '{gf}'.")
+        return 1
+
     was_daemon = is_daemon_running()
     prev_state = read_power_state()
     stop_other_daemons()
     gpio = GpioClient(cfg["protected"])
-    print(f"=== BTV LED TEST-CYCLE (delay={delay_sec:.1f}s) ===")
+    print(f"=== BTV LED TEST-CYCLE (group={gf}, delay={delay_sec:.1f}s) ===")
     try:
-        for sname, pin_list in states.items():
+        for sname, pin_list in selected:
+            grp = _state_group(cfg, sname)
+            clr = cfg.get("state_meta", {}).get(sname, {}).get("color", sname)
             for p in pin_list:
                 gpio.set_state(p["chip"], p["line"], p["state"])
             time.sleep(0.05)
@@ -906,7 +1093,7 @@ def run_test_cycle(cfg, delay_sec=1.5):
                 f"{p['chip']}:{p['line']}={p['state']}({cur.get((p['chip'], p['line']), {}).get('direction', '?')}:{cur.get((p['chip'], p['line']), {}).get('level', '?')})"
                 for p in pin_list
             )
-            print(f"  [{sname:10s}] {obs_str}", flush=True)
+            print(f"  [{grp:5s}] [{sname:12s}|{clr:10s}] {obs_str}", flush=True)
             time.sleep(max(0.2, delay_sec))
     finally:
         gpio.close_all()
@@ -917,59 +1104,434 @@ def run_test_cycle(cfg, delay_sec=1.5):
     return 0
 
 
+# ---------------------------------------------------------------------------
+# Engine pura de observacao multi-janela & sintese da tabela-verdade Tri-State
+# ---------------------------------------------------------------------------
+
+
+def normalize_color_token(token):
+    t = str(token).strip().lower()
+    if not t:
+        return None
+    if t in COLOR_ALIASES:
+        return COLOR_ALIASES[t]
+    if t in RESERVED_CMD_TOKENS:
+        return None
+    if _RE_CUSTOM_COLOR.match(t):
+        return t
+    return None
+
+
+def parse_led_observation(raw, baseline, default_window=None):
+    """Interpreta entrada do operador para multiplas janelas (Power / Net / All)."""
+    base_p = (baseline or {}).get("power", "unknown")
+    base_n = (baseline or {}).get("net", "unknown")
+    s = (raw or "").strip().lower()
+
+    if s in ("", ".", "0", "same", "igual"):
+        return {
+            "action": "same",
+            "power": base_p,
+            "net": base_n,
+            "all_off": False,
+            "changed": False,
+            "changed_windows": [],
+        }
+    if s in ("q", "quit", "sair"):
+        return {"action": "quit"}
+    if s in ("r", "repeat", "repetir"):
+        return {"action": "repeat"}
+    if s in ("u", "undo", "voltar", "back"):
+        return {"action": "undo"}
+    if s in ("?", "h", "help", "ajuda"):
+        return {"action": "help"}
+    if s in ("x", "all_off", "alloff", "blackout", "apagou", "tudo_apagado"):
+        changed_windows = []
+        if base_p != "off":
+            changed_windows.append("power")
+        if base_n != "off":
+            changed_windows.append("net")
+        return {
+            "action": "obs",
+            "power": "off",
+            "net": "off",
+            "all_off": True,
+            "changed": len(changed_windows) > 0,
+            "changed_windows": changed_windows,
+        }
+
+    tokens = s.replace(",", " ").split()
+    new_p = base_p
+    new_n = base_n
+    explicit_windows = set()
+    all_off = False
+
+    if len(tokens) == 1 and "=" not in tokens[0]:
+        if default_window in ("power", "net"):
+            clr = normalize_color_token(tokens[0])
+            if not clr:
+                return {
+                    "action": "invalid",
+                    "error": f"Cor/comando invalido '{tokens[0]}'. Use o/g/l/a/w/r/k, 'x', '.', 'r', 'u' ou 'q'.",
+                }
+            if default_window == "power":
+                new_p = clr
+                explicit_windows.add("power")
+            else:
+                new_n = clr
+                explicit_windows.add("net")
+        else:
+            return {
+                "action": "invalid",
+                "error": "Na fase individual especifique a janela: 'p=<cor>', 'n=<cor>', 'x' (apaga tudo) ou Enter/'.' (sem mudanca).",
+            }
+    else:
+        for tok in tokens:
+            if "=" not in tok:
+                return {
+                    "action": "invalid",
+                    "error": f"Token invalido '{tok}'. Use prefixo 'p=<cor>', 'n=<cor>' ou 'all=<cor>'.",
+                }
+            pref, val = tok.split("=", 1)
+            pref = pref.strip()
+            clr = normalize_color_token(val)
+            if not clr:
+                return {
+                    "action": "invalid",
+                    "error": f"Cor invalida '{val}' em '{tok}'. Exemplos: g, gw, l, y, a, w, r, o, b ou nome_custom.",
+                }
+            if pref in ("p", "pwr", "power"):
+                new_p = clr
+                explicit_windows.add("power")
+            elif pref in ("n", "net", "lan", "eth"):
+                new_n = clr
+                explicit_windows.add("net")
+            elif pref in ("a", "all", "ambos", "tudo"):
+                new_p = clr
+                new_n = clr
+                explicit_windows.update(("power", "net"))
+                if clr == "off":
+                    all_off = True
+            else:
+                return {
+                    "action": "invalid",
+                    "error": f"Janela desconhecida '{pref}'. Use 'p=', 'n=' ou 'all='.",
+                }
+
+    changed_windows = []
+    if "power" in explicit_windows and new_p != base_p:
+        changed_windows.append("power")
+    if "net" in explicit_windows and new_n != base_n:
+        changed_windows.append("net")
+
+    return {
+        "action": "obs",
+        "power": new_p,
+        "net": new_n,
+        "all_off": all_off or (new_p == "off" and new_n == "off" and len(explicit_windows) == 2),
+        "changed": len(changed_windows) > 0,
+        "changed_windows": changed_windows,
+    }
+
+
+def classify_pin_scopes(isolated_records):
+    """Classifica todos os pinos que alteraram algum LED em 'power', 'net' ou 'global'."""
+    scopes = {"power": [], "net": [], "global": []}
+    seen = set()
+
+    for rec in isolated_records:
+        chip = rec["chip"]
+        line = int(rec["line"])
+        key = (chip, line)
+        if key in seen:
+            continue
+
+        raw_obs = rec.get("observations", [])
+        obs_list = list(raw_obs.values()) if isinstance(raw_obs, dict) else list(raw_obs)
+        touched = set()
+        saw_all_off = False
+        for obs in obs_list:
+            if not obs:
+                continue
+            if obs.get("all_off"):
+                saw_all_off = True
+            if obs.get("changed"):
+                for w in obs.get("changed_windows", []):
+                    if w in ("power", "net"):
+                        touched.add(w)
+
+        if not touched and not saw_all_off:
+            continue
+        seen.add(key)
+
+        item = {"chip": chip, "line": line}
+        if ("power" in touched and "net" in touched) or (saw_all_off and len(touched) >= 2):
+            scopes["global"].append(item)
+        elif "power" in touched:
+            scopes["power"].append(item)
+        elif "net" in touched:
+            scopes["net"].append(item)
+        elif saw_all_off:
+            scopes["global"].append(item)
+
+    return scopes
+
+
+def _recipe_sort_key(pins):
+    hiz_count = sum(1 for p in pins if p["state"] == "hiz")
+    active_count = len(pins) - hiz_count
+    canonical_tuple = tuple(
+        sorted((p["chip"], int(p["line"]), DRIVE_ORDER.get(p["state"], 9)) for p in pins)
+    )
+    return (hiz_count, -active_count, canonical_tuple)
+
+
+def _color_sort_rank(color):
+    c = "off" if color == "all_off" else color
+    try:
+        return (0, STATE_COLOR_ORDER.index(c), c)
+    except ValueError:
+        return (1, 999, c)
+
+
+def synthesize_led_states(matrix_observations, groups=None, all_off_pins=None):
+    """Agrupa observacoes por (group, color), escolhe receita canonica limpa e gera off global."""
+    grouped = {}
+    for obs in matrix_observations:
+        grp = (obs.get("group") or "power").strip().lower()
+        clr = (obs.get("color") or "").strip().lower()
+        if not clr or clr in ("ignore", "skip"):
+            continue
+        pins = [
+            {"chip": p["chip"], "line": int(p["line"]), "state": p["state"]}
+            for p in obs.get("pins", [])
+        ]
+        if not pins:
+            continue
+        grouped.setdefault((grp, clr), []).append(pins)
+
+    synthesized = []
+    alternatives = {}
+    group_order = {"power": 0, "net": 1, "all": 2}
+
+    sorted_keys = sorted(
+        grouped.keys(),
+        key=lambda gc: (group_order.get(gc[0], 9), _color_sort_rank(gc[1])),
+    )
+
+    power_off_pins = None
+    net_off_pins = None
+    has_all_off = False
+
+    for grp, clr in sorted_keys:
+        recipes = sorted(grouped[(grp, clr)], key=_recipe_sort_key)
+        # Deduplicar receitas identicas mantendo ordem de qualidade
+        unique_recipes = []
+        seen_sigs = set()
+        for rec in recipes:
+            sig = tuple((p["chip"], p["line"], p["state"]) for p in rec)
+            if sig not in seen_sigs:
+                seen_sigs.add(sig)
+                unique_recipes.append(rec)
+
+        best = unique_recipes[0]
+        if grp == "power":
+            name = "power_off" if clr == "off" else clr
+            out_color = clr
+            desc = f"Estado '{out_color}' calibrado na janela Power"
+            if clr == "off":
+                power_off_pins = best
+        elif grp == "net":
+            name = clr if clr.startswith("net_") else f"net_{clr}"
+            out_color = clr[4:] if clr.startswith("net_") else clr
+            desc = f"Estado '{out_color}' calibrado na janela Net"
+            if out_color == "off":
+                net_off_pins = best
+        else:
+            name = "off" if clr in ("off", "all_off") else clr
+            out_color = "all_off" if clr in ("off", "all_off") else clr
+            desc = "Estado global calibrado (Power + Net)"
+            if name == "off":
+                has_all_off = True
+
+        synthesized.append({
+            "name": name,
+            "group": grp,
+            "color": out_color,
+            "description": desc,
+            "pins": best,
+        })
+        if len(unique_recipes) > 1:
+            alternatives[name] = unique_recipes[1:]
+
+    if not has_all_off:
+        merged_pins = None
+        if all_off_pins:
+            merged_pins = [
+                {"chip": p["chip"], "line": int(p["line"]), "state": p["state"]}
+                for p in all_off_pins
+            ]
+        elif power_off_pins is not None or net_off_pins is not None:
+            combined = {}
+            for src in (power_off_pins or []) + (net_off_pins or []):
+                combined[(src["chip"], int(src["line"]))] = {
+                    "chip": src["chip"],
+                    "line": int(src["line"]),
+                    "state": src["state"],
+                }
+            if combined:
+                merged_pins = list(combined.values())
+        if merged_pins:
+            synthesized.append({
+                "name": "off",
+                "group": "all",
+                "color": "all_off",
+                "description": "Apaga completamente todos os LEDs (Power e Net)",
+                "pins": merged_pins,
+            })
+
+    return synthesized, alternatives
+
+
+def _format_debugfs_state(pin_list):
+    cur = parse_debug_gpio(_read_text_safe(DEBUG_GPIO_FILE))
+    parts = []
+    for p in pin_list:
+        chip, line, st = p["chip"], p["line"], p["state"]
+        obs = cur.get((chip, line))
+        if not obs:
+            parts.append(f"{chip}:{line}={st}(?)")
+        else:
+            parts.append(f"{chip}:{line}={st}[{obs['direction']}:{obs['level']}]")
+    return " | ".join(parts)
+
+
+def _rootfs_canary_ok():
+    return os.path.exists("/bin/sh") and os.access("/bin/sh", os.R_OK)
+
+
+def _print_calibrate_help():
+    print(
+        "\nAjuda de codigos de observacao:\n"
+        "  Cores: o/off | g/green | gw/green_weak | l/lime | y/yellow | a/orange | w/red_weak | r/red_strong | b/blue | k/blink\n"
+        "  Janelas (Fase 2): p=<cor> (so Power), n=<cor> (so Net), p=<cor> n=<cor> (ambas), x (apaga tudo)\n"
+        "  Navegacao: Enter/'.' (sem mudanca) | r (reaplicar pino) | u (voltar/desfazer) | q (encerrar fase)\n"
+    )
+
+
+def _prompt_with_default(prompt_text):
+    try:
+        return input(prompt_text)
+    except EOFError:
+        return "q"
+
+
 def run_calibrate(cfg, include_all_free=False):
-    """Calibrador deterministico em 4 fases (poda -> isolamento -> tabela-verdade -> TOML)."""
+    """Calibrador deterministico Tri-State em 4 etapas (poda+bus-safe -> baseline -> isolamento -> matrizes -> TOML/JSON)."""
     was_daemon = is_daemon_running()
     prev_state = read_power_state()
     stop_other_daemons()
 
     cls = collect_live_classification(cfg)
-    candidates = [(c["chip"], c["line"]) for c in cls["known_led_candidates"]]
+    candidates = list(cls["known_led_candidates"])
     if include_all_free:
-        candidates.extend((c["chip"], c["line"]) for c in cls["free_unclaimed"])
+        candidates.extend(cls["free_unclaimed"])
 
-    print(f"=== BTV LED CALIBRATE v{VERSION} (Deterministico Tri-State) ===")
+    print(f"=== BTV LED CALIBRATE v{VERSION} (Tri-State Multi-Janela + Protecao de Barramento) ===")
     print(
-        f"Fase 0 (Poda): protegidos={len(cls['protected'])}, mux={len(cls['mux_claimed'])}, "
-        f"drivers={len(cls['gpio_claimed'])}, candidatos={len(candidates)}"
+        f"Etapa 0 (Poda): protegidos={len(cls['protected'])}, bus_safe={len(cls['bus_reserved'])}, "
+        f"mux={len(cls['mux_claimed'])}, drivers={len(cls['gpio_claimed'])}, candidatos={len(candidates)}"
     )
-    print("Legenda de cores: o=off | g=green | l=lime | w=red_weak | r=red_strong | a=orange | Enter=pular | q=sair\n")
+    print(
+        "Legenda: o=off | g=green | gw=green_weak | l=lime | a=orange | w=red_weak | r=red_strong | k=blink\n"
+        "Controles: x=apaga tudo | p=<cor> / n=<cor> | Enter/.=sem mudanca | r=repetir | u=desfazer | ?=ajuda | q=avancar\n"
+    )
+
+    print("--- Etapa 1: Estado Baseline Inicial (antes de tocar em qualquer GPIO) ---")
+    while True:
+        raw_p = _prompt_with_default("  Baseline atual janela POWER [o/g/l/a/w/r ou Enter=green]: ").strip() or "green"
+        bp = normalize_color_token(raw_p)
+        raw_n = _prompt_with_default("  Baseline atual janela NET   [o/g/a/r/k ou Enter=off]:   ").strip() or "off"
+        bn = normalize_color_token(raw_n)
+        if bp and bn:
+            baseline = {"power": bp, "net": bn}
+            break
+        print("  [aviso] Cor invalida no baseline; informe codigo valido ou nome ASCII.")
 
     gpio = GpioClient(cfg["protected"])
-    pin_effects = {}
-    truth_table = {}
+    isolated_records = []
+    matrix_observations = []
+    all_off_pins = None
 
     try:
-        print("--- Fase 1-2: Isolamento individual (hiz -> low -> high) ---")
-        for chip, line in candidates:
-            rk = rk_pin_name(chip, line)
-            obs = {}
-            quit_early = False
-            for st in ("hiz", "low", "high"):
-                if not gpio.set_state(chip, line, st):
-                    continue
-                try:
-                    ans = input(f"  {chip}:{line:2d} ({rk}) state={st:4s} -> cor [o/g/l/w/r/a/Enter/q]: ").strip().lower()
-                except EOFError:
-                    ans = "q"
-                if ans == "q":
-                    quit_early = True
-                    break
-                if ans in COLOR_CODE_MAP:
-                    obs[st] = COLOR_CODE_MAP[ans]
-            gpio.release_pin(chip, line)
-            if obs:
-                vals = set(obs.values())
-                if len(vals) > 1 or next(iter(vals)) != "off":
-                    pin_effects[(chip, line)] = obs
-            if quit_early:
+        print(f"\n--- Etapa 2: Isolamento Tri-State individual ({len(candidates)} pinos candidatos, hiz -> low -> high) ---")
+        step_seq = [(c, st) for c in candidates for st in ("hiz", "low", "high")]
+        obs_map = {}
+        idx = 0
+        last_pin = None
+
+        while idx < len(step_seq):
+            cand, st = step_seq[idx]
+            chip, line = cand["chip"], cand["line"]
+            key = (chip, line)
+            if last_pin and last_pin != key:
+                gpio.release_pin(last_pin[0], last_pin[1])
+            last_pin = key
+
+            if not gpio.set_state(chip, line, st):
+                idx += 1
+                continue
+
+            if not _rootfs_canary_ok():
+                gpio.close_all()
+                raise RuntimeError("Rootfs I/O canary falhou — parando calibracao por seguranca!")
+
+            time.sleep(0.03)
+            dbg = _format_debugfs_state([{"chip": chip, "line": line, "state": st}])
+            pull_note = " [PULL]" if cand.get("has_pull_bias") else ""
+            raw = _prompt_with_default(
+                f"  [{idx + 1}/{len(step_seq)}] {chip}:{line:2d} ({cand['rk']}){pull_note} {dbg} -> [p=/n=/x/./r/u/?/q]: "
+            )
+            parsed = parse_led_observation(raw, baseline, default_window=None)
+            act = parsed["action"]
+            if act == "help":
+                _print_calibrate_help()
+                continue
+            if act == "repeat":
+                gpio.release_pin(chip, line)
+                time.sleep(0.05)
+                continue
+            if act == "undo":
+                if idx > 0:
+                    idx -= 1
+                continue
+            if act == "invalid":
+                print(f"  [aviso] {parsed['error']}")
+                continue
+            if act == "quit":
                 break
 
-        if not pin_effects and not include_all_free and cls["free_unclaimed"]:
-            try:
-                more = input("\nNenhum pino nos overlays alterou LED. Varrer pinos UNCLAIMED extras? [y/N]: ").strip().lower()
-            except EOFError:
-                more = "n"
+            obs_map.setdefault(key, {"chip": chip, "line": line, "rk": cand["rk"], "observations": {}})
+            obs_map[key]["observations"][st] = {
+                "state": st,
+                "power": parsed["power"],
+                "net": parsed["net"],
+                "all_off": parsed["all_off"],
+                "changed": parsed["changed"],
+                "changed_windows": parsed["changed_windows"],
+            }
+            if parsed["all_off"]:
+                print("    -> registrado: APAGA TUDO (all_off)")
+            elif parsed["changed"]:
+                print(f"    -> registrado: power={parsed['power']} net={parsed['net']} ({','.join(parsed['changed_windows'])})")
+            idx += 1
+
+        gpio.close_all()
+        isolated_records = list(obs_map.values())
+        scopes = classify_pin_scopes(isolated_records)
+
+        if not any(scopes.values()) and not include_all_free and cls["free_unclaimed"]:
+            more = _prompt_with_default("\nNenhum candidato conhecido alterou os LEDs. Testar pinos livres extras (sem eMMC/SD/UART)? [y/N]: ").strip().lower()
             if more == "y":
                 gpio.close_all()
                 write_power_state(prev_state)
@@ -977,45 +1539,117 @@ def run_calibrate(cfg, include_all_free=False):
                     spawn_daemon_detached()
                 return run_calibrate(cfg, include_all_free=True)
 
-        active_pins = list(pin_effects.keys())[:3]
-        if active_pins:
-            print(f"\n--- Fase 3: Tabela-verdade combinada sobre {len(active_pins)} pinos ativos ---")
-            domains = []
-            for pin in active_pins:
-                eff = pin_effects[pin]
-                if "hiz" in eff and eff.get("hiz") not in (eff.get("low"), eff.get("high")):
-                    domains.append(("high", "low", "hiz"))
-                else:
-                    domains.append(("high", "low", "hiz"))
+        print(
+            f"\nEscopos descobertos -> Power: {len(scopes['power'])} pino(s) | "
+            f"Net: {len(scopes['net'])} pino(s) | Global: {len(scopes['global'])} pino(s)"
+        )
 
-            for combo in itertools.product(*domains):
-                desc = []
-                for (chip, line), st in zip(active_pins, combo):
-                    gpio.set_state(chip, line, st)
-                    desc.append(f"{chip}:{line}={st}")
-                try:
-                    ans = input(f"  [{' | '.join(desc)}] -> cor [o/g/l/w/r/a/Enter/q]: ").strip().lower()
-                except EOFError:
-                    ans = "q"
-                if ans == "q":
+        # Se algum pino global precisa estar em nivel nao-conflitante para liberar janelas individuais,
+        # inclui nos dominios pequenos ou testa matriz por janela primeiro.
+        for group_name in ("power", "net"):
+            group_pins = list(scopes[group_name]) + [p for p in scopes["global"] if p not in scopes[group_name]]
+            if not group_pins:
+                continue
+
+            # Evitar explosao combinatoria se usuario selecionou > 3 pinos no grupo
+            domains = []
+            for gp in group_pins:
+                domains.append(["high", "low", "hiz"])
+            combos = list(itertools.product(*domains))
+            if len(combos) > 27:
+                print(f"\n[aviso] Grupo '{group_name}' tem {len(group_pins)} pinos ({len(combos)} combinacoes); podando hiz em pinos sem efeito neutro.")
+                pruned_domains = []
+                for gp in group_pins:
+                    rec = obs_map.get((gp["chip"], gp["line"]), {}).get("observations", {})
+                    h_obs = rec.get("hiz")
+                    lo_obs = rec.get("low")
+                    hi_obs = rec.get("high")
+                    if h_obs and lo_obs and hi_obs and (
+                        (h_obs.get("power"), h_obs.get("net")) == (lo_obs.get("power"), lo_obs.get("net"))
+                        or (h_obs.get("power"), h_obs.get("net")) == (hi_obs.get("power"), hi_obs.get("net"))
+                    ):
+                        pruned_domains.append(["high", "low"])
+                    else:
+                        pruned_domains.append(["high", "low", "hiz"])
+                combos = list(itertools.product(*pruned_domains))
+
+            print(f"\n--- Etapa 3 ({group_name.upper()}): Matriz Tri-State ({len(combos)} combinacoes em {len(group_pins)} pino(s)) ---")
+            cidx = 0
+            while cidx < len(combos):
+                combo = combos[cidx]
+                pin_specs = [
+                    {"chip": p["chip"], "line": int(p["line"]), "state": st}
+                    for p, st in zip(group_pins, combo)
+                ]
+                for pspec in pin_specs:
+                    gpio.set_state(pspec["chip"], pspec["line"], pspec["state"])
+                time.sleep(0.03)
+                dbg = _format_debugfs_state(pin_specs)
+                raw = _prompt_with_default(
+                    f"  [{cidx + 1}/{len(combos)}] [{dbg}] -> cor janela {group_name.upper()} [o/g/l/a/w/r/x/./u/?/q]: "
+                )
+                # Para matriz da janela, Enter='.' pula se usuario quiser ignorar combinacao; 'o' registra off!
+                raw_s = raw.strip().lower()
+                if raw_s in ("?", "h", "help"):
+                    _print_calibrate_help()
+                    continue
+                if raw_s in ("r", "repeat"):
+                    continue
+                if raw_s in ("u", "undo"):
+                    if cidx > 0:
+                        cidx -= 1
+                    continue
+                if raw_s in ("q", "quit"):
                     break
-                if ans in COLOR_CODE_MAP:
-                    color = COLOR_CODE_MAP[ans]
-                    if color not in truth_table:
-                        truth_table[color] = [
-                            {"chip": c, "line": l, "state": st}
-                            for (c, l), st in zip(active_pins, combo)
-                        ]
+                if raw_s in ("", ".", "skip", "same"):
+                    cidx += 1
+                    continue
+
+                parsed = parse_led_observation(raw, baseline, default_window=group_name)
+                if parsed["action"] == "invalid":
+                    print(f"  [aviso] {parsed['error']}")
+                    continue
+
+                clr = parsed["power"] if group_name == "power" else parsed["net"]
+                matrix_observations.append({
+                    "group": group_name,
+                    "color": clr,
+                    "pins": pin_specs,
+                })
+                if parsed["all_off"] and all_off_pins is None:
+                    # Registra somente se este grupo cobrir todos os LEDs ativos
+                    if not scopes["net"] or not scopes["power"] or group_name == "all":
+                        all_off_pins = pin_specs
+                cidx += 1
+
+        # Etapa 3c: Verificacao explicita do estado ALL OFF ("apaga tudo")
+        prelim, _ = synthesize_led_states(matrix_observations, scopes)
+        prelim_off = next((s["pins"] for s in prelim if s["name"] == "off"), None)
+        if prelim_off:
+            print("\n--- Etapa 3c: Verificacao do estado ALL OFF (apaga tudo) ---")
+            for pspec in prelim_off:
+                gpio.set_state(pspec["chip"], pspec["line"], pspec["state"])
+            time.sleep(0.04)
+            dbg = _format_debugfs_state(prelim_off)
+            ans = _prompt_with_default(f"  [{dbg}] Todos os LEDs apagaram completamente? [Y/n]: ").strip().lower()
+            if ans in ("", "y", "yes", "s", "sim"):
+                all_off_pins = prelim_off
+                matrix_observations.append({"group": "all", "color": "all_off", "pins": prelim_off})
     finally:
         gpio.close_all()
         write_power_state(prev_state)
         if was_daemon:
             spawn_daemon_detached()
 
+    synthesized, alternatives = synthesize_led_states(matrix_observations, all_off_pins=all_off_pins)
     out_data = {
         "version": VERSION,
-        "isolated": {f"{k[0]}:{k[1]}": v for k, v in pin_effects.items()},
-        "truth_table": truth_table,
+        "baseline": baseline,
+        "isolated": {f"{r['chip']}:{r['line']}": r["observations"] for r in isolated_records},
+        "scopes": classify_pin_scopes(isolated_records),
+        "matrix_observations": matrix_observations,
+        "synthesized_states": synthesized,
+        "alternatives": alternatives,
     }
     try:
         with open(CALIBRATION_OUT, "w", encoding="utf-8") as f:
@@ -1023,75 +1657,32 @@ def run_calibrate(cfg, include_all_free=False):
     except OSError:
         pass
 
-    print("\n--- Fase 4: Bloco SSOT gerado (cole em boards/<placa>.toml) ---")
-    if truth_table:
-        for color in ("green", "lime", "orange", "red_weak", "red_strong", "off"):
-            if color not in truth_table:
-                continue
+    print("\n--- Etapa 4: Bloco SSOT sintetizado (pronto para boards/<placa>.toml ou btv leds import) ---")
+    if synthesized:
+        for st in synthesized:
             print("[[led_states]]")
-            print(f'name = "{color}"')
+            print(f'name = "{st["name"]}"')
+            print(f'group = "{st["group"]}"')
+            print(f'color = "{st["color"]}"')
+            print(f'description = "{st["description"]}"')
             print("pins = [")
-            for entry in truth_table[color]:
+            for entry in st["pins"]:
                 print(f'  {{ chip = "{entry["chip"]}", line = {entry["line"]}, state = "{entry["state"]}" }},')
             print("]\n")
-        print(f"Resultado completo salvo em {CALIBRATION_OUT}")
+        print(f"Calibracao completa salva em {CALIBRATION_OUT}")
     else:
         print("Nenhuma combinacao rotulada.")
     return 0
 
 
 def run_probe():
-    """Probe legado compativel; prefere poda deterministica de pinmux-pins."""
-    stop_other_daemons()
+    """Wrapper de compatibilidade: delega para o calibrador deterministico multi-janela."""
+    print(
+        "[aviso] O probe binario legado (po/ps/nl/ne) foi substituido pelo calibrador Tri-State\n"
+        "        multi-janela (Power/Net/All-Off) com protecao de barramento eMMC/SDMMC.\n"
+    )
     cfg = load_config()
-    cls = collect_live_classification(cfg)
-    free_lines = [(c["chip"], c["line"]) for c in cls["known_led_candidates"] + cls["free_unclaimed"]]
-    print(f"=== BTV LED PROBE v{VERSION} (GPIO ioctl seguro, poda pinmux, zero /dev/mem) ===")
-    print(f"Pinos candidatos detectados: {len(free_lines)}")
-    print("Para cada pino testado informe o papel ou [Enter] para pular, [q] para sair:")
-    print("  po = power_ok | ps = power_standby | nl = net_link | ne = net_err\n")
-
-    role_map = {"po": "power_ok", "ps": "power_standby", "nl": "net_link", "ne": "net_err"}
-    discovered = []
-    gpio = GpioClient(cfg["protected"])
-
-    try:
-        for chip, line in free_lines:
-            rk = rk_pin_name(chip, line)
-            quit_probe = False
-            for active_low in (False, True):
-                pol_txt = "LOW (active_low=true)" if active_low else "HIGH (active_low=false)"
-                if not gpio.set_line(chip, line, True, active_low=active_low):
-                    continue
-                try:
-                    ans = input(f"  {chip}:{line:2d} ({rk}) {pol_txt} -> [po/ps/nl/ne/Enter/q]: ").strip().lower()
-                except EOFError:
-                    ans = "q"
-                gpio.release_pin(chip, line)
-                if ans == "q":
-                    quit_probe = True
-                    break
-                if ans in role_map:
-                    discovered.append((role_map[ans], chip, line, active_low))
-                    break
-            if quit_probe:
-                break
-    finally:
-        gpio.close_all()
-
-    if discovered:
-        print("\n=== Cole este bloco no arquivo boards/<sua-placa>.toml ===")
-        for role, chip, line, active_low in discovered:
-            trig = "netdev" if role == "net_link" else ("default-on" if role == "power_ok" else "none")
-            print("[[leds]]")
-            print(f'role = "{role}"')
-            print(f'label = "btv:{role}"')
-            print(f'chip = "{chip}"')
-            print(f"line = {line}")
-            print(f"active_low = {'true' if active_low else 'false'}")
-            print(f'default_trigger = "{trig}"\n')
-    else:
-        print("\nNenhum LED registrado neste probe.")
+    return run_calibrate(cfg)
 
 
 def print_status(cfg):
@@ -1104,8 +1695,11 @@ def print_status(cfg):
         sys_ok = "sysfs" if sysfs_led_dir(led["label"]) else "gpio-ioctl"
         print(f"  {role:14s} -> {led['chip']}:{led['line']} ({rk_pin_name(led['chip'], led['line'])}) label={led['label']} backend={sys_ok}")
     if cfg.get("states"):
-        names = ", ".join(cfg["states"].keys())
-        print(f"  truth_table    -> {names}")
+        summary = ", ".join(
+            f"[{_state_group(cfg, sname)}] {sname}({cfg.get('state_meta', {}).get(sname, {}).get('color', sname)})"
+            for sname in cfg["states"].keys()
+        )
+        print(f"  truth_table    -> {summary}")
 
 
 def main():
@@ -1132,14 +1726,14 @@ def main():
         sys.exit(verify_electrical(cfg))
     if arg == "--test-cycle":
         delay = float(args[1]) if len(args) >= 2 else 1.5
-        sys.exit(run_test_cycle(cfg, delay_sec=delay))
+        group_filter = args[2].strip().lower() if len(args) >= 3 else "all"
+        sys.exit(run_test_cycle(cfg, delay_sec=delay, group_filter=group_filter))
     if arg == "--state" and len(args) >= 2:
         sys.exit(apply_named_state(cfg, args[1].strip()))
     if arg == "--calibrate":
         sys.exit(run_calibrate(cfg, include_all_free=("--all-free" in args[1:])))
     if arg == "--probe":
-        run_probe()
-        return
+        sys.exit(run_probe())
 
     gpio = GpioClient(cfg["protected"])
     try:

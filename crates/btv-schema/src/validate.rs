@@ -143,6 +143,23 @@ pub fn validate_all(
                 preset.name, board.id
             )));
         }
+        if preset.pins.is_empty() {
+            return Err(SchemaError::Validation(format!(
+                "LED state '{}' must declare at least one pin",
+                preset.name
+            )));
+        }
+        if !preset.color.is_empty()
+            && !preset
+                .color
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return Err(SchemaError::Validation(format!(
+                "Invalid LED state color '{}' in '{}' (use ASCII letters, digits, '_' or '-')",
+                preset.color, preset.name
+            )));
+        }
         let mut preset_pins = HashSet::new();
         for pin in &preset.pins {
             validate_gpio_pin(

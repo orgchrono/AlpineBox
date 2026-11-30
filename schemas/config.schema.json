@@ -216,7 +216,12 @@
       "type": "string",
       "enum": [
         "activity",
+        "activity_orange",
         "solid_green",
+        "solid_lime",
+        "solid_orange",
+        "solid_red_weak",
+        "solid_red_strong",
         "solid_red",
         "off"
       ]

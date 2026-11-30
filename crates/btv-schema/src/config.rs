@@ -77,7 +77,12 @@ impl PowerLedMode {
 pub enum NetLedMode {
     #[default]
     Activity,
+    ActivityOrange,
     SolidGreen,
+    SolidLime,
+    SolidOrange,
+    SolidRedWeak,
+    SolidRedStrong,
     SolidRed,
     Off,
 }
@@ -86,7 +91,12 @@ impl NetLedMode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Activity => "activity",
+            Self::ActivityOrange => "activity_orange",
             Self::SolidGreen => "solid_green",
+            Self::SolidLime => "solid_lime",
+            Self::SolidOrange => "solid_orange",
+            Self::SolidRedWeak => "solid_red_weak",
+            Self::SolidRedStrong => "solid_red_strong",
             Self::SolidRed => "solid_red",
             Self::Off => "off",
         }

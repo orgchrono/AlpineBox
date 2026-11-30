@@ -23,44 +23,59 @@ Além disso, qualquer pino com `mux_owner != (MUX UNCLAIMED)` em `/sys/kernel/de
 
 ---
 
-## 2. Física Tri-State das 5 Cores de LED (`high` / `low` / `hiz`)
+## 2. Física Tri-State Multi-Janela (`power` / `net` / `all`)
 
-Em placas RK3229 com LED bicolor ou resistor/pull-up interno (`pinconf-pins`), cada pino possui **3 estados elétricos**:
+Em placas RK3229 com LEDs bicolores ou resistores/pull-ups internos (`pinconf-pins`), o probe legado de 4 papéis binários (`po`/`ps`/`nl`/`ne`) é insuficiente porque um único par de pinos gera cores intermediárias (incluindo Hi-Z), além de estados explícitos de desligamento por janela (`power_off`, `net_off`) e de desligamento total (`off` / `all_off`).
+
+Cada pino possui **3 estados elétricos**:
 - **`high`** (`Output HIGH`): empurra nível 3.3 V.
 - **`low`** (`Output LOW`): puxa nível 0 V / drena corrente forte (4–8 mA).
-- **`hiz`** (`Input / Alta Impedância`): libera o pino para flutuar com o pull interno/externo (~pulldown/pullup fraco), deixando diodos vermelhos ($V_f \approx 1.8\text{V}$) parcialmente acesos.
+- **`hiz`** (`Input / Alta Impedância`): libera o pino para flutuar com o pull interno/externo (~pull-up/pull-down fraco), deixando diodos vermelhos ($V_f \approx 1.8\text{V}$) parcialmente acesos.
 
-Tabela-verdade base em [`boards/btv-e9-xt-mx5.toml`](../boards/btv-e9-xt-mx5.toml):
+Tabela-verdade completa multi-janela em [`boards/btv-e9-xt-mx5.toml`](../boards/btv-e9-xt-mx5.toml):
 
-| Estado (`[[led_states]]`) | Cor Visual Esperada | `gpiochip3:21` | `gpiochip0:0` |
-| :--- | :--- | :--- | :--- |
-| `green` | Verde puro | `high` | `high` |
-| `lime` | Lima (verde + vermelho fraco) | `high` | `hiz` |
-| `orange` | Laranja (verde + vermelho forte) | `high` | `low` |
-| `red_weak` | Vermelho fraco | `low` | `hiz` |
-| `red_strong` | Vermelho forte | `low` | `low` |
-| `off` | Apagado | `low` | `high` |
+| Grupo (`group`) | Estado (`name`) | Cor Visual (`color`) | `gpiochip3:21` | `gpiochip0:0` | `gpiochip2:9` | `gpiochip2:14` |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `power` | `green` | Verde puro | `high` | `high` | - | - |
+| `power` | `lime` | Lima (verde + vermelho fraco) | `high` | `hiz` | - | - |
+| `power` | `orange` | Laranja (verde + vermelho forte) | `high` | `low` | - | - |
+| `power` | `red_weak` | Vermelho fraco | `low` | `hiz` | - | - |
+| `power` | `red_strong` | Vermelho forte | `low` | `low` | - | - |
+| `power` | `power_off` | Power apagado | `low` | `high` | - | - |
+| `net` | `net_green` | Net verde puro | - | - | `high` | `low` |
+| `net` | `net_orange` | Net laranja | - | - | `high` | `high` |
+| `net` | `net_red_strong` | Net vermelho forte | - | - | `low` | `high` |
+| `net` | `net_off` | Net apagado | - | - | `low` | `low` |
+| `all` | `off` | **Apaga tudo (`all_off`)** | `low` | `high` | `low` | `low` |
+
+Além da lista `[[protected_gpios]]`, o `btv-led-ctl` aplica a guarda de barramento **`RK322X_CRITICAL_BUS_PINS`** na fronteira do `GpioClient` bloqueando linhas críticas de eMMC (`gpiochip1:22..31`, `gpiochip2:7`), SDMMC (`gpiochip1:16..21`) e UART2 (`gpiochip1:10..11`) mesmo quando o DTB ativo deixa algum pino com `(MUX UNCLAIMED)`.
 
 ---
 
 ## 3. Ferramentas Determinísticas (`btv`)
 
-### Inspecionar pinos disponíveis com poda via `pinmux-pins`
+### Inspecionar pinos disponíveis com poda via `pinmux-pins` e barramento
 ```sh
 btv leds inspect --host 192.168.100.44
 ```
 
-### Aplicar ou testar um estado da tabela-verdade
+### Aplicar ou testar estados por janela ou global
 ```sh
 btv leds state lime --host 192.168.100.44
-btv leds test-cycle --host 192.168.100.44 --delay 1.5
+btv leds state net_orange --host 192.168.100.44
+btv leds state off --host 192.168.100.44
+btv leds test-cycle --host 192.168.100.44 --delay 1.5 --group all
 ```
 
-### Calibrar interativamente a tabela-verdade completa na placa física
+### Calibrar e gravar automaticamente no SSOT (`boards/<placa>.toml`)
 ```sh
-btv leds calibrate --host 192.168.100.44
+btv leds calibrate --host 192.168.100.44 --apply-board
 ```
-Executa as 4 fases determinísticas (poda pelo kernel -> hipóteses `rk322x-led-conf*` -> isolamento `hiz`/`low`/`high` -> tabela-verdade podada sobre os pinos ativos) e imprime o bloco `[[led_states]]` pronto para colar em `boards/btv-e9-xt-mx5.toml`.
+Executa o pipeline Tri-State em 4 etapas:
+1. **Etapa 0–1 (Poda + Baseline)**: remove `protected_gpios`, `RK322X_CRITICAL_BUS_PINS` e pinos com `mux_owner`/`driver`; registra o estado inicial visual das janelas `power` e `net`.
+2. **Etapa 2 (Isolamento Tri-State individual)**: testa `hiz -> low -> high` com leitura ao vivo em `debugfs` e gramática multi-janela (`p=<cor>`, `n=<cor>`, `p=<cor> n=<cor>`, `x` para **apagar tudo**, `.` sem mudança, `r` repetir, `u` voltar).
+3. **Etapa 3 (Matrizes por janela + verificação All-Off)**: percorre as combinações Tri-State de cada janela descoberta e confirma o apagamento total (`off` / `all_off`).
+4. **Etapa 4 (Síntese e gravação no SSOT)**: salva `/tmp/btv-led-calibration.json`, sintetiza as receitas mais limpas evitando `hiz` quando há acionamento ativo equivalente e, com `--apply-board` (ou `btv leds import <arquivo.json>`), valida via `btv-schema` e grava diretamente em `boards/<placa>.toml`.
 
 ### Executar bateria automatizada E2E via SSH
 ```sh

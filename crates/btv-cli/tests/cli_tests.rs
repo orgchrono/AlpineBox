@@ -5,12 +5,14 @@ use std::path::{Path, PathBuf};
 
 use btv_cli::context::AppContext;
 use btv_cli::dtb::extract_dtbs_from_image;
+use btv_cli::leds::apply_calibration_json_to_board_toml;
 use btv_cli::ota::{
     build_ota_tar_gz, build_ota_tar_gz_with_manifest, compute_stage_manifest, diff_manifests,
     OtaOptions,
 };
 use btv_cli::stage::render_to_dir;
 use btv_cli::test_suite::build_test_runner_script;
+use btv_schema::{load_board, load_profiles, load_toml, validate_all, BoardSpec, LedGroup, UserConfig};
 use flate2::read::GzDecoder;
 use tar::Archive;
 
@@ -269,5 +271,99 @@ fn computes_manifest_diff_and_skip_packages_ota() {
     assert!(apply_sh.contains("DO_BACKUP=\"1\""));
 
     let _ = fs::remove_dir_all(&stage_a);
+}
+
+#[test]
+fn imports_calibration_json_into_board_toml_safely() {
+    let root = repo_root();
+    let cfg: UserConfig = load_toml(&root.join("btv.example.toml")).unwrap();
+    let profiles = load_profiles(&root.join("profiles"), &cfg.profiles).unwrap();
+    let orig_board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
+
+    let tmp_dir = std::env::temp_dir().join("btv_calib_import_test");
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir).unwrap();
+
+    let board_copy = tmp_dir.join("btv-e9-xt-mx5.toml");
+    fs::copy(root.join("boards/btv-e9-xt-mx5.toml"), &board_copy).unwrap();
+
+    let calib_ok = tmp_dir.join("calib_ok.json");
+    fs::write(
+        &calib_ok,
+        r#"{
+  "version": "0.6.0",
+  "synthesized_states": [
+    {
+      "name": "lime",
+      "group": "power",
+      "color": "lime",
+      "description": "Power lima",
+      "pins": [
+        { "chip": "gpiochip3", "line": 21, "state": "high" },
+        { "chip": "gpiochip0", "line": 0, "state": "hiz" }
+      ]
+    },
+    {
+      "name": "net_orange",
+      "group": "net",
+      "color": "orange",
+      "description": "Net laranja",
+      "pins": [
+        { "chip": "gpiochip2", "line": 9, "state": "high" },
+        { "chip": "gpiochip2", "line": 14, "state": "high" }
+      ]
+    },
+    {
+      "name": "off",
+      "group": "all",
+      "color": "all_off",
+      "description": "Apaga tudo",
+      "pins": [
+        { "chip": "gpiochip3", "line": 21, "state": "low" },
+        { "chip": "gpiochip0", "line": 0, "state": "high" },
+        { "chip": "gpiochip2", "line": 9, "state": "low" },
+        { "chip": "gpiochip2", "line": 14, "state": "low" }
+      ]
+    }
+  ]
+}"#,
+    )
+    .unwrap();
+
+    let written_count = apply_calibration_json_to_board_toml(&board_copy, &calib_ok, &cfg, &profiles).unwrap();
+    assert_eq!(written_count, 3);
+
+    let reloaded: BoardSpec = load_toml(&board_copy).unwrap();
+    validate_all(&cfg, &reloaded, &profiles).unwrap();
+    assert_eq!(reloaded.leds.len(), orig_board.leds.len());
+    assert_eq!(reloaded.protected_gpios.len(), orig_board.protected_gpios.len());
+    assert_eq!(reloaded.led_states[0].group, LedGroup::Power);
+    assert_eq!(reloaded.led_states[1].name, "net_orange");
+    assert_eq!(reloaded.led_states[1].group, LedGroup::Net);
+    assert_eq!(reloaded.led_states[2].group, LedGroup::All);
+    assert_eq!(reloaded.led_states[2].color, "all_off");
+
+    let before_bad = fs::read_to_string(&board_copy).unwrap();
+    let calib_bad = tmp_dir.join("calib_bad.json");
+    fs::write(
+        &calib_bad,
+        r#"{
+  "synthesized_states": [
+    {
+      "name": "bad_hdmi",
+      "group": "power",
+      "color": "red",
+      "pins": [
+        { "chip": "gpiochip2", "line": 11, "state": "low" }
+      ]
+    }
+  ]
+}"#,
+    )
+    .unwrap();
+    assert!(apply_calibration_json_to_board_toml(&board_copy, &calib_bad, &cfg, &profiles).is_err());
+    assert_eq!(fs::read_to_string(&board_copy).unwrap(), before_bad);
+
+    let _ = fs::remove_dir_all(&tmp_dir);
 }
 

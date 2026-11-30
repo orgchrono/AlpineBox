@@ -234,6 +234,14 @@
         }
       }
     },
+    "LedGroup": {
+      "type": "string",
+      "enum": [
+        "power",
+        "net",
+        "all"
+      ]
+    },
     "LedPinDrive": {
       "type": "object",
       "required": [
@@ -304,9 +312,21 @@
         "pins"
       ],
       "properties": {
+        "color": {
+          "default": "",
+          "type": "string"
+        },
         "description": {
           "default": "",
           "type": "string"
+        },
+        "group": {
+          "default": "power",
+          "allOf": [
+            {
+              "$ref": "#/definitions/LedGroup"
+            }
+          ]
         },
         "name": {
           "type": "string"

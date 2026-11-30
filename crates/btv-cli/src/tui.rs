@@ -239,11 +239,18 @@ impl TuiApp {
                     .board
                     .led_states
                     .iter()
-                    .map(|s| format!("Aplicar estado: {}", s.name))
+                    .map(|s| {
+                        let clr = if s.color.is_empty() {
+                            s.name.as_str()
+                        } else {
+                            s.color.as_str()
+                        };
+                        format!("Aplicar estado: [{}] {} ({clr})", s.group.as_str(), s.name)
+                    })
                     .collect();
-                items.push("Inspecionar pinos livres (poda pinmux-pins)".into());
+                items.push("Inspecionar pinos livres (poda pinmux + barramento)".into());
                 items.push("Executar Test-Cycle visual (1.5s)".into());
-                items.push("Calibrador Tri-State interativo (btv leds calibrate)".into());
+                items.push("Calibrador Tri-State interativo (grava no SSOT)".into());
                 items.push("Status atual dos LEDs".into());
                 items
             }
@@ -513,22 +520,37 @@ impl TuiApp {
                         1 => self.start_bg_task("btv leds test-cycle", |ctx| {
                             let out = handle_leds_capture(
                                 ctx,
-                                LedsAction::TestCycle { host: None, delay: 1.5 },
+                                LedsAction::TestCycle {
+                                    host: None,
+                                    delay: 1.5,
+                                    group: "all".into(),
+                                },
                                 true,
                             )?;
                             Ok(capture_or_fallback(out, "[OK] Test-cycle concluido"))
                         }),
                         2 => {
-                            let ctx = &mut self.ctx;
-                            suspend_and_run(term, || {
+                            let res = suspend_and_run(term, || {
                                 handle_leds_capture(
-                                    ctx,
-                                    LedsAction::Calibrate { host: None, all_free: false },
+                                    &mut self.ctx,
+                                    LedsAction::Calibrate {
+                                        host: None,
+                                        all_free: false,
+                                        apply_board: true,
+                                        out: None,
+                                    },
                                     false,
                                 )
                                 .map(|_| ())
-                            })?;
-                            self.push_log("[OK] Calibracao concluida.");
+                            });
+                            res?;
+                            if let Ok(reloaded) = AppContext::load(
+                                Some(&self.ctx.root),
+                                Some(&self.ctx.config_path),
+                            ) {
+                                self.ctx = reloaded;
+                            }
+                            self.push_log("[OK] Calibracao concluida e SSOT atualizado.");
                         }
                         _ => self.start_bg_task("btv leds status", |ctx| {
                             let out = handle_leds_capture(

@@ -10,8 +10,8 @@ use std::path::Path;
 use thiserror::Error;
 
 pub use board::{
-    BoardMemoryDefaults, BoardSpec, BootSpec, ButtonSpec, GpioPin, IrSpec, LedPinDrive, LedRole,
-    LedSpec, LedStatePreset, PinDriveState, StorageSpec, WifiSpec, XorgDriver,
+    BoardMemoryDefaults, BoardSpec, BootSpec, ButtonSpec, GpioPin, IrSpec, LedGroup, LedPinDrive,
+    LedRole, LedSpec, LedStatePreset, PinDriveState, StorageSpec, WifiSpec, XorgDriver,
 };
 pub use config::{
     AlpineSource, AudioOutput, DesktopConfig, DeviceConfig, ImageSource, ImagesManifest,

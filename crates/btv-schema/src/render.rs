@@ -187,10 +187,17 @@ BTV_POWER_SCANCODES=\"{}\"\n",
                 .iter()
                 .map(|p| format!("{}:{}={}", p.chip, p.line, p.state.as_str()))
                 .collect();
+            let color = if preset.color.is_empty() {
+                preset.name.as_str()
+            } else {
+                preset.color.as_str()
+            };
             let _ = write!(
                 out,
-                "\n[state.{}]\npins = {}\n",
+                "\n[state.{}]\ngroup = {}\ncolor = {}\npins = {}\n",
                 preset.name,
+                preset.group.as_str(),
+                color,
                 pins_spec.join(",")
             );
         }

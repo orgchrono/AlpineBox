@@ -151,6 +151,235 @@ pins = gpiochip9:1=high,gpiochip0:99=low
             client.close_all()
             self.assertEqual(client.handles, {})
 
+    def test_critical_bus_pins_reserved_and_blocked(self):
+        unclaimed_emmc_pinmux = """
+Pinmux settings per pin
+pin 50 (gpio1-18): (MUX UNCLAIMED) (GPIO UNCLAIMED)
+pin 54 (gpio1-22): (MUX UNCLAIMED) (GPIO UNCLAIMED)
+pin 56 (gpio1-24): (MUX UNCLAIMED) (GPIO UNCLAIMED)
+pin 71 (gpio2-7): (MUX UNCLAIMED) (GPIO UNCLAIMED)
+pin 73 (gpio2-9): (MUX UNCLAIMED) (GPIO UNCLAIMED)
+"""
+        pinmux = btv_led_ctl.parse_pinmux_pins(unclaimed_emmc_pinmux)
+        cls = btv_led_ctl.classify_pins(set(), pinmux, {}, {})
+        bus_keys = {(x["chip"], x["line"]) for x in cls["bus_reserved"]}
+        cand_keys = {(x["chip"], x["line"]) for x in cls["known_led_candidates"]}
+        free_keys = {(x["chip"], x["line"]) for x in cls["free_unclaimed"]}
+
+        for critical in (("gpiochip1", 18), ("gpiochip1", 22), ("gpiochip1", 24), ("gpiochip2", 7)):
+            self.assertIn(critical, bus_keys)
+            self.assertNotIn(critical, cand_keys)
+            self.assertNotIn(critical, free_keys)
+        self.assertIn(("gpiochip2", 9), cand_keys)
+
+        client = btv_led_ctl.GpioClient(set())
+        self.assertFalse(client.set_state("gpiochip1", 22, "low"))
+        self.assertFalse(client.set_state("gpiochip2", 7, "high"))
+        self.assertFalse(client.set_state("gpiochip1", 25, "hiz"))
+
+    def test_parse_led_observation_multi_window(self):
+        base = {"power": "green", "net": "green"}
+
+        same = btv_led_ctl.parse_led_observation(".", base)
+        self.assertEqual(same["action"], "same")
+        self.assertFalse(same["changed"])
+
+        blackout = btv_led_ctl.parse_led_observation("x", base)
+        self.assertEqual(blackout["action"], "obs")
+        self.assertEqual(blackout["power"], "off")
+        self.assertEqual(blackout["net"], "off")
+        self.assertTrue(blackout["all_off"])
+        self.assertTrue(blackout["changed"])
+        self.assertEqual(blackout["changed_windows"], ["power", "net"])
+
+        pwr_weak = btv_led_ctl.parse_led_observation("p=w", base)
+        self.assertEqual(pwr_weak["power"], "red_weak")
+        self.assertEqual(pwr_weak["net"], "green")
+        self.assertEqual(pwr_weak["changed_windows"], ["power"])
+
+        both = btv_led_ctl.parse_led_observation("p=l n=a", base)
+        self.assertEqual(both["power"], "lime")
+        self.assertEqual(both["net"], "orange")
+        self.assertEqual(both["changed_windows"], ["power", "net"])
+
+        custom = btv_led_ctl.parse_led_observation("p=amber_dim", base)
+        self.assertEqual(custom["power"], "amber_dim")
+
+        invalid_bare = btv_led_ctl.parse_led_observation("l", base, default_window=None)
+        self.assertEqual(invalid_bare["action"], "invalid")
+
+        net_bare = btv_led_ctl.parse_led_observation("a", {"power": "green", "net": "off"}, default_window="net")
+        self.assertEqual(net_bare["action"], "obs")
+        self.assertEqual(net_bare["net"], "orange")
+        self.assertEqual(net_bare["changed_windows"], ["net"])
+
+        for code, act in (("r", "repeat"), ("u", "undo"), ("?", "help"), ("q", "quit")):
+            self.assertEqual(btv_led_ctl.parse_led_observation(code, base)["action"], act)
+
+    def test_classify_pin_scopes_no_truncation_and_off_capture(self):
+        records = [
+            {
+                "chip": "gpiochip3",
+                "line": 21,
+                "observations": {
+                    "low": {"power": "off", "net": "off", "all_off": False, "changed": True, "changed_windows": ["power"]},
+                    "high": {"power": "green", "net": "off", "all_off": False, "changed": True, "changed_windows": ["power"]},
+                },
+            },
+            {
+                "chip": "gpiochip0",
+                "line": 0,
+                "observations": {
+                    "hiz": {"power": "lime", "net": "off", "all_off": False, "changed": True, "changed_windows": ["power"]},
+                },
+            },
+            {
+                "chip": "gpiochip0",
+                "line": 5,
+                "observations": {
+                    "low": {"power": "red_weak", "net": "off", "all_off": False, "changed": True, "changed_windows": ["power"]},
+                },
+            },
+            {
+                "chip": "gpiochip2",
+                "line": 9,
+                "observations": {
+                    "high": {"power": "green", "net": "green", "all_off": False, "changed": True, "changed_windows": ["net"]},
+                },
+            },
+            {
+                "chip": "gpiochip2",
+                "line": 14,
+                "observations": {
+                    "high": {"power": "green", "net": "orange", "all_off": False, "changed": True, "changed_windows": ["net"]},
+                },
+            },
+            {
+                "chip": "gpiochip3",
+                "line": 1,
+                "observations": {
+                    "low": {"power": "off", "net": "off", "all_off": True, "changed": True, "changed_windows": ["power", "net"]},
+                },
+            },
+        ]
+        scopes = btv_led_ctl.classify_pin_scopes(records)
+        self.assertEqual(len(scopes["power"]), 3)
+        self.assertEqual(len(scopes["net"]), 2)
+        self.assertEqual(len(scopes["global"]), 1)
+
+    def test_synthesize_led_states_and_multi_window_snapshot(self):
+        observations = [
+            {
+                "group": "power",
+                "color": "green",
+                "pins": [
+                    {"chip": "gpiochip3", "line": 21, "state": "high"},
+                    {"chip": "gpiochip0", "line": 0, "state": "hiz"},
+                ],
+            },
+            {
+                "group": "power",
+                "color": "green",
+                "pins": [
+                    {"chip": "gpiochip3", "line": 21, "state": "high"},
+                    {"chip": "gpiochip0", "line": 0, "state": "high"},
+                ],
+            },
+            {
+                "group": "power",
+                "color": "lime",
+                "pins": [
+                    {"chip": "gpiochip3", "line": 21, "state": "high"},
+                    {"chip": "gpiochip0", "line": 0, "state": "hiz"},
+                ],
+            },
+            {
+                "group": "power",
+                "color": "off",
+                "pins": [
+                    {"chip": "gpiochip3", "line": 21, "state": "low"},
+                    {"chip": "gpiochip0", "line": 0, "state": "high"},
+                ],
+            },
+            {
+                "group": "net",
+                "color": "orange",
+                "pins": [
+                    {"chip": "gpiochip2", "line": 9, "state": "high"},
+                    {"chip": "gpiochip2", "line": 14, "state": "high"},
+                ],
+            },
+            {
+                "group": "net",
+                "color": "off",
+                "pins": [
+                    {"chip": "gpiochip2", "line": 9, "state": "low"},
+                    {"chip": "gpiochip2", "line": 14, "state": "low"},
+                ],
+            },
+        ]
+        synthesized, alts = btv_led_ctl.synthesize_led_states(observations)
+        by_name = {s["name"]: s for s in synthesized}
+
+        # Prefers 0-HiZ active recipe over HiZ for green, while storing alternative
+        self.assertEqual(by_name["green"]["pins"][1]["state"], "high")
+        self.assertIn("green", alts)
+        self.assertIn("power_off", by_name)
+        self.assertEqual(by_name["power_off"]["group"], "power")
+        self.assertIn("net_orange", by_name)
+        self.assertEqual(by_name["net_orange"]["group"], "net")
+        self.assertIn("net_off", by_name)
+        self.assertIn("off", by_name)
+        self.assertEqual(by_name["off"]["group"], "all")
+        self.assertEqual(by_name["off"]["color"], "all_off")
+        self.assertEqual(len(by_name["off"]["pins"]), 4)
+
+        # Verify load_config + orthogonal apply_snapshot for power=lime + net=activity_orange
+        ini = """
+[global]
+power_mode = lime
+net_mode = activity_orange
+intensity_pct = 100
+
+[protected]
+pins = gpiochip2:11
+
+[state.lime]
+group = power
+color = lime
+pins = gpiochip3:21=high,gpiochip0:0=hiz
+
+[state.net_orange]
+group = net
+color = orange
+pins = gpiochip2:9=high,gpiochip2:14=high
+
+[state.off]
+group = all
+color = all_off
+pins = gpiochip3:21=low,gpiochip0:0=high,gpiochip2:9=low,gpiochip2:14=low
+"""
+        with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as tmp:
+            tmp.write(ini)
+            tmp_path = tmp.name
+        try:
+            cfg = btv_led_ctl.load_config(tmp_path)
+            calls = []
+            fake_gpio = types.SimpleNamespace(set_state=lambda c, l, s: calls.append((c, l, s)) or True)
+            btv_led_ctl.apply_snapshot(cfg, fake_gpio, state_override="wake", blink_phase=True, carrier=True)
+            self.assertIn(("gpiochip3", 21, "high"), calls)
+            self.assertIn(("gpiochip0", 0, "hiz"), calls)
+            self.assertIn(("gpiochip2", 9, "high"), calls)
+            self.assertIn(("gpiochip2", 14, "high"), calls)
+
+            calls_off = []
+            cfg["power_mode"] = "off"
+            fake_gpio_off = types.SimpleNamespace(set_state=lambda c, l, s: calls_off.append((c, l, s)) or True)
+            btv_led_ctl.apply_snapshot(cfg, fake_gpio_off, state_override="wake", blink_phase=True, carrier=True)
+            self.assertEqual(len(calls_off), 4)
+        finally:
+            os.unlink(tmp_path)
+
 
 if __name__ == "__main__":
     unittest.main()

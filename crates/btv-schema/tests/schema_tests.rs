@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use btv_schema::{
     export_json_schemas, load_board, load_profiles, load_toml, validate_all, BoardSpec,
-    LedPinDrive, LedRole, LedSpec, LedStatePreset, PinDriveState, ProfileSpec, ResolvedPlan,
-    SchemaError, SourcesManifest, UserConfig,
+    LedGroup, LedPinDrive, LedRole, LedSpec, LedStatePreset, PinDriveState, ProfileSpec,
+    ResolvedPlan, SchemaError, SourcesManifest, UserConfig,
 };
 
 fn repo_root() -> PathBuf {
@@ -187,6 +187,8 @@ fn validates_and_renders_led_states_truth_table() {
     // Protected pin inside led_states must be rejected (gpiochip2:11 is HDMI PHY regulator)
     board.led_states.push(LedStatePreset {
         name: "bad_hdmi".into(),
+        group: LedGroup::Power,
+        color: String::new(),
         description: String::new(),
         pins: vec![LedPinDrive {
             chip: "gpiochip2".into(),
@@ -201,6 +203,8 @@ fn validates_and_renders_led_states_truth_table() {
     board.led_states.pop();
     board.led_states.push(LedStatePreset {
         name: "dup_pin".into(),
+        group: LedGroup::Power,
+        color: String::new(),
         description: String::new(),
         pins: vec![
             LedPinDrive {
@@ -218,6 +222,18 @@ fn validates_and_renders_led_states_truth_table() {
     let err = validate_all(&cfg, &board, &profiles).unwrap_err();
     assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("Duplicate pin")));
 
+    // Empty pins inside led_states must be rejected
+    board.led_states.pop();
+    board.led_states.push(LedStatePreset {
+        name: "empty_pins".into(),
+        group: LedGroup::Power,
+        color: "green".into(),
+        description: String::new(),
+        pins: vec![],
+    });
+    let err = validate_all(&cfg, &board, &profiles).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("at least one pin")));
+
     // Duplicate state name must be rejected
     board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
     let dup = board.led_states[0].clone();
@@ -225,10 +241,17 @@ fn validates_and_renders_led_states_truth_table() {
     let err = validate_all(&cfg, &board, &profiles).unwrap_err();
     assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("Duplicate LED state name")));
 
-    // Render check with clean board
+    // Render check with clean board (multi-group: power + net + all)
     board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
     let plan = ResolvedPlan::resolve(&cfg, &board, &profiles);
     let leds_txt = plan.render_leds_conf();
     assert!(leds_txt.contains("[state.lime]"));
+    assert!(leds_txt.contains("group = power"));
     assert!(leds_txt.contains("gpiochip0:0=hiz"));
+    assert!(leds_txt.contains("[state.power_off]"));
+    assert!(leds_txt.contains("[state.net_orange]"));
+    assert!(leds_txt.contains("group = net"));
+    assert!(leds_txt.contains("[state.net_red_strong]"));
+    assert!(leds_txt.contains("[state.off]"));
+    assert!(leds_txt.contains("group = all"));
 }
