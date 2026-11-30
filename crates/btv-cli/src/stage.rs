@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use btv_schema::{load_toml, ProfileSpec};
 use walkdir::WalkDir;
 
 use crate::context::AppContext;
@@ -67,6 +69,7 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
         &rootfs.join("etc/NetworkManager/conf.d"),
     )?;
     copy_dir_flat_files(&assets.join("etc/conf.d"), &rootfs.join("etc/conf.d"))?;
+    copy_dir_flat_files(&assets.join("etc/chrony"), &rootfs.join("etc/chrony"))?;
     copy_dir_flat_files(&assets.join("etc/network"), &rootfs.join("etc/network"))?;
     copy_dir_flat_files(
         &assets.join("etc/modules-load.d"),
@@ -133,6 +136,29 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
         btv_etc.join("btv-leds-overlay.dts"),
         ctx.plan.render_leds_dts_overlay(),
     )?;
+
+    let mut profiles_catalog: BTreeMap<String, ProfileSpec> = BTreeMap::new();
+    let profiles_dir = ctx.root.join("profiles");
+    if profiles_dir.is_dir() {
+        for entry in WalkDir::new(&profiles_dir)
+            .max_depth(1)
+            .min_depth(1)
+            .sort_by_file_name()
+        {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type().is_file()
+                && path.extension().and_then(|e| e.to_str()) == Some("toml")
+            {
+                let spec: ProfileSpec = load_toml(path).with_context(|| {
+                    format!("Failed to load profile catalog entry '{}'", path.display())
+                })?;
+                profiles_catalog.insert(spec.id.clone(), spec);
+            }
+        }
+    }
+    let catalog_json = serde_json::to_string_pretty(&profiles_catalog)? + "\n";
+    fs::write(btv_etc.join("profiles.json"), catalog_json)?;
 
     fs::create_dir_all(rootfs.join("etc/modprobe.d"))?;
     fs::write(

@@ -159,6 +159,8 @@ fn builds_ota_tar_with_expected_critical_files() {
         "rootfs/etc/btv/runtime.env",
         "rootfs/etc/btv/leds.conf",
         "rootfs/etc/btv/btv-leds-overlay.dts",
+        "rootfs/etc/btv/profiles.json",
+        "rootfs/etc/chrony/chrony.conf",
         "rootfs/etc/firefox/policies/policies.json",
         "rootfs/etc/sysctl.conf",
         "rootfs/etc/init.d/btv-performance",
@@ -196,13 +198,15 @@ fn verifies_sha256_when_configured() {
 
 #[test]
 fn builds_ssh_test_runner_script_with_embedded_spec() {
-    let spec = r#"{"user":"box","hostname":"box","web_hub_port":8080,"audio_output":"HDMI","suite":"all","protected_gpios":["gpiochip2:11"],"expected_led_states":["green","lime"]}"#;
+    let spec = r#"{"user":"box","hostname":"box","web_hub_port":8080,"audio_output":"HDMI","suite":"all","protected_gpios":["gpiochip2:11"],"expected_led_states":["green","lime"],"expected_default_services":["sshd","chronyd"]}"#;
     let script = build_test_runner_script(spec);
     assert!(script.contains("BTV_TEST_REPORT_JSON:"));
     assert!(script.contains(&hex::encode(spec.as_bytes())));
     assert!(script.contains("check_electrical_readback"));
     assert!(script.contains("check_browser_launch"));
     assert!(script.contains("check_asound_default"));
+    assert!(script.contains("check_chronyd_running"));
+    assert!(script.contains("check_default_services_healthy"));
 }
 
 #[test]

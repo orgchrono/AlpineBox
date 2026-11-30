@@ -5,6 +5,7 @@ import html
 import http.server
 import os
 import secrets
+import shutil
 import subprocess
 import urllib.parse
 
@@ -106,7 +107,8 @@ def run_gui_as_user(cmd):
     env = os.environ.copy()
     env["DISPLAY"] = ":0"
     env["XAUTHORITY"] = f"/home/{BTV_USER}/.Xauthority"
-    prefix = ["su-exec", BTV_USER] if os.path.exists("/usr/bin/su-exec") or os.path.exists("/sbin/su-exec") else []
+    su_exec = shutil.which("su-exec")
+    prefix = [su_exec, BTV_USER] if su_exec else []
     subprocess.Popen(prefix + cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -218,7 +220,17 @@ setInterval(tick,1000);tick();
 </body>
 </html>"""
 
-ALLOWED_PROFILES = {"hub_sala", "jukebox", "cloud_seedbox", "produtividade_kiosk", "iot_print_cam"}
+ALLOWED_PROFILES = {
+    "hub-sala",
+    "jukebox",
+    "nas-cloud",
+    "kiosk",
+    "iot-print-cam",
+    "hub_sala",
+    "cloud_seedbox",
+    "produtividade_kiosk",
+    "iot_print_cam",
+}
 
 
 class ReusableServer(http.server.ThreadingHTTPServer):

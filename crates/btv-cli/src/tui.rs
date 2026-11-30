@@ -20,9 +20,9 @@ use ratatui::{Frame, Terminal};
 
 use crate::builder_cmd::{run_build, run_flash, BuildTarget, RunnerKind};
 use crate::context::AppContext;
-use crate::discover::discover_box;
-use crate::leds::{handle_leds, LedsAction};
-use crate::logs::capture_logs;
+use crate::discover::discover_box_with_options;
+use crate::leds::{handle_leds_capture, LedsAction};
+use crate::logs::capture_logs_with_options;
 use crate::pipeline::{
     run_pipeline_with_callback, PipelineEvent, PipelineOptions, PipelineStage, PipelineSummary,
 };
@@ -88,10 +88,9 @@ struct StageRow {
 
 enum WorkerMsg {
     PipelineEv(PipelineEvent),
-    PipelineDone(Result<PipelineSummary, String>),
-    TestDone(Result<SshTestReport, String>),
-    CtxRefreshed(Box<AppContext>, String),
-    Failed(String),
+    PipelineDone(Box<AppContext>, Result<PipelineSummary, String>),
+    TestDone(Box<AppContext>, Result<SshTestReport, String>),
+    BgDone(Box<AppContext>, Result<Vec<String>, String>),
 }
 
 struct TermGuard;
@@ -310,18 +309,8 @@ impl TuiApp {
             let res = run_pipeline_with_callback(&mut ctx_clone, &opts, |ev| {
                 let _ = tx.send(WorkerMsg::PipelineEv(ev));
             });
-            match res {
-                Ok(summary) => {
-                    let _ = tx.send(WorkerMsg::CtxRefreshed(
-                        Box::new(ctx_clone),
-                        "Pipeline finalizada".into(),
-                    ));
-                    let _ = tx.send(WorkerMsg::PipelineDone(Ok(summary)));
-                }
-                Err(e) => {
-                    let _ = tx.send(WorkerMsg::PipelineDone(Err(format!("{e:#}"))));
-                }
-            }
+            let mapped = res.map_err(|e| format!("{e:#}"));
+            let _ = tx.send(WorkerMsg::PipelineDone(Box::new(ctx_clone), mapped));
         });
     }
 
@@ -336,25 +325,15 @@ impl TuiApp {
         self.rx = Some(rx);
         self.push_log(format!(">>> Executando testes SSH ({})...", suite.as_str()));
         thread::spawn(move || {
-            let res = run_ssh_tests_with_options(&mut ctx_clone, None, suite, false, None, true);
-            match res {
-                Ok(rep) => {
-                    let _ = tx.send(WorkerMsg::CtxRefreshed(
-                        Box::new(ctx_clone),
-                        format!("Testes: {} PASS, {} FAIL", rep.passed, rep.failed),
-                    ));
-                    let _ = tx.send(WorkerMsg::TestDone(Ok(rep)));
-                }
-                Err(e) => {
-                    let _ = tx.send(WorkerMsg::TestDone(Err(format!("{e:#}"))));
-                }
-            }
+            let res = run_ssh_tests_with_options(&mut ctx_clone, None, suite, false, None, true)
+                .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(WorkerMsg::TestDone(Box::new(ctx_clone), res));
         });
     }
 
     fn start_bg_task<F>(&mut self, label: &str, f: F)
     where
-        F: FnOnce(&mut AppContext) -> Result<String> + Send + 'static,
+        F: FnOnce(&mut AppContext) -> Result<Vec<String>> + Send + 'static,
     {
         if self.busy {
             return;
@@ -365,13 +344,9 @@ impl TuiApp {
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
         self.push_log(format!(">>> Executando {label}..."));
-        thread::spawn(move || match f(&mut ctx_clone) {
-            Ok(msg) => {
-                let _ = tx.send(WorkerMsg::CtxRefreshed(Box::new(ctx_clone), msg));
-            }
-            Err(e) => {
-                let _ = tx.send(WorkerMsg::Failed(format!("{e:#}")));
-            }
+        thread::spawn(move || {
+            let res = f(&mut ctx_clone).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(WorkerMsg::BgDone(Box::new(ctx_clone), res));
         });
     }
 
@@ -416,21 +391,25 @@ impl TuiApp {
                         }
                     }
                 },
-                WorkerMsg::PipelineDone(Ok(summary)) => {
+                WorkerMsg::PipelineDone(new_ctx, Ok(summary)) => {
+                    self.ctx = *new_ctx;
                     if let Some(rep) = summary.report {
                         self.last_report = Some(rep);
                     }
+                    self.push_log("[OK] Pipeline finalizada");
                     self.busy = false;
                     self.busy_label.clear();
                     clear_rx = true;
                 }
-                WorkerMsg::PipelineDone(Err(e)) => {
+                WorkerMsg::PipelineDone(new_ctx, Err(e)) => {
+                    self.ctx = *new_ctx;
                     self.push_log(format!("[ERRO] Pipeline: {e}"));
                     self.busy = false;
                     self.busy_label.clear();
                     clear_rx = true;
                 }
-                WorkerMsg::TestDone(Ok(rep)) => {
+                WorkerMsg::TestDone(new_ctx, Ok(rep)) => {
+                    self.ctx = *new_ctx;
                     for c in &rep.checks {
                         let tag = if c.passed { "PASS" } else { "FAIL" };
                         self.push_log(format!(
@@ -438,27 +417,35 @@ impl TuiApp {
                             c.suite, c.name, c.duration_ms, c.detail
                         ));
                     }
+                    self.push_log(format!(
+                        "[OK] Testes: {} PASS, {} FAIL",
+                        rep.passed, rep.failed
+                    ));
                     self.last_report = Some(rep);
                     self.busy = false;
                     self.busy_label.clear();
                     clear_rx = true;
                 }
-                WorkerMsg::TestDone(Err(e)) => {
+                WorkerMsg::TestDone(new_ctx, Err(e)) => {
+                    self.ctx = *new_ctx;
                     self.push_log(format!("[ERRO] Teste: {e}"));
                     self.busy = false;
                     self.busy_label.clear();
                     clear_rx = true;
                 }
-                WorkerMsg::CtxRefreshed(new_ctx, msg) => {
+                WorkerMsg::BgDone(new_ctx, Ok(lines)) => {
                     self.ctx = *new_ctx;
-                    self.push_log(format!("[OK] {msg}"));
-                    if !self.busy_label.starts_with("Pipeline") && !self.busy_label.starts_with("btv test") {
-                        self.busy = false;
-                        self.busy_label.clear();
-                        clear_rx = true;
+                    for line in lines {
+                        if !line.trim().is_empty() {
+                            self.push_log(line);
+                        }
                     }
+                    self.busy = false;
+                    self.busy_label.clear();
+                    clear_rx = true;
                 }
-                WorkerMsg::Failed(e) => {
+                WorkerMsg::BgDone(new_ctx, Err(e)) => {
+                    self.ctx = *new_ctx;
                     self.push_log(format!("[ERRO] {e}"));
                     self.busy = false;
                     self.busy_label.clear();
@@ -506,29 +493,50 @@ impl TuiApp {
                 if self.list_idx < state_len {
                     let name = self.ctx.board.led_states[self.list_idx].name.clone();
                     self.start_bg_task(&format!("LED state {name}"), move |ctx| {
-                        handle_leds(ctx, LedsAction::State { host: None, name: name.clone() })?;
-                        Ok(format!("LED aplicado: {name}"))
+                        let out = handle_leds_capture(
+                            ctx,
+                            LedsAction::State { host: None, name: name.clone() },
+                            true,
+                        )?;
+                        Ok(capture_or_fallback(out, format!("[OK] LED aplicado: {name}")))
                     });
                 } else {
                     match self.list_idx - state_len {
                         0 => self.start_bg_task("btv leds inspect", |ctx| {
-                            handle_leds(ctx, LedsAction::Inspect { host: None, json: false })?;
-                            Ok("Inspecao pinmux finalizada".into())
+                            let out = handle_leds_capture(
+                                ctx,
+                                LedsAction::Inspect { host: None, json: false },
+                                true,
+                            )?;
+                            Ok(capture_or_fallback(out, "[OK] Inspecao pinmux finalizada"))
                         }),
                         1 => self.start_bg_task("btv leds test-cycle", |ctx| {
-                            handle_leds(ctx, LedsAction::TestCycle { host: None, delay: 1.5 })?;
-                            Ok("Test-cycle concluido".into())
+                            let out = handle_leds_capture(
+                                ctx,
+                                LedsAction::TestCycle { host: None, delay: 1.5 },
+                                true,
+                            )?;
+                            Ok(capture_or_fallback(out, "[OK] Test-cycle concluido"))
                         }),
                         2 => {
                             let ctx = &mut self.ctx;
                             suspend_and_run(term, || {
-                                handle_leds(ctx, LedsAction::Calibrate { host: None, all_free: false })
+                                handle_leds_capture(
+                                    ctx,
+                                    LedsAction::Calibrate { host: None, all_free: false },
+                                    false,
+                                )
+                                .map(|_| ())
                             })?;
                             self.push_log("[OK] Calibracao concluida.");
                         }
                         _ => self.start_bg_task("btv leds status", |ctx| {
-                            handle_leds(ctx, LedsAction::Status { host: None })?;
-                            Ok("Status dos LEDs consultado".into())
+                            let out = handle_leds_capture(
+                                ctx,
+                                LedsAction::Status { host: None },
+                                true,
+                            )?;
+                            Ok(capture_or_fallback(out, "[OK] Status dos LEDs consultado"))
                         }),
                     }
                 }
@@ -563,15 +571,16 @@ impl TuiApp {
             },
             TabKind::Tools if !toggle_only => match self.list_idx {
                 0 => self.start_bg_task("Discover SSH", |ctx| {
-                    let found = discover_box(ctx, None)?;
-                    Ok(match found {
-                        Some(ip) => format!("Box encontrada em {ip}"),
-                        None => "Nenhuma Box encontrada na sub-rede".into(),
-                    })
+                    let (found, mut lines) = discover_box_with_options(ctx, None, true)?;
+                    lines.push(match found {
+                        Some(ip) => format!("[OK] Box encontrada em {ip}"),
+                        None => "[aviso] Nenhuma Box encontrada na sub-rede".into(),
+                    });
+                    Ok(lines)
                 }),
                 1 => self.start_bg_task("Capturar logs", |ctx| {
-                    let p = capture_logs(ctx, None, None)?;
-                    Ok(format!("Diagnostico salvo em {}", p.display()))
+                    let (_p, lines) = capture_logs_with_options(ctx, None, None, true)?;
+                    Ok(lines)
                 }),
                 2 => {
                     let ip = resolve_ssh_target(
@@ -601,6 +610,20 @@ impl TuiApp {
             _ => {}
         }
         Ok(())
+    }
+}
+
+fn capture_or_fallback(out: String, fallback: impl Into<String>) -> Vec<String> {
+    let lines: Vec<String> = out
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty())
+        .map(str::to_string)
+        .collect();
+    if lines.is_empty() {
+        vec![fallback.into()]
+    } else {
+        lines
     }
 }
 

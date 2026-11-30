@@ -234,7 +234,7 @@ pub fn extract_dtbs_from_image(
     let report_path = out_dir.join("dtb_electronics_report.txt");
     let mut rep = String::new();
     let _ = writeln!(rep, "============================================================");
-    let _ = writeln!(rep, " AlpineBTV Native FDT Extractor Report");
+    let _ = writeln!(rep, " AlpineBox Native FDT Extractor Report");
     let _ = writeln!(rep, " Image: {}", img_path.display());
     let _ = writeln!(rep, " Found DTBs: {}", extracted.len());
     let _ = writeln!(rep, "============================================================");

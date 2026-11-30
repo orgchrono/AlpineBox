@@ -42,6 +42,7 @@ saradc_threshold = 120
 short_press_action = "restart_desktop"
 long_press_action = "enter_usb_loader"
 maskrom_hold_sec = 5
+allow_destructive_maskrom = false
 
 [ir]
 keymap = "btv_e9.toml"
@@ -65,6 +66,11 @@ reason = "mmc cd-gpios"
 
 [[protected_gpios]]
 chip = "gpiochip2"
+line = 11
+reason = "vdd-hdmi-phy-regulator (HDMI PHY Power, active-low)"
+
+[[protected_gpios]]
+chip = "gpiochip2"
 line = 26
 reason = "sdio-pwrseq reset-gpios"
 
@@ -77,6 +83,11 @@ reason = "vcc-host-regulator (USB 5V)"
 chip = "gpiochip3"
 line = 22
 reason = "vcc-otg-regulator (USB OTG 5V)"
+
+[[protected_gpios]]
+chip = "gpiochip3"
+line = 25
+reason = "reset-key (Physical Recovery Button)"
 
 [[leds]]
 role = "power_ok"

@@ -7,7 +7,7 @@ use chrono::Utc;
 use clap::ValueEnum;
 
 use crate::context::AppContext;
-use crate::discover::discover_box;
+use crate::discover::discover_box_with_options;
 use crate::ota::{
     compute_stage_manifest, create_remote_snapshot, diff_manifests, fetch_remote_manifest,
     rollback_remote_backup, run_ota_with_options, ManifestDiff, OtaOptions,
@@ -142,9 +142,14 @@ where
             bail!("{msg}");
         }
         if opts.host.as_deref().map(str::trim).unwrap_or("").is_empty()
-            && let Ok(Some(found)) = discover_box(ctx, None)
+            && let Ok((found_opt, disc_logs)) = discover_box_with_options(ctx, None, true)
         {
-            host = found;
+            for line in disc_logs {
+                on_event(PipelineEvent::StageLog(stage, line));
+            }
+            if let Some(found) = found_opt {
+                host = found;
+            }
         }
         let ping = run_ssh_command(&host, &ctx.config.device, "echo BTV_SSH_OK");
         let ssh_ok = matches!(&ping, Ok(o) if o.status.success() && String::from_utf8_lossy(&o.stdout).contains("BTV_SSH_OK"));

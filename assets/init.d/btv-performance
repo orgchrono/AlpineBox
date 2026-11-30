@@ -34,14 +34,20 @@ start() {
     if ! grep -qE '^nameserver[[:space:]]+[0-9]+\.' /etc/resolv.conf 2>/dev/null; then
         printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" > /etc/resolv.conf 2>/dev/null || true
     fi
+    NM_MANAGED=0
+    if [ -e /etc/runlevels/default/networkmanager ] || pidof NetworkManager >/dev/null 2>&1; then
+        NM_MANAGED=1
+    fi
     for nic_path in /sys/class/net/end* /sys/class/net/eth* /sys/class/net/en*; do
         [ ! -e "$nic_path" ] && continue
         nic=$(basename "$nic_path")
         ip link set "$nic" up 2>/dev/null || true
-        if command -v dhcpcd >/dev/null 2>&1; then
-            dhcpcd -h "$BTV_HOST" -b "$nic" >/dev/null 2>&1 || true
-        elif command -v udhcpc >/dev/null 2>&1; then
-            udhcpc -i "$nic" -x "hostname:$BTV_HOST" -b >/dev/null 2>&1 || true
+        if [ "$NM_MANAGED" -eq 0 ]; then
+            if command -v dhcpcd >/dev/null 2>&1; then
+                dhcpcd -h "$BTV_HOST" -b "$nic" >/dev/null 2>&1 || true
+            elif command -v udhcpc >/dev/null 2>&1; then
+                udhcpc -i "$nic" -x "hostname:$BTV_HOST" -b >/dev/null 2>&1 || true
+            fi
         fi
     done
 
@@ -101,7 +107,7 @@ start() {
         amixer sset 'Master' 90% unmute >/dev/null 2>&1 || true
         amixer sset 'PCM' 90% unmute >/dev/null 2>&1 || true
     fi
-    ( sleep 5; ntpd -d -q -n -p pool.ntp.org 2>/dev/null || chronyc makestep 2>/dev/null || true ) &
+    ( sleep 5; chronyc makestep >/dev/null 2>&1 || ntpd -d -q -n -p pool.ntp.org >/dev/null 2>&1 || true ) &
     eend 0
 }
 

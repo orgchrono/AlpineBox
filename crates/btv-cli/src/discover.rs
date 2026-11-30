@@ -84,15 +84,36 @@ fn resolve_hostname_candidates(ctx: &AppContext) -> Vec<String> {
     cands
 }
 
-pub fn discover_box(ctx: &mut AppContext, subnet_override: Option<&str>) -> Result<Option<String>> {
-    println!("[sherlock] Verificando hostname/mDNS e ultimo IP conhecido...");
+fn emit_log(logs: &mut Vec<String>, quiet: bool, line: impl Into<String>) {
+    let s = line.into();
+    if !quiet {
+        println!("{s}");
+    }
+    logs.push(s);
+}
+
+pub fn discover_box_with_options(
+    ctx: &mut AppContext,
+    subnet_override: Option<&str>,
+    quiet: bool,
+) -> Result<(Option<String>, Vec<String>)> {
+    let mut logs = Vec::new();
+    emit_log(
+        &mut logs,
+        quiet,
+        "[sherlock] Verificando hostname/mDNS e ultimo IP conhecido...",
+    );
     for cand in resolve_hostname_candidates(ctx) {
         if verify_box_signature(ctx, &cand) {
-            println!("[sherlock] Box autenticada via SSH em {cand}");
+            emit_log(
+                &mut logs,
+                quiet,
+                format!("[sherlock] Box autenticada via SSH em {cand}"),
+            );
             ctx.state.last_discovered_ip = cand.clone();
             ctx.state.last_board = ctx.board.id.clone();
             ctx.save_state()?;
-            return Ok(Some(cand));
+            return Ok((Some(cand), logs));
         }
     }
 
@@ -115,7 +136,11 @@ pub fn discover_box(ctx: &mut AppContext, subnet_override: Option<&str>) -> Resu
         (192, 168, 1, 0)
     };
 
-    println!("[sherlock] Varrendo sub-rede {a}.{b}.{c}.1..254 na porta 22...");
+    emit_log(
+        &mut logs,
+        quiet,
+        format!("[sherlock] Varrendo sub-rede {a}.{b}.{c}.1..254 na porta 22..."),
+    );
     let targets: Vec<Ipv4Addr> = (1..=254u8)
         .filter(|&d| d != local_last)
         .map(|d| Ipv4Addr::new(a, b, c, d))
@@ -145,21 +170,37 @@ pub fn discover_box(ctx: &mut AppContext, subnet_override: Option<&str>) -> Resu
 
     for ip in &open_ips {
         if verify_box_signature(ctx, ip) {
-            println!("[sherlock] Box autenticada via SSH em {ip}");
+            emit_log(
+                &mut logs,
+                quiet,
+                format!("[sherlock] Box autenticada via SSH em {ip}"),
+            );
             ctx.state.last_discovered_ip = ip.clone();
             ctx.state.last_board = ctx.board.id.clone();
             ctx.save_state()?;
-            return Ok(Some(ip.clone()));
+            return Ok((Some(ip.clone()), logs));
         }
     }
 
     if !open_ips.is_empty() {
-        println!(
-            "[sherlock] Hosts com SSH aberto na rede (sem assinatura validada): {}",
-            open_ips.join(", ")
+        emit_log(
+            &mut logs,
+            quiet,
+            format!(
+                "[sherlock] Hosts com SSH aberto na rede (sem assinatura validada): {}",
+                open_ips.join(", ")
+            ),
         );
     } else {
-        println!("[sherlock] Nenhum dispositivo respondeu na porta 22 em {a}.{b}.{c}.0/24.");
+        emit_log(
+            &mut logs,
+            quiet,
+            format!("[sherlock] Nenhum dispositivo respondeu na porta 22 em {a}.{b}.{c}.0/24."),
+        );
     }
-    Ok(None)
+    Ok((None, logs))
+}
+
+pub fn discover_box(ctx: &mut AppContext, subnet_override: Option<&str>) -> Result<Option<String>> {
+    discover_box_with_options(ctx, subnet_override, false).map(|(ip, _)| ip)
 }

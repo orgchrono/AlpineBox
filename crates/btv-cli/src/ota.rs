@@ -14,7 +14,7 @@ use tar::{Builder, Header};
 use walkdir::WalkDir;
 
 use crate::context::AppContext;
-use crate::discover::discover_box;
+use crate::discover::discover_box_with_options;
 use crate::ssh::{resolve_ssh_target, run_ssh_command, stream_bytes_ssh};
 use crate::stage::render_to_dir;
 
@@ -199,7 +199,7 @@ if [ "$DO_BACKUP" -eq 1 ]; then
     mkdir -p /var/backups/btv
     BACKUP_PATH="/var/backups/btv/pre_$(date -u +%Y%m%d_%H%M%S 2>/dev/null || echo 0).tar.gz"
     ITEMS=""
-    for p in etc/btv etc/X11 etc/asound.conf etc/sysctl.conf etc/init.d/btv-performance etc/init.d/btv-ir-remote \
+    for p in etc/btv etc/X11 etc/chrony etc/NetworkManager/conf.d etc/asound.conf etc/sysctl.conf etc/init.d/btv-performance etc/init.d/btv-ir-remote \
              usr/local/bin/btv-autologin usr/local/bin/btv-start-desktop usr/local/bin/btv-open-url \
              usr/local/bin/btv-hdmi-init usr/local/bin/btv-led-ctl usr/local/bin/btv-web-hub \
              usr/local/bin/btv-ir-mouse-daemon usr/local/bin/btv-theme-switcher \
@@ -222,7 +222,7 @@ start-stop-daemon --stop --pidfile /run/btv-led-ctl.pid 2>/dev/null || true
 start-stop-daemon --stop --pidfile /run/btv-web-hub.pid 2>/dev/null || true
 
 echo ">>> [1/6] Instalando binarios e scripts em /usr/local/bin..."
-mkdir -p /usr/local/bin /etc/btv /etc/init.d /etc/conf.d /etc/X11/xorg.conf.d /etc/firefox/policies /etc/rc_keymaps /etc/modprobe.d /etc/modules-load.d /etc/udev/rules.d /etc/NetworkManager/conf.d /etc/sudoers.d
+mkdir -p /usr/local/bin /etc/btv /etc/init.d /etc/conf.d /etc/X11/xorg.conf.d /etc/firefox/policies /etc/rc_keymaps /etc/modprobe.d /etc/modules-load.d /etc/udev/rules.d /etc/NetworkManager/conf.d /etc/chrony /var/lib/chrony /var/lib/misc /etc/dnsmasq.d /etc/sudoers.d
 cp -rf "$STAGE/usr/local/bin/." /usr/local/bin/ 2>/dev/null || true
 chown root:root /usr/local/bin/btv-* 2>/dev/null || true
 chmod 755 /usr/local/bin/btv-* 2>/dev/null || true
@@ -242,18 +242,20 @@ cp -rf "$STAGE/etc/modprobe.d/." /etc/modprobe.d/ 2>/dev/null || true
 cp -rf "$STAGE/etc/modules-load.d/." /etc/modules-load.d/ 2>/dev/null || true
 cp -rf "$STAGE/etc/udev/." /etc/udev/ 2>/dev/null || true
 cp -rf "$STAGE/etc/NetworkManager/." /etc/NetworkManager/ 2>/dev/null || true
+rm -f /etc/NetworkManager/conf.d/10-btv-wifi-dhcp.conf 2>/dev/null || true
+cp -rf "$STAGE/etc/chrony/." /etc/chrony/ 2>/dev/null || true
 cp -rf "$STAGE/etc/conf.d/." /etc/conf.d/ 2>/dev/null || true
 cp -rf "$STAGE/etc/sysctl.conf" /etc/sysctl.conf 2>/dev/null || true
 [ -f "$STAGE/etc/asound.conf" ] && cp -f "$STAGE/etc/asound.conf" /etc/asound.conf 2>/dev/null || true
 [ -d "$STAGE/usr/share/pixmaps" ] && cp -rf "$STAGE/usr/share/pixmaps/." /usr/share/pixmaps/ 2>/dev/null || true
 [ -d "$STAGE/usr/share/applications" ] && cp -rf "$STAGE/usr/share/applications/." /usr/share/applications/ 2>/dev/null || true
 
-chown -R root:root /etc/btv /etc/X11 /etc/firefox 2>/dev/null || true
-chown root:root /etc/asound.conf /etc/sysctl.conf 2>/dev/null || true
-chmod 644 /etc/btv/leds.conf /etc/btv/runtime.env /etc/btv/btv-leds-overlay.dts /etc/btv/manifest.json /etc/asound.conf /etc/sysctl.conf 2>/dev/null || true
+chown -R root:root /etc/btv /etc/X11 /etc/firefox /etc/chrony 2>/dev/null || true
+chown root:root /etc/asound.conf /etc/sysctl.conf /etc/NetworkManager/conf.d/10-btv-wifi.conf 2>/dev/null || true
+chmod 644 /etc/btv/leds.conf /etc/btv/runtime.env /etc/btv/btv-leds-overlay.dts /etc/btv/manifest.json /etc/btv/profiles.json /etc/chrony/chrony.conf /etc/NetworkManager/conf.d/10-btv-wifi.conf /etc/asound.conf /etc/sysctl.conf 2>/dev/null || true
 chmod 755 /etc/X11 /etc/X11/xorg.conf.d /etc/btv /etc/btv/xinitrc /etc/firefox /etc/firefox/policies \
           /etc/init.d /etc/udev /etc/udev/rules.d /etc/rc_keymaps /etc/modprobe.d \
-          /etc/modules-load.d /etc/NetworkManager /etc/conf.d \
+          /etc/modules-load.d /etc/NetworkManager /etc/NetworkManager/conf.d /etc/chrony /etc/conf.d \
           /usr/local/bin /usr/share/pixmaps /usr/share/applications 2>/dev/null || true
 
 if ! grep -q "^$BTV_USER:" /etc/passwd 2>/dev/null; then
@@ -402,6 +404,17 @@ fi
 if [ -x /etc/init.d/btv-ir-remote ]; then
     /etc/init.d/btv-ir-remote restart 2>/dev/null || true
 fi
+if [ -x /etc/init.d/chronyd ]; then
+    rc-service chronyd restart >/dev/null 2>&1 || rc-service chronyd start >/dev/null 2>&1 || true
+fi
+for s in {svc_default}; do
+    case "$s" in
+        sshd|networkmanager|bluetooth|btv-ir-remote|chronyd) continue ;;
+    esac
+    if [ -x "/etc/init.d/$s" ] && ! rc-service "$s" status >/dev/null 2>&1; then
+        rc-service "$s" start >/dev/null 2>&1 || true
+    fi
+done
 
 if [ "$NEED_X_RESTART" -eq 1 ]; then
     echo ">>> Reiniciando sessao X11 antiga para usuario '$BTV_USER' (UID $USER_UID)..."
@@ -544,7 +557,7 @@ pub fn create_remote_snapshot(host: &str, cfg: &btv_schema::DeviceConfig) -> Res
     let snap_sh = r#"mkdir -p /var/backups/btv
 BACKUP_PATH="/var/backups/btv/pre_$(date -u +%Y%m%d_%H%M%S 2>/dev/null || echo 0).tar.gz"
 ITEMS=""
-for p in etc/btv etc/X11 etc/asound.conf etc/sysctl.conf etc/init.d/btv-performance etc/init.d/btv-ir-remote \
+for p in etc/btv etc/X11 etc/chrony etc/NetworkManager/conf.d etc/asound.conf etc/sysctl.conf etc/init.d/btv-performance etc/init.d/btv-ir-remote \
          usr/local/bin/btv-autologin usr/local/bin/btv-start-desktop usr/local/bin/btv-open-url \
          usr/local/bin/btv-hdmi-init usr/local/bin/btv-led-ctl usr/local/bin/btv-web-hub \
          usr/local/bin/btv-ir-mouse-daemon usr/local/bin/btv-theme-switcher \
@@ -645,7 +658,7 @@ pub fn run_ota_with_options(
     let target_ip = match host_opt {
         Some(h) if !h.trim().is_empty() => h.trim().to_string(),
         _ => {
-            if let Some(found) = discover_box(ctx, None)? {
+            if let (Some(found), _) = discover_box_with_options(ctx, None, quiet)? {
                 found
             } else {
                 resolve_ssh_target(None, &ctx.config.device, &ctx.state.last_discovered_ip)

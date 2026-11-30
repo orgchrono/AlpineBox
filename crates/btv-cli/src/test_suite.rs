@@ -7,7 +7,7 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::context::AppContext;
-use crate::discover::discover_box;
+use crate::discover::discover_box_with_options;
 use crate::ssh::{resolve_ssh_target, stream_bytes_ssh};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -59,6 +59,7 @@ struct RemoteTestSpec {
     suite: String,
     protected_gpios: Vec<String>,
     expected_led_states: Vec<String>,
+    expected_default_services: Vec<String>,
 }
 
 pub fn build_test_runner_script(spec_json: &str) -> String {
@@ -208,7 +209,13 @@ def check_asound_default():
 
 def check_etc_btv_ownership():
     bad = []
-    for p in ("/etc/btv/leds.conf", "/etc/btv/runtime.env", "/usr/local/bin/btv-led-ctl"):
+    for p in (
+        "/etc/btv/leds.conf",
+        "/etc/btv/runtime.env",
+        "/etc/btv/profiles.json",
+        "/etc/chrony/chrony.conf",
+        "/usr/local/bin/btv-led-ctl",
+    ):
         if not os.path.exists(p):
             bad.append(f"{{p}}:missing")
             continue
@@ -234,8 +241,22 @@ def check_eth0_no_apipa_conflict():
                 addrs.append(parts[idx + 1])
     has_lan = any(not a.startswith("169.254.") and not a.startswith("127.") for a in addrs)
     has_apipa = any(a.startswith("169.254.") for a in addrs)
-    ok = not (has_lan and has_apipa)
-    return ok, ", ".join(addrs) if addrs else "no ipv4"
+    ps_rows = get_ps_lines()
+    nm_running = any(
+        os.path.basename(args.split()[0]) == "NetworkManager"
+        for _, _, args in ps_rows
+        if args.split()
+    )
+    dhcpcd_running = any(
+        os.path.basename(args.split()[0].rstrip(":")) == "dhcpcd"
+        for _, _, args in ps_rows
+        if args.split()
+    )
+    legacy_nm = os.path.exists("/etc/NetworkManager/conf.d/10-btv-wifi-dhcp.conf")
+    ok = (not (has_lan and has_apipa)) and (not (nm_running and dhcpcd_running)) and (not legacy_nm)
+    detail = ", ".join(addrs) if addrs else "no ipv4"
+    detail += f" | nm={{nm_running}} dhcpcd={{dhcpcd_running}} legacy_nm={{legacy_nm}}"
+    return ok, detail
 
 
 def check_xwrapper_readable():
@@ -375,6 +396,42 @@ def check_hdmi_connected():
     return st == "connected", f"card0-HDMI-A-1={{st}}"
 
 
+def check_chronyd_running():
+    conf = "/etc/chrony/chrony.conf"
+    conf_ok = os.path.exists(conf) and os.path.getsize(conf) > 0
+    st = run_cmd(["rc-service", "chronyd", "status"])
+    started = st.returncode == 0 and "started" in (st.stdout + st.stderr)
+    has_proc = any(
+        os.path.basename(args.split()[0]) == "chronyd"
+        for _, _, args in get_ps_lines()
+        if args.split()
+    )
+    ok = conf_ok and started and has_proc
+    return ok, f"conf_ok={{conf_ok}} rc_started={{started}} proc={{has_proc}}"
+
+
+def check_default_services_healthy():
+    expected = SPEC.get("expected_default_services", [])
+    unhealthy = []
+    checked = []
+    skipped = []
+    for svc in expected:
+        if not os.path.exists(f"/etc/init.d/{{svc}}"):
+            skipped.append(svc)
+            continue
+        linked = os.path.exists(f"/etc/runlevels/default/{{svc}}")
+        st = run_cmd(["rc-service", svc, "status"])
+        started = st.returncode == 0 and "started" in (st.stdout + st.stderr)
+        checked.append(svc)
+        if not linked or not started:
+            unhealthy.append(f"{{svc}}(linked={{linked}},rc={{st.returncode}})")
+    ok = len(unhealthy) == 0
+    detail = f"ok={{len(checked)}} skipped={{skipped}}"
+    if unhealthy:
+        detail += " unhealthy=" + ",".join(unhealthy)
+    return ok, detail
+
+
 def check_led_daemon():
     ps_rows = get_ps_lines()
     has_proc = any("btv-led-ctl --daemon" in args for _, _, args in ps_rows)
@@ -460,6 +517,8 @@ SUITES = {{
         ("web_hub_csrf", check_web_hub_csrf),
         ("ir_daemon_running", check_ir_daemon),
         ("hdmi_connected", check_hdmi_connected),
+        ("chronyd_running", check_chronyd_running),
+        ("default_services_healthy", check_default_services_healthy),
     ],
     "leds": [
         ("led_daemon_running", check_led_daemon),
@@ -500,7 +559,8 @@ pub fn run_ssh_tests_with_options(
 ) -> Result<SshTestReport> {
     let target_ip = match host_opt {
         Some(h) if !h.trim().is_empty() => h.trim().to_string(),
-        _ => discover_box(ctx, None)?
+        _ => discover_box_with_options(ctx, None, quiet || json_out)?
+            .0
             .unwrap_or_else(|| resolve_ssh_target(None, &ctx.config.device, &ctx.state.last_discovered_ip)),
     };
 
@@ -522,6 +582,7 @@ pub fn run_ssh_tests_with_options(
             .iter()
             .map(|s| s.name.clone())
             .collect(),
+        expected_default_services: ctx.plan.openrc.default.clone(),
     };
     let spec_json = serde_json::to_string(&spec)?;
     let runner = build_test_runner_script(&spec_json).replace("\r\n", "\n");

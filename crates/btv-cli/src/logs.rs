@@ -5,18 +5,25 @@ use anyhow::{bail, Result};
 use chrono::Local;
 
 use crate::context::AppContext;
-use crate::discover::discover_box;
+use crate::discover::discover_box_with_options;
 use crate::ssh::{resolve_ssh_target, run_ssh_command};
 
-pub fn capture_logs(
+pub fn capture_logs_with_options(
     ctx: &mut AppContext,
     host_opt: Option<&str>,
     out_dir_opt: Option<&Path>,
-) -> Result<PathBuf> {
+    quiet: bool,
+) -> Result<(PathBuf, Vec<String>)> {
+    let mut logs = Vec::new();
     let target_ip = match host_opt {
         Some(h) if !h.trim().is_empty() => h.trim().to_string(),
-        _ => discover_box(ctx, None)?
-            .unwrap_or_else(|| resolve_ssh_target(None, &ctx.config.device, &ctx.state.last_discovered_ip)),
+        _ => {
+            let (found, disc_logs) = discover_box_with_options(ctx, None, quiet)?;
+            logs.extend(disc_logs);
+            found.unwrap_or_else(|| {
+                resolve_ssh_target(None, &ctx.config.device, &ctx.state.last_discovered_ip)
+            })
+        }
     };
 
     let diag_inner = r#"
@@ -49,7 +56,15 @@ dmesg 2>/dev/null || true
         format!("printf '%s\\n' '{pw}' | sudo -S sh -c '{}'", diag_inner.replace('\'', "'\\''"))
     };
 
-    println!("[logs] Coletando diagnostico de {}@{}...", ctx.config.device.user, target_ip);
+    let msg_collecting = format!(
+        "[logs] Coletando diagnostico de {}@{}...",
+        ctx.config.device.user, target_ip
+    );
+    if !quiet {
+        println!("{msg_collecting}");
+    }
+    logs.push(msg_collecting);
+
     let out = run_ssh_command(&target_ip, &ctx.config.device, &remote_cmd)?;
     if out.stdout.is_empty() && !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -63,6 +78,18 @@ dmesg 2>/dev/null || true
     let ts = Local::now().format("%Y%m%d_%H%M%S");
     let out_file = out_dir.join(format!("box_diag_{ts}.log"));
     fs::write(&out_file, &out.stdout)?;
-    println!("[logs] Relatorio salvo em '{}'", out_file.display());
-    Ok(out_file)
+    let msg_saved = format!("[logs] Relatorio salvo em '{}'", out_file.display());
+    if !quiet {
+        println!("{msg_saved}");
+    }
+    logs.push(msg_saved);
+    Ok((out_file, logs))
+}
+
+pub fn capture_logs(
+    ctx: &mut AppContext,
+    host_opt: Option<&str>,
+    out_dir_opt: Option<&Path>,
+) -> Result<PathBuf> {
+    capture_logs_with_options(ctx, host_opt, out_dir_opt, false).map(|(p, _)| p)
 }

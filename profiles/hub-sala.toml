@@ -5,6 +5,7 @@ description = "Transforma a TV Box em central multimídia, receptor AirPlay, DNS
 [packages]
 alpine_required = []
 alpine_optional = [
+  "avahi",
   "mpv",
   "shairport-sync",
   "dnsmasq",
@@ -15,6 +16,7 @@ alpine_optional = [
 ]
 debian_required = []
 debian_optional = [
+  "avahi-daemon",
   "mpv",
   "shairport-sync",
   "dnsmasq",
@@ -26,6 +28,6 @@ debian_optional = [
 [openrc]
 sysinit = []
 boot = []
-default = ["dnsmasq", "shairport-sync", "mosquitto"]
+default = ["avahi-daemon", "dnsmasq", "shairport-sync", "mosquitto"]
 
 hub_links = []

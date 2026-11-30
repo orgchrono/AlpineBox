@@ -251,15 +251,15 @@ CMDLINE="net.ifnames=0 biosdevname=0 earlycon=$UART_EARLYCON console=$UART_CONSO
 mkdir -p "$MNT_WORK/extlinux" "$MNT_WORK/boot/extlinux"
 cat << EOF_EXT > "$MNT_WORK/extlinux/extlinux.conf"
 timeout 1
-default AlpineBTV
+default AlpineBox
 
-label AlpineBTV
+label AlpineBox
 	kernel /vmlinuz
 	fdt /$BOARD_DTB
 	initrd /initramfs
 	append $CMDLINE
 
-label AlpineBTV_Fallback
+label AlpineBox_Fallback
 	kernel /vmlinuz
 	fdt /$FALLBACK_DTB
 	initrd /initramfs

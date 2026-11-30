@@ -1,6 +1,66 @@
 #!/bin/sh
+set -u
+
 ACTION="${1:-status}"
-PROFILE="${2:-}"
+RAW_PROFILE="${2:-}"
+PROFILES_JSON="/etc/btv/profiles.json"
+
+normalize_profile() {
+    case "$1" in
+        hub_sala|hub-sala) echo "hub-sala" ;;
+        jukebox) echo "jukebox" ;;
+        cloud_seedbox|nas-cloud) echo "nas-cloud" ;;
+        produtividade_kiosk|kiosk) echo "kiosk" ;;
+        iot_print_cam|iot-print-cam) echo "iot-print-cam" ;;
+        *) echo "$1" ;;
+    esac
+}
+
+query_profile_field() {
+    prof="$1"
+    field="$2"
+    [ -f "$PROFILES_JSON" ] && command -v python3 >/dev/null 2>&1 || return 1
+    /usr/bin/python3 - "$PROFILES_JSON" "$prof" "$field" 2>/dev/null << 'EOF_PY'
+import json
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    data = json.load(fh)
+prof = data.get(sys.argv[2])
+if not prof:
+    sys.exit(2)
+field = sys.argv[3]
+if field == "name":
+    print(prof.get("name", sys.argv[2]))
+elif field == "alpine_pkgs":
+    pkgs = prof.get("packages", {})
+    print(" ".join(pkgs.get("alpine_required", []) + pkgs.get("alpine_optional", [])))
+elif field == "debian_pkgs":
+    pkgs = prof.get("packages", {})
+    print(" ".join(pkgs.get("debian_required", []) + pkgs.get("debian_optional", [])))
+elif field == "openrc_default":
+    print(" ".join(prof.get("openrc", {}).get("default", [])))
+EOF_PY
+}
+
+list_profiles() {
+    if [ -f "$PROFILES_JSON" ] && command -v python3 >/dev/null 2>&1; then
+        PROFS=$(/usr/bin/python3 - "$PROFILES_JSON" 2>/dev/null << 'EOF_LIST'
+import json
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    data = json.load(fh)
+print(" ".join(k for k in data.keys() if k != "base-desktop"))
+EOF_LIST
+        )
+        if [ -n "${PROFS:-}" ]; then
+            echo "$PROFS all"
+            return 0
+        fi
+    fi
+    echo "hub-sala jukebox nas-cloud kiosk iot-print-cam all"
+}
 
 ensure_alpine_repos() {
     [ ! -f /etc/apk/repositories ] && return 0
@@ -13,17 +73,23 @@ ensure_alpine_repos() {
 }
 
 install_pkg() {
+    [ "$#" -eq 0 ] && return 0
     if command -v apk >/dev/null 2>&1; then
         ensure_alpine_repos
         apk update >/dev/null 2>&1 || true
-        for pkg in "$@"; do
-            apk add --no-cache "$pkg" >/dev/null 2>&1 || echo "[aviso] pacote opcional indisponivel: $pkg"
-        done
+        if ! apk add "$@" >/dev/null 2>&1; then
+            for pkg in "$@"; do
+                apk add "$pkg" >/dev/null 2>&1 || echo "[aviso] pacote opcional indisponivel: $pkg"
+            done
+        fi
+        rm -rf /var/cache/apk/* 2>/dev/null || true
     elif command -v apt-get >/dev/null 2>&1; then
         DEBIAN_FRONTEND=noninteractive apt-get update >/dev/null 2>&1 || true
-        for pkg in "$@"; do
-            DEBIAN_FRONTEND=noninteractive apt-get install -y "$pkg" >/dev/null 2>&1 || echo "[aviso] pacote opcional indisponivel: $pkg"
-        done
+        if ! DEBIAN_FRONTEND=noninteractive apt-get install -y "$@" >/dev/null 2>&1; then
+            for pkg in "$@"; do
+                DEBIAN_FRONTEND=noninteractive apt-get install -y "$pkg" >/dev/null 2>&1 || echo "[aviso] pacote opcional indisponivel: $pkg"
+            done
+        fi
     fi
 }
 
@@ -31,10 +97,65 @@ enable_svc() {
     SVC="$1"
     if command -v rc-update >/dev/null 2>&1 && [ -f "/etc/init.d/$SVC" ]; then
         rc-update add "$SVC" default 2>/dev/null || true
-        /etc/init.d/"$SVC" restart 2>/dev/null || true
+        rc-service "$SVC" restart 2>/dev/null || rc-service "$SVC" start 2>/dev/null || true
     elif command -v systemctl >/dev/null 2>&1; then
         systemctl enable --now "$SVC" 2>/dev/null || true
     fi
+}
+
+fallback_metadata() {
+    case "$1" in
+        hub-sala)
+            FALLBACK_ALP="avahi mpv shairport-sync dnsmasq mosquitto mosquitto-clients wireguard-tools yt-dlp"
+            FALLBACK_DEB="avahi-daemon mpv shairport-sync dnsmasq mosquitto mosquitto-clients wireguard-tools"
+            FALLBACK_SVC="avahi-daemon dnsmasq shairport-sync mosquitto"
+            ;;
+        jukebox)
+            FALLBACK_ALP="avahi mpd mpc shairport-sync alsa-utils"
+            FALLBACK_DEB="avahi-daemon mpd mpc shairport-sync alsa-utils"
+            FALLBACK_SVC="avahi-daemon mpd shairport-sync"
+            ;;
+        nas-cloud)
+            FALLBACK_ALP="syncthing transmission-daemon samba rsync restic git"
+            FALLBACK_DEB="syncthing transmission-daemon samba rsync restic git"
+            FALLBACK_SVC="syncthing transmission-daemon samba"
+            ;;
+        kiosk)
+            FALLBACK_ALP="feh zathura zathura-pdf-poppler mousepad"
+            FALLBACK_DEB="feh zathura zathura-pdf-poppler mousepad"
+            FALLBACK_SVC=""
+            ;;
+        iot-print-cam)
+            FALLBACK_ALP="cups cups-filters avahi dbus v4l-utils mosquitto"
+            FALLBACK_DEB="cups cups-filters avahi-daemon v4l-utils mosquitto"
+            FALLBACK_SVC="avahi-daemon cupsd mosquitto"
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+    return 0
+}
+
+apply_post_hook() {
+    case "$1" in
+        hub-sala)
+            mkdir -p /etc/dnsmasq.d
+            cat << 'EOF_ADBLOCK' > /etc/dnsmasq.d/btv-adblock.conf
+domain-needed
+bogus-priv
+cache-size=2000
+address=/doubleclick.net/0.0.0.0
+address=/googlesyndication.com/0.0.0.0
+address=/googleadservices.com/0.0.0.0
+address=/adservice.google.com/0.0.0.0
+address=/pagead2.googlesyndication.com/0.0.0.0
+EOF_ADBLOCK
+            ;;
+        jukebox)
+            mkdir -p /var/lib/mpd/music /var/lib/mpd/playlists /home/box/Music
+            ;;
+    esac
 }
 
 case "$ACTION" in
@@ -46,11 +167,12 @@ case "$ACTION" in
         exit 0
         ;;
     list)
-        echo "hub_sala jukebox cloud_seedbox produtividade_kiosk iot_print_cam all"
+        list_profiles
         exit 0
         ;;
     install)
-        [ -z "$PROFILE" ] && PROFILE="hub_sala"
+        [ -z "$RAW_PROFILE" ] && RAW_PROFILE="hub-sala"
+        PROFILE=$(normalize_profile "$RAW_PROFILE")
         ;;
     *)
         echo "Uso: $0 {status|list|install <perfil>}"
@@ -58,57 +180,46 @@ case "$ACTION" in
         ;;
 esac
 
-case "$PROFILE" in
-    hub_sala)
-        echo ">>> Ativando Perfil #1: Hub da Sala..."
-        install_pkg mpv shairport-sync dnsmasq mosquitto mosquitto-clients wireguard-tools yt-dlp
-        mkdir -p /etc/dnsmasq.d
-        cat << 'EOF_ADBLOCK' > /etc/dnsmasq.d/btv-adblock.conf
-domain-needed
-bogus-priv
-cache-size=2000
-address=/doubleclick.net/0.0.0.0
-address=/googlesyndication.com/0.0.0.0
-address=/googleadservices.com/0.0.0.0
-address=/adservice.google.com/0.0.0.0
-address=/pagead2.googlesyndication.com/0.0.0.0
-EOF_ADBLOCK
-        enable_svc dnsmasq
-        enable_svc shairport-sync
-        enable_svc mosquitto
-        ;;
-    jukebox)
-        echo ">>> Ativando Perfil #2: Jukebox..."
-        install_pkg mpd mpc shairport-sync alsa-utils pulseaudio
-        mkdir -p /var/lib/mpd/music /var/lib/mpd/playlists /home/box/Music
-        enable_svc mpd
-        enable_svc shairport-sync
-        ;;
-    cloud_seedbox)
-        echo ">>> Ativando Perfil #3: Personal Cloud & NAS..."
-        install_pkg syncthing transmission-daemon samba rsync restic git
-        enable_svc syncthing
-        enable_svc transmission-daemon
-        enable_svc samba
-        ;;
-    produtividade_kiosk)
-        echo ">>> Ativando Perfil #4: Kiosk & Leitura..."
-        install_pkg firefox-esr netsurf mousepad galculator zathura zathura-pdf-poppler feh pcmanfm
-        ;;
-    iot_print_cam)
-        echo ">>> Ativando Perfil #5: IoT, AirPrint & Cam..."
-        install_pkg cups cups-filters avahi dbus v4l-utils mosquitto
-        enable_svc avahi-daemon
-        enable_svc cupsd
-        ;;
-    all)
-        for p in hub_sala jukebox cloud_seedbox produtividade_kiosk iot_print_cam; do
-            "$0" install "$p"
-        done
-        ;;
-    *)
-        echo "Perfil desconhecido: $PROFILE"
-        exit 1
-        ;;
-esac
+if [ "$PROFILE" = "all" ]; then
+    for p in $(list_profiles); do
+        [ "$p" = "all" ] && continue
+        "$0" install "$p"
+    done
+    exit 0
+fi
+
+PKGS=""
+SVCS=""
+PROF_NAME="$PROFILE"
+
+if PROF_NAME_Q=$(query_profile_field "$PROFILE" "name"); then
+    PROF_NAME="$PROF_NAME_Q"
+    if command -v apk >/dev/null 2>&1; then
+        PKGS=$(query_profile_field "$PROFILE" "alpine_pkgs" || true)
+    else
+        PKGS=$(query_profile_field "$PROFILE" "debian_pkgs" || true)
+    fi
+    SVCS=$(query_profile_field "$PROFILE" "openrc_default" || true)
+elif fallback_metadata "$PROFILE"; then
+    if command -v apk >/dev/null 2>&1; then
+        PKGS="$FALLBACK_ALP"
+    else
+        PKGS="$FALLBACK_DEB"
+    fi
+    SVCS="$FALLBACK_SVC"
+else
+    echo "Perfil desconhecido: $RAW_PROFILE" >&2
+    exit 1
+fi
+
+echo ">>> Ativando Perfil SSOT '$PROFILE' ($PROF_NAME)..."
+if [ -n "$PKGS" ]; then
+    # shellcheck disable=SC2086
+    install_pkg $PKGS
+fi
+apply_post_hook "$PROFILE"
+for svc in $SVCS; do
+    enable_svc "$svc"
+done
+
 echo ">>> Perfil '$PROFILE' processado!"
