@@ -299,6 +299,8 @@ fn validates_and_renders_led_states_truth_table() {
     assert!(leds_txt.contains("channel = green"));
     assert!(leds_txt.contains("off_state = low"));
     assert!(leds_txt.contains("default_duty = 35"));
+    assert!(leds_txt.contains("gpiochip2:8=high@25"));
+    assert!(leds_txt.contains("default_duty = 25"));
     assert!(leds_txt.contains("standby_duty = 18"));
     assert!(leds_txt.contains("[preset.cinema]"));
     assert!(leds_txt.contains("[preset.stealth]"));

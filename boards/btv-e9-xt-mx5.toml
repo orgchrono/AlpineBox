@@ -125,7 +125,8 @@ default_trigger = "netdev"
 window = "net"
 channel = "green"
 off_state = "low"
-description = "Verde Net (cabo=100%, Wi-Fi lime=35%+red, degradado orange=5%+red)"
+default_duty = 25
+description = "Verde Net (cabo=25% PWM 8mA equilibrado com Power 35% 4mA; Wi-Fi lime=35%+red; degradado orange=5%+red)"
 
 [[leds]]
 role = "net_err"
@@ -219,9 +220,9 @@ pins = [
 name = "net_green"
 group = "net"
 color = "green"
-description = "Verde puro na janela Net (Ethernet conectado)"
+description = "Verde puro equilibrado na janela Net (Ethernet conectado: PWM 25% em 8mA iguala brilho do Power 35% em 4mA)"
 pins = [
-  { chip = "gpiochip2", line = 8, state = "high" },
+  { chip = "gpiochip2", line = 8, state = "high", duty = 25 },
   { chip = "gpiochip2", line = 14, state = "low" },
 ]
 

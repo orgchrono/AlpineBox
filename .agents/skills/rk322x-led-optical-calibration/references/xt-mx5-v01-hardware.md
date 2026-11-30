@@ -12,7 +12,7 @@ Resultado confirmado por varredura óptica limpa nos 71 GPIOs livres seguros via
 
 ## Tabela-Verdade Calibrada (`boards/btv-e9-xt-mx5.toml`)
 - `power`: `green` (`3:21=high@35, 0:1=low`), `lime` (`3:21=high, 0:1=high`), `orange` (`3:21=high@12, 0:1=high`), `red_weak` (`3:21=low, 0:1=high@18`), `red_strong` (`3:21=low, 0:1=high`), `power_off` (`3:21=low, 0:1=low`).
-- `net`: `net_green` (`2:8=high, 2:14=low`), `net_lime` (`2:8=high@35, 2:14=high`), `net_orange` (`2:8=high@5, 2:14=high`), `net_red_strong` (`2:8=low, 2:14=high`), `net_off` (`2:8=low, 2:14=low`).
+- `net`: `net_green` (`2:8=high@25, 2:14=low`), `net_lime` (`2:8=high@35, 2:14=high`), `net_orange` (`2:8=high@5, 2:14=high`), `net_red_strong` (`2:8=low, 2:14=high`), `net_off` (`2:8=low, 2:14=low`).
 - `all`: `off` (`3:21=low, 0:1=low, 2:8=low, 2:14=low`).
 
 ## Dimmer Global (`intensity_pct`)

@@ -43,7 +43,7 @@ Tabela-verdade completa multi-janela em [`boards/btv-e9-xt-mx5.toml`](../boards/
 | `power` | `red_weak` | Vermelho fraco visível (standby) | `low` | `high@18` | - | - |
 | `power` | `red_strong` | Vermelho forte | `low` | `high` | - | - |
 | `power` | `power_off` | Power apagado | `low` | `low` | - | - |
-| `net` | `net_green` | Net verde puro (Ethernet OK) | - | - | `high` | `low` |
+| `net` | `net_green` | Net verde puro (Ethernet OK: 25% PWM 8 mA equilibrado com Power 35% 4 mA) | - | - | `high@25` | `low` |
 | `net` | `net_lime` | Net lima (Wi-Fi OK) | - | - | `high@35` | `high` |
 | `net` | `net_orange` | Net laranja (rede degradada) | - | - | `high@5` | `high` |
 | `net` | `net_red_strong` | Net vermelho forte (sem link) | - | - | `low` | `high` |
