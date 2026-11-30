@@ -248,6 +248,11 @@ impl TuiApp {
                         format!("Aplicar estado: [{}] {} ({clr})", s.group.as_str(), s.name)
                     })
                     .collect();
+                items.push("Semantico: online (verde solido)".into());
+                items.push("Semantico: busy (lima)".into());
+                items.push("Semantico: standby (laranja)".into());
+                items.push("Semantico: shutdown (vermelho forte)".into());
+                items.push("Semantico: night (apaga tudo)".into());
                 items.push("Inspecionar pinos livres (poda pinmux + barramento)".into());
                 items.push("Executar Test-Cycle visual (1.5s)".into());
                 items.push("Calibrador Tri-State interativo (grava no SSOT)".into());
@@ -508,58 +513,79 @@ impl TuiApp {
                         Ok(capture_or_fallback(out, format!("[OK] LED aplicado: {name}")))
                     });
                 } else {
-                    match self.list_idx - state_len {
-                        0 => self.start_bg_task("btv leds inspect", |ctx| {
+                    const SEMANTIC_ROLES: [&str; 5] =
+                        ["online", "busy", "standby", "shutdown", "night"];
+                    let tail_idx = self.list_idx - state_len;
+                    if let Some(&sem_role) = SEMANTIC_ROLES.get(tail_idx) {
+                        let role = sem_role.to_string();
+                        self.start_bg_task(&format!("LED semantico {role}"), move |ctx| {
                             let out = handle_leds_capture(
                                 ctx,
-                                LedsAction::Inspect { host: None, json: false },
-                                true,
-                            )?;
-                            Ok(capture_or_fallback(out, "[OK] Inspecao pinmux finalizada"))
-                        }),
-                        1 => self.start_bg_task("btv leds test-cycle", |ctx| {
-                            let out = handle_leds_capture(
-                                ctx,
-                                LedsAction::TestCycle {
+                                LedsAction::Semantic {
                                     host: None,
-                                    delay: 1.5,
-                                    group: "all".into(),
+                                    role: role.clone(),
                                 },
                                 true,
                             )?;
-                            Ok(capture_or_fallback(out, "[OK] Test-cycle concluido"))
-                        }),
-                        2 => {
-                            let res = suspend_and_run(term, || {
-                                handle_leds_capture(
-                                    &mut self.ctx,
-                                    LedsAction::Calibrate {
+                            Ok(capture_or_fallback(
+                                out,
+                                format!("[OK] Papel semantico aplicado: {role}"),
+                            ))
+                        });
+                    } else {
+                        match tail_idx - SEMANTIC_ROLES.len() {
+                            0 => self.start_bg_task("btv leds inspect", |ctx| {
+                                let out = handle_leds_capture(
+                                    ctx,
+                                    LedsAction::Inspect { host: None, json: false },
+                                    true,
+                                )?;
+                                Ok(capture_or_fallback(out, "[OK] Inspecao pinmux finalizada"))
+                            }),
+                            1 => self.start_bg_task("btv leds test-cycle", |ctx| {
+                                let out = handle_leds_capture(
+                                    ctx,
+                                    LedsAction::TestCycle {
                                         host: None,
-                                        all_free: false,
-                                        apply_board: true,
-                                        out: None,
+                                        delay: 1.5,
+                                        group: "all".into(),
                                     },
-                                    false,
-                                )
-                                .map(|_| ())
-                            });
-                            res?;
-                            if let Ok(reloaded) = AppContext::load(
-                                Some(&self.ctx.root),
-                                Some(&self.ctx.config_path),
-                            ) {
-                                self.ctx = reloaded;
+                                    true,
+                                )?;
+                                Ok(capture_or_fallback(out, "[OK] Test-cycle concluido"))
+                            }),
+                            2 => {
+                                let res = suspend_and_run(term, || {
+                                    handle_leds_capture(
+                                        &mut self.ctx,
+                                        LedsAction::Calibrate {
+                                            host: None,
+                                            all_free: false,
+                                            apply_board: true,
+                                            out: None,
+                                        },
+                                        false,
+                                    )
+                                    .map(|_| ())
+                                });
+                                res?;
+                                if let Ok(reloaded) = AppContext::load(
+                                    Some(&self.ctx.root),
+                                    Some(&self.ctx.config_path),
+                                ) {
+                                    self.ctx = reloaded;
+                                }
+                                self.push_log("[OK] Calibracao concluida e SSOT atualizado.");
                             }
-                            self.push_log("[OK] Calibracao concluida e SSOT atualizado.");
+                            _ => self.start_bg_task("btv leds status", |ctx| {
+                                let out = handle_leds_capture(
+                                    ctx,
+                                    LedsAction::Status { host: None },
+                                    true,
+                                )?;
+                                Ok(capture_or_fallback(out, "[OK] Status dos LEDs consultado"))
+                            }),
                         }
-                        _ => self.start_bg_task("btv leds status", |ctx| {
-                            let out = handle_leds_capture(
-                                ctx,
-                                LedsAction::Status { host: None },
-                                true,
-                            )?;
-                            Ok(capture_or_fallback(out, "[OK] Status dos LEDs consultado"))
-                        }),
                     }
                 }
             }

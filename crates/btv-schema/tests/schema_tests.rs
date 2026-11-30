@@ -254,4 +254,11 @@ fn validates_and_renders_led_states_truth_table() {
     assert!(leds_txt.contains("[state.net_red_strong]"));
     assert!(leds_txt.contains("[state.off]"));
     assert!(leds_txt.contains("group = all"));
+    assert!(leds_txt.contains("[semantics]"));
+    assert!(leds_txt.contains("booting = blink:green"));
+    assert!(leds_txt.contains("busy = lime"));
+    assert!(leds_txt.contains("standby = orange"));
+    assert!(leds_txt.contains("shutdown = red_strong"));
+    assert!(leds_txt.contains("net_degraded = net_orange"));
+    assert!(leds_txt.contains("net_down = net_red_strong"));
 }

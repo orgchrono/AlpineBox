@@ -121,6 +121,19 @@ line = 14
 active_low = false
 default_trigger = "none"
 
+[led_semantics]
+booting = "blink:green"
+online = "green"
+busy = "lime"
+standby = "orange"
+shutdown = "red_strong"
+night = "off"
+net_idle = "net_green"
+net_txrx = "blink:net_green"
+net_degraded = "net_orange"
+net_down = "net_red_strong"
+net_off = "net_off"
+
 [[led_states]]
 name = "green"
 group = "power"

@@ -177,6 +177,41 @@ pub fn validate_all(
         }
     }
 
+    for (role_name, raw_target) in [
+        ("booting", &board.led_semantics.booting),
+        ("online", &board.led_semantics.online),
+        ("busy", &board.led_semantics.busy),
+        ("standby", &board.led_semantics.standby),
+        ("shutdown", &board.led_semantics.shutdown),
+        ("night", &board.led_semantics.night),
+        ("net_idle", &board.led_semantics.net_idle),
+        ("net_txrx", &board.led_semantics.net_txrx),
+        ("net_degraded", &board.led_semantics.net_degraded),
+        ("net_down", &board.led_semantics.net_down),
+        ("net_off", &board.led_semantics.net_off),
+    ] {
+        let trimmed = raw_target.trim();
+        if trimmed.is_empty()
+            || !trimmed
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == ':')
+        {
+            return Err(SchemaError::Validation(format!(
+                "Invalid led_semantics.{role_name} target '{raw_target}'"
+            )));
+        }
+        let target_state = trimmed.strip_prefix("blink:").unwrap_or(trimmed);
+        if target_state.is_empty()
+            || !target_state
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return Err(SchemaError::Validation(format!(
+                "Invalid state reference '{target_state}' in led_semantics.{role_name}"
+            )));
+        }
+    }
+
     let mut svc_runlevel: HashMap<&str, &str> = HashMap::new();
     for prof in profiles {
         for (lvl, list) in [

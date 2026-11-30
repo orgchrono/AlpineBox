@@ -439,7 +439,12 @@ def check_led_daemon():
     if os.path.exists("/run/btv-led-ctl.pid"):
         pid_txt = read_text("/run/btv-led-ctl.pid").strip()
         pid_ok = pid_txt.isdigit() and os.path.exists(f"/proc/{{pid_txt}}")
-    return (has_proc and pid_ok), f"proc={{has_proc}} pidfile_alive={{pid_ok}}"
+    has_btv_overlay = os.path.isdir("/sys/class/leds") and any(
+        n.startswith("btv:") for n in os.listdir("/sys/class/leds")
+    )
+    kernel_working_unbound = has_btv_overlay or (not os.path.exists("/sys/bus/platform/drivers/leds-gpio/gpio-leds"))
+    ok = has_proc and pid_ok and kernel_working_unbound
+    return ok, f"proc={{has_proc}} pidfile_alive={{pid_ok}} kernel_working_unbound={{kernel_working_unbound}}"
 
 
 def check_protected_gpios():

@@ -213,7 +213,16 @@ pin 73 (gpio2-9): (MUX UNCLAIMED) (GPIO UNCLAIMED)
         self.assertEqual(net_bare["net"], "orange")
         self.assertEqual(net_bare["changed_windows"], ["net"])
 
-        for code, act in (("r", "repeat"), ("u", "undo"), ("?", "help"), ("q", "quit")):
+        for code, act in (
+            ("r", "repeat"),
+            ("u", "undo"),
+            ("?", "help"),
+            ("q", "quit"),
+            ("c", "compare"),
+            ("d", "compare"),
+            ("comparar", "compare"),
+            ("duvida", "compare"),
+        ):
             self.assertEqual(btv_led_ctl.parse_led_observation(code, base)["action"], act)
 
     def test_classify_pin_scopes_no_truncation_and_off_capture(self):
@@ -379,6 +388,211 @@ pins = gpiochip3:21=low,gpiochip0:0=high,gpiochip2:9=low,gpiochip2:14=low
             self.assertEqual(len(calls_off), 4)
         finally:
             os.unlink(tmp_path)
+
+    def test_confirm_observation_feedback_and_ab_reversion(self):
+        same_obs = {"action": "same", "power": "green", "net": "off", "changed": False, "changed_windows": []}
+        prompts = []
+        compares = []
+        reverts = []
+        dec, _ = btv_led_ctl.confirm_observation_interactive(
+            same_obs,
+            [{"chip": "gpiochip3", "line": 21, "state": "high"}],
+            None,
+            compare_fn=lambda: compares.append(1),
+            revert_fn=lambda: reverts.append(1),
+            prompt_fn=lambda p: prompts.append(p) or "s",
+        )
+        self.assertEqual(dec, "accept")
+        self.assertEqual(prompts, [])
+
+        non_empty = {
+            "action": "obs",
+            "power": "lime",
+            "net": "off",
+            "changed": True,
+            "changed_windows": ["power"],
+        }
+        answers_ab = iter(["c", "s"])
+        dec2, parsed2 = btv_led_ctl.confirm_observation_interactive(
+            non_empty,
+            [{"chip": "gpiochip0", "line": 0, "state": "hiz"}],
+            None,
+            compare_fn=lambda: compares.append(1),
+            revert_fn=lambda: reverts.append(1),
+            prompt_fn=lambda _p: next(answers_ab),
+        )
+        self.assertEqual(dec2, "accept")
+        self.assertEqual(parsed2["power"], "lime")
+        self.assertEqual(len(compares), 1)
+        self.assertEqual(len(reverts), 0)
+
+        dec3, parsed3 = btv_led_ctl.confirm_observation_interactive(
+            non_empty,
+            [{"chip": "gpiochip0", "line": 0, "state": "hiz"}],
+            None,
+            compare_fn=lambda: compares.append(1),
+            revert_fn=lambda: reverts.append(1),
+            prompt_fn=lambda _p: "n",
+        )
+        self.assertEqual(dec3, "reject")
+        self.assertIsNone(parsed3)
+        self.assertEqual(len(reverts), 1)
+
+    def test_semantic_coverage_runtime_and_kernel_unbind(self):
+        cov_partial = btv_led_ctl.semantic_coverage_report(
+            {"green": [], "lime": [], "custom_unused": []},
+            semantics=btv_led_ctl.DEFAULT_SEMANTICS,
+        )
+        self.assertIn("standby", cov_partial["unmapped_roles"])
+        self.assertIn("net_down", cov_partial["unmapped_roles"])
+        self.assertIn("custom_unused", cov_partial["unused_states"])
+
+        ini = """
+[global]
+power_mode = green_pure
+net_mode = activity
+intensity_pct = 100
+
+[protected]
+pins = gpiochip2:11
+
+[state.green]
+group = power
+color = green
+pins = gpiochip3:21=high,gpiochip0:0=high
+
+[state.lime]
+group = power
+color = lime
+pins = gpiochip3:21=high,gpiochip0:0=hiz
+
+[state.orange]
+group = power
+color = orange
+pins = gpiochip3:21=high,gpiochip0:0=low
+
+[state.red_strong]
+group = power
+color = red_strong
+pins = gpiochip3:21=low,gpiochip0:0=low
+
+[state.power_off]
+group = power
+color = off
+pins = gpiochip3:21=low,gpiochip0:0=high
+
+[state.net_green]
+group = net
+color = green
+pins = gpiochip2:9=high,gpiochip2:14=low
+
+[state.net_orange]
+group = net
+color = orange
+pins = gpiochip2:9=high,gpiochip2:14=high
+
+[state.net_red_strong]
+group = net
+color = red_strong
+pins = gpiochip2:9=low,gpiochip2:14=high
+
+[state.net_off]
+group = net
+color = off
+pins = gpiochip2:9=low,gpiochip2:14=low
+
+[state.off]
+group = all
+color = all_off
+pins = gpiochip3:21=low,gpiochip0:0=high,gpiochip2:9=low,gpiochip2:14=low
+
+[semantics]
+booting = blink:green
+online = green
+busy = lime
+standby = orange
+shutdown = red_strong
+night = off
+net_idle = net_green
+net_txrx = blink:net_green
+net_degraded = net_orange
+net_down = net_red_strong
+net_off = net_off
+"""
+        with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as tmp:
+            tmp.write(ini)
+            tmp_path = tmp.name
+        try:
+            cfg = btv_led_ctl.load_config(tmp_path)
+            cov_full = btv_led_ctl.semantic_coverage_report(
+                cfg["states"], cfg["state_meta"], cfg["semantics"]
+            )
+            self.assertEqual(cov_full["unmapped_roles"], [])
+
+            def capture(mode, blink=True, carrier=True, has_ipv4=True, txrx=False):
+                calls = {}
+                fg = types.SimpleNamespace(
+                    set_state=lambda c, l, s: calls.__setitem__((c, l), s) or True
+                )
+                btv_led_ctl.apply_snapshot(
+                    cfg, fg, state_override=mode, blink_phase=blink,
+                    carrier=carrier, has_ipv4=has_ipv4, txrx_active=txrx,
+                )
+                return calls
+
+            self.assertEqual(
+                capture("booting", blink=True, carrier=False)[("gpiochip3", 21)], "high"
+            )
+            self.assertEqual(
+                capture("booting", blink=False, carrier=False)[("gpiochip3", 21)], "low"
+            )
+            self.assertEqual(capture("busy")[("gpiochip0", 0)], "hiz")
+            standby_calls = capture("standby")
+            self.assertEqual(standby_calls[("gpiochip3", 21)], "high")
+            self.assertEqual(standby_calls[("gpiochip0", 0)], "low")
+            self.assertEqual(standby_calls[("gpiochip2", 9)], "low")
+            self.assertEqual(standby_calls[("gpiochip2", 14)], "low")
+
+            shut_calls = capture("shutdown")
+            self.assertEqual(shut_calls[("gpiochip3", 21)], "low")
+            self.assertEqual(shut_calls[("gpiochip0", 0)], "low")
+            self.assertEqual(shut_calls[("gpiochip2", 14)], "low")
+
+            night_calls = capture("night")
+            self.assertEqual(night_calls[("gpiochip3", 21)], "low")
+            self.assertEqual(night_calls[("gpiochip0", 0)], "high")
+
+            # Net carrier=True without IPv4 -> net_orange; carrier=False -> net_red_strong
+            deg_calls = capture("wake", carrier=True, has_ipv4=False)
+            self.assertEqual(deg_calls[("gpiochip2", 9)], "high")
+            self.assertEqual(deg_calls[("gpiochip2", 14)], "high")
+
+            down_calls = capture("wake", carrier=False, has_ipv4=False)
+            self.assertEqual(down_calls[("gpiochip2", 9)], "low")
+            self.assertEqual(down_calls[("gpiochip2", 14)], "high")
+        finally:
+            os.unlink(tmp_path)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            drv = os.path.join(tmpdir, "drv")
+            leds_cls = os.path.join(tmpdir, "leds")
+            os.makedirs(drv)
+            os.makedirs(leds_cls)
+            open(os.path.join(drv, "gpio-leds"), "w", encoding="utf-8").close()
+            unbind_file = os.path.join(drv, "unbind")
+            with open(unbind_file, "w", encoding="utf-8"):
+                pass
+
+            self.assertTrue(btv_led_ctl.release_kernel_gpio_leds(driver_dir=drv, leds_class_dir=leds_cls))
+            with open(unbind_file, "r", encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "gpio-leds")
+
+            with open(unbind_file, "w", encoding="utf-8"):
+                pass
+            with mock.patch.object(btv_led_ctl.os, "listdir", return_value=["btv:green:power"]):
+                self.assertFalse(btv_led_ctl.release_kernel_gpio_leds(driver_dir=drv, leds_class_dir=leds_cls))
+            with open(unbind_file, "r", encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "")
 
 
 if __name__ == "__main__":

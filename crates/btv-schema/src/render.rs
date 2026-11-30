@@ -201,6 +201,34 @@ BTV_POWER_SCANCODES=\"{}\"\n",
                 pins_spec.join(",")
             );
         }
+
+        let sem = &self.board.led_semantics;
+        let _ = write!(
+            out,
+            "\n[semantics]\n\
+booting = {}\n\
+online = {}\n\
+busy = {}\n\
+standby = {}\n\
+shutdown = {}\n\
+night = {}\n\
+net_idle = {}\n\
+net_txrx = {}\n\
+net_degraded = {}\n\
+net_down = {}\n\
+net_off = {}\n",
+            sem.booting,
+            sem.online,
+            sem.busy,
+            sem.standby,
+            sem.shutdown,
+            sem.night,
+            sem.net_idle,
+            sem.net_txrx,
+            sem.net_degraded,
+            sem.net_down,
+            sem.net_off
+        );
         out
     }
 

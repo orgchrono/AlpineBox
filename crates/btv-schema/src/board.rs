@@ -26,6 +26,64 @@ pub struct BoardSpec {
     pub leds: Vec<LedSpec>,
     #[serde(default)]
     pub led_states: Vec<LedStatePreset>,
+    #[serde(default)]
+    pub led_semantics: LedSemanticsSpec,
+}
+
+fn sem_booting() -> String { "blink:green".into() }
+fn sem_online() -> String { "green".into() }
+fn sem_busy() -> String { "lime".into() }
+fn sem_standby() -> String { "orange".into() }
+fn sem_shutdown() -> String { "red_strong".into() }
+fn sem_night() -> String { "off".into() }
+fn sem_net_idle() -> String { "net_green".into() }
+fn sem_net_txrx() -> String { "blink:net_green".into() }
+fn sem_net_degraded() -> String { "net_orange".into() }
+fn sem_net_down() -> String { "net_red_strong".into() }
+fn sem_net_off() -> String { "net_off".into() }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LedSemanticsSpec {
+    #[serde(default = "sem_booting")]
+    pub booting: String,
+    #[serde(default = "sem_online")]
+    pub online: String,
+    #[serde(default = "sem_busy")]
+    pub busy: String,
+    #[serde(default = "sem_standby")]
+    pub standby: String,
+    #[serde(default = "sem_shutdown")]
+    pub shutdown: String,
+    #[serde(default = "sem_night")]
+    pub night: String,
+    #[serde(default = "sem_net_idle")]
+    pub net_idle: String,
+    #[serde(default = "sem_net_txrx")]
+    pub net_txrx: String,
+    #[serde(default = "sem_net_degraded")]
+    pub net_degraded: String,
+    #[serde(default = "sem_net_down")]
+    pub net_down: String,
+    #[serde(default = "sem_net_off")]
+    pub net_off: String,
+}
+
+impl Default for LedSemanticsSpec {
+    fn default() -> Self {
+        Self {
+            booting: sem_booting(),
+            online: sem_online(),
+            busy: sem_busy(),
+            standby: sem_standby(),
+            shutdown: sem_shutdown(),
+            night: sem_night(),
+            net_idle: sem_net_idle(),
+            net_txrx: sem_net_txrx(),
+            net_degraded: sem_net_degraded(),
+            net_down: sem_net_down(),
+            net_off: sem_net_off(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

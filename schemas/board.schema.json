@@ -42,6 +42,26 @@
       "default": "",
       "type": "string"
     },
+    "led_semantics": {
+      "default": {
+        "booting": "blink:green",
+        "busy": "lime",
+        "net_degraded": "net_orange",
+        "net_down": "net_red_strong",
+        "net_idle": "net_green",
+        "net_off": "net_off",
+        "net_txrx": "blink:net_green",
+        "night": "off",
+        "online": "green",
+        "shutdown": "red_strong",
+        "standby": "orange"
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/LedSemanticsSpec"
+        }
+      ]
+    },
     "led_states": {
       "default": [],
       "type": "array",
@@ -271,6 +291,55 @@
         "net_link",
         "net_err"
       ]
+    },
+    "LedSemanticsSpec": {
+      "type": "object",
+      "properties": {
+        "booting": {
+          "default": "blink:green",
+          "type": "string"
+        },
+        "busy": {
+          "default": "lime",
+          "type": "string"
+        },
+        "net_degraded": {
+          "default": "net_orange",
+          "type": "string"
+        },
+        "net_down": {
+          "default": "net_red_strong",
+          "type": "string"
+        },
+        "net_idle": {
+          "default": "net_green",
+          "type": "string"
+        },
+        "net_off": {
+          "default": "net_off",
+          "type": "string"
+        },
+        "net_txrx": {
+          "default": "blink:net_green",
+          "type": "string"
+        },
+        "night": {
+          "default": "off",
+          "type": "string"
+        },
+        "online": {
+          "default": "green",
+          "type": "string"
+        },
+        "shutdown": {
+          "default": "red_strong",
+          "type": "string"
+        },
+        "standby": {
+          "default": "orange",
+          "type": "string"
+        }
+      }
     },
     "LedSpec": {
       "type": "object",

@@ -112,9 +112,9 @@ start() {
 }
 
 stop() {
-    ebegin "Parando Web Hub e ativando Standby nos LEDs"
+    ebegin "Parando Web Hub e ativando Shutdown nos LEDs"
     start-stop-daemon --stop --pidfile /run/btv-web-hub.pid 2>/dev/null || true
     start-stop-daemon --stop --pidfile /run/btv-led-ctl.pid 2>/dev/null || true
-    [ -x /usr/local/bin/btv-led-ctl ] && /usr/bin/python3 /usr/local/bin/btv-led-ctl --standby 2>/dev/null || true
+    [ -x /usr/local/bin/btv-led-ctl ] && /usr/bin/python3 /usr/local/bin/btv-led-ctl --shutdown 2>/dev/null || true
     eend 0
 }

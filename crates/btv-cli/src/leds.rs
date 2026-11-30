@@ -46,6 +46,12 @@ pub enum LedsAction {
         host: Option<String>,
         name: String,
     },
+    /// Aplica um papel semantico de LED ([led_semantics]: booting, online, busy, standby, shutdown, night)
+    Semantic {
+        #[arg(long)]
+        host: Option<String>,
+        role: String,
+    },
     /// Executa ciclo visual pelos estados [[led_states]] com readback em debugfs
     TestCycle {
         #[arg(long)]
@@ -368,6 +374,32 @@ pub fn handle_leds_capture(
             }
             if !out.status.success() {
                 bail!("Failed to set LED state '{name}': {}", String::from_utf8_lossy(&out.stderr));
+            }
+        }
+        LedsAction::Semantic { host, role } => {
+            let normalized = role.trim().to_ascii_lowercase();
+            let flag = match normalized.as_str() {
+                "booting" | "online" | "wake" | "busy" | "standby" | "shutdown" | "night"
+                | "all-off" => normalized.as_str(),
+                "all_off" => "all-off",
+                _ => bail!(
+                    "Invalid semantic LED role '{role}': expected booting, online, wake, busy, standby, shutdown, night, or all-off"
+                ),
+            };
+            let ip = pick_host(ctx, host.as_deref(), quiet)?;
+            sync_led_script_and_conf(ctx, &ip)?;
+            let inner = format!("/usr/bin/python3 /usr/local/bin/btv-led-ctl --{flag}");
+            let out = run_privileged_ssh(&ip, &ctx.config.device, &inner)?;
+            if !out.status.success() {
+                bail!(
+                    "Failed to apply semantic LED role '{flag}': {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+            let msg = format!("[leds] Papel semantico aplicado: {flag}");
+            let _ = writeln!(captured, "{msg}");
+            if !quiet {
+                println!("{msg}");
             }
         }
         LedsAction::TestCycle { host, delay, group } => {

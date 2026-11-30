@@ -258,6 +258,8 @@ chmod 755 /etc/X11 /etc/X11/xorg.conf.d /etc/btv /etc/btv/xinitrc /etc/firefox /
           /etc/modules-load.d /etc/NetworkManager /etc/NetworkManager/conf.d /etc/chrony /etc/conf.d \
           /usr/local/bin /usr/share/pixmaps /usr/share/applications 2>/dev/null || true
 
+[ -x /usr/local/bin/btv-led-ctl ] && /usr/bin/python3 /usr/local/bin/btv-led-ctl --busy >/dev/null 2>&1 || true
+
 if ! grep -q "^$BTV_USER:" /etc/passwd 2>/dev/null; then
     if grep -q "^tvbox:" /etc/passwd 2>/dev/null; then
         sed -i "s|^tvbox:|${{BTV_USER}}:|g; s|/home/tvbox|/home/${{BTV_USER}}|g" /etc/passwd 2>/dev/null || true

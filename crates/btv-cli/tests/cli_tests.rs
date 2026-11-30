@@ -337,6 +337,8 @@ fn imports_calibration_json_into_board_toml_safely() {
     validate_all(&cfg, &reloaded, &profiles).unwrap();
     assert_eq!(reloaded.leds.len(), orig_board.leds.len());
     assert_eq!(reloaded.protected_gpios.len(), orig_board.protected_gpios.len());
+    assert_eq!(reloaded.led_semantics.standby, "orange");
+    assert_eq!(reloaded.led_semantics.net_down, "net_red_strong");
     assert_eq!(reloaded.led_states[0].group, LedGroup::Power);
     assert_eq!(reloaded.led_states[1].name, "net_orange");
     assert_eq!(reloaded.led_states[1].group, LedGroup::Net);

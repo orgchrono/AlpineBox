@@ -11,7 +11,8 @@ use thiserror::Error;
 
 pub use board::{
     BoardMemoryDefaults, BoardSpec, BootSpec, ButtonSpec, GpioPin, IrSpec, LedGroup, LedPinDrive,
-    LedRole, LedSpec, LedStatePreset, PinDriveState, StorageSpec, WifiSpec, XorgDriver,
+    LedRole, LedSemanticsSpec, LedSpec, LedStatePreset, PinDriveState, StorageSpec, WifiSpec,
+    XorgDriver,
 };
 pub use config::{
     AlpineSource, AudioOutput, DesktopConfig, DeviceConfig, ImageSource, ImagesManifest,

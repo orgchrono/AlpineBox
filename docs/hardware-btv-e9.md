@@ -48,7 +48,26 @@ Tabela-verdade completa multi-janela em [`boards/btv-e9-xt-mx5.toml`](../boards/
 | `net` | `net_off` | Net apagado | - | - | `low` | `low` |
 | `all` | `off` | **Apaga tudo (`all_off`)** | `low` | `high` | `low` | `low` |
 
-Além da lista `[[protected_gpios]]`, o `btv-led-ctl` aplica a guarda de barramento **`RK322X_CRITICAL_BUS_PINS`** na fronteira do `GpioClient` bloqueando linhas críticas de eMMC (`gpiochip1:22..31`, `gpiochip2:7`), SDMMC (`gpiochip1:16..21`) e UART2 (`gpiochip1:10..11`) mesmo quando o DTB ativo deixa algum pino com `(MUX UNCLAIMED)`.
+Além da lista `[[protected_gpios]]`, o `btv-led-ctl` v0.7.0:
+1. Aplica a guarda **`RK322X_CRITICAL_BUS_PINS`** na fronteira do `GpioClient` bloqueando linhas críticas de eMMC (`gpiochip1:22..31`, `gpiochip2:7`), SDMMC (`gpiochip1:16..21`) e UART2 (`gpiochip1:10..11`) mesmo quando o DTB ativo deixa algum pino com `(MUX UNCLAIMED)`.
+2. Desvincula automaticamente o driver genérico `gpio-leds` (`/sys/class/leds/working` com trigger `[timer]`) via `/sys/bus/platform/drivers/leds-gpio/unbind` quando não há overlay `btv:*` ativo, impedindo que o LED Power fique piscando verde fora de hora.
+
+### Máquina de Estados Semântica (`[led_semantics]`)
+
+Em vez de depender de ajustes manuais de cor, cada evento do sistema aponta para um estado físico da tabela-verdade:
+
+| Janela | Papel Semântico | Estado Padrão | Significado Operacional |
+| :--- | :--- | :--- | :--- |
+| `power` | `booting` | `blink:green` | Pisca verde durante a inicialização |
+| `power` | `online` | `green` | Verde sólido: sistema pronto (`wake`) |
+| `power` | `busy` | `lime` | Lima: OTA / tarefa crítica em andamento |
+| `power` | `standby` | `orange` | Laranja: soft-standby (controle IR) |
+| `power` | `shutdown` | `red_strong` | Vermelho forte ao desligar serviço |
+| `all` | `night` | `off` (`all_off`) | Apaga Power e Net completamente |
+| `net` | `net_idle` | `net_green` | Cabo + IPv4 válido, ocioso |
+| `net` | `net_txrx` | `blink:net_green` | Cabo + IPv4 válido com tráfego ativo |
+| `net` | `net_degraded` | `net_orange` | Cabo conectado sem IPv4 LAN (DHCP/APIPA) |
+| `net` | `net_down` | `net_red_strong` | Cabo desconectado / sem link |
 
 ---
 
@@ -59,23 +78,24 @@ Além da lista `[[protected_gpios]]`, o `btv-led-ctl` aplica a guarda de barrame
 btv leds inspect --host 192.168.100.44
 ```
 
-### Aplicar ou testar estados por janela ou global
+### Aplicar estados físicos ou papéis semânticos
 ```sh
 btv leds state lime --host 192.168.100.44
-btv leds state net_orange --host 192.168.100.44
-btv leds state off --host 192.168.100.44
+btv leds semantic busy --host 192.168.100.44
+btv leds semantic online --host 192.168.100.44
+btv leds semantic night --host 192.168.100.44
 btv leds test-cycle --host 192.168.100.44 --delay 1.5 --group all
 ```
 
-### Calibrar e gravar automaticamente no SSOT (`boards/<placa>.toml`)
+### Calibrar com feedback A/B e gravar no SSOT (`boards/<placa>.toml`)
 ```sh
 btv leds calibrate --host 192.168.100.44 --apply-board
 ```
 Executa o pipeline Tri-State em 4 etapas:
-1. **Etapa 0–1 (Poda + Baseline)**: remove `protected_gpios`, `RK322X_CRITICAL_BUS_PINS` e pinos com `mux_owner`/`driver`; registra o estado inicial visual das janelas `power` e `net`.
-2. **Etapa 2 (Isolamento Tri-State individual)**: testa `hiz -> low -> high` com leitura ao vivo em `debugfs` e gramática multi-janela (`p=<cor>`, `n=<cor>`, `p=<cor> n=<cor>`, `x` para **apagar tudo**, `.` sem mudança, `r` repetir, `u` voltar).
-3. **Etapa 3 (Matrizes por janela + verificação All-Off)**: percorre as combinações Tri-State de cada janela descoberta e confirma o apagamento total (`off` / `all_off`).
-4. **Etapa 4 (Síntese e gravação no SSOT)**: salva `/tmp/btv-led-calibration.json`, sintetiza as receitas mais limpas evitando `hiz` quando há acionamento ativo equivalente e, com `--apply-board` (ou `btv leds import <arquivo.json>`), valida via `btv-schema` e grava diretamente em `boards/<placa>.toml`.
+1. **Etapa 0–1 (Unbind + Poda + Baseline)**: libera `working` se ativo, remove `protected_gpios`, `RK322X_CRITICAL_BUS_PINS` e pinos com `mux_owner`/`driver`; registra o estado inicial visual das janelas `power` e `net`.
+2. **Etapa 2 (Isolamento Tri-State + Confirmação)**: testa `hiz -> low -> high` com leitura ao vivo em `debugfs`, aceita `p=<cor>`, `n=<cor>`, `x` (**apagar tudo**), `.` (sem mudança), **`c`/`d` (comparação A/B revertendo 1.2s ao estado anterior)** e pede confirmação com feedback explícito para toda seleção não vazia (`Enter/s` confirma, `c` compara, `n` cancela e reverte).
+3. **Etapa 3 (Matrizes + All-Off + Cobertura Semântica + Replay Visual)**: percorre as combinações Tri-State de cada janela, confirma `all_off`, exibe a cobertura de `[led_semantics]` e reproduz cada estado para confirmação final.
+4. **Etapa 4 (Síntese e gravação no SSOT)**: salva `/tmp/btv-led-calibration.json`, escolhe as receitas mais limpas sem `hiz` quando há opção ativa equivalente e, com `--apply-board` (ou `btv leds import <arquivo.json>`), valida via `btv-schema` e grava diretamente em `boards/<placa>.toml`.
 
 ### Executar bateria automatizada E2E via SSH
 ```sh
