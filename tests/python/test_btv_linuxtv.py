@@ -12,6 +12,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 INIT_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "btv-linuxtv-init"
+SETUP_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "btv-linuxtv-setup"
 START_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "btv-start-linuxtv"
 SWITCH_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "btv-mode-switch"
 DESKTOP_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "btv-start-desktop"
@@ -35,6 +36,7 @@ class TestLinuxTV(unittest.TestCase):
     def test_pure_lf_and_headers(self) -> None:
         files = [
             INIT_SCRIPT,
+            SETUP_SCRIPT,
             START_SCRIPT,
             SWITCH_SCRIPT,
             DESKTOP_SCRIPT,
@@ -51,9 +53,11 @@ class TestLinuxTV(unittest.TestCase):
                 sh_script.read_text(encoding="utf-8").startswith("#!/bin/sh\n"),
                 f"Shebang POSIX ausente em {sh_script}",
             )
-        self.assertTrue(
-            INIT_SCRIPT.read_text(encoding="utf-8").startswith("#!/usr/bin/env python3\n")
-        )
+        for py_script in (INIT_SCRIPT, SETUP_SCRIPT):
+            self.assertTrue(
+                py_script.read_text(encoding="utf-8").startswith("#!/usr/bin/env python3\n"),
+                f"Shebang python3 ausente em {py_script}",
+            )
 
     def test_linuxtv_init_generates_valid_xml_and_respects_force(self) -> None:
         mod = load_module("btv_linuxtv_init", INIT_SCRIPT)
@@ -69,27 +73,61 @@ class TestLinuxTV(unittest.TestCase):
             first = mod.init_userdata(home, force=False)
             self.assertEqual(
                 set(first.keys()),
-                {"advancedsettings.xml", "favourites.xml", "sources.xml"},
+                {
+                    "advancedsettings.xml",
+                    "favourites.xml",
+                    "sources.xml",
+                    "inputstream.adaptive/settings.xml",
+                    "plugin.video.youtube/settings.xml",
+                    "guisettings",
+                    "addons_db",
+                },
             )
-            self.assertTrue(all(v == "written" for v in first.values()))
+            self.assertEqual(first["advancedsettings.xml"], "written")
+            self.assertEqual(first["favourites.xml"], "written")
+            self.assertEqual(first["sources.xml"], "written")
+            self.assertEqual(first["inputstream.adaptive/settings.xml"], "written")
+            self.assertEqual(first["plugin.video.youtube/settings.xml"], "written")
+            self.assertEqual(first["guisettings"], "removed_stub")
             self.assertFalse(stale_gui.exists())
+            self.assertTrue((home / ".kodi" / "cdm").is_dir())
             self.assertTrue((home / "Videos").is_dir())
             self.assertTrue((home / "Music").is_dir())
 
-            for name in first:
+            for name in ("advancedsettings.xml", "favourites.xml", "sources.xml"):
                 ET.parse(userdata / name)
+            ia_root = ET.parse(userdata / "addon_data" / "inputstream.adaptive" / "settings.xml").getroot()
+            ia_settings = {el.attrib["id"]: el.text for el in ia_root.findall("./setting")}
+            self.assertEqual(ia_settings["adaptivestream.res.max"], "720p")
+            self.assertEqual(ia_settings["adaptivestream.res.secure.max"], "720p")
+            self.assertEqual(ia_settings["DECRYPTERPATH"], "special://home/cdm")
+
+            yt_root = ET.parse(userdata / "addon_data" / "plugin.video.youtube" / "settings.xml").getroot()
+            yt_settings = {el.attrib["id"]: el.text for el in yt_root.findall("./setting")}
+            self.assertEqual(yt_settings["kodion.setup_wizard"], "false")
 
             adv = ET.parse(userdata / "advancedsettings.xml").getroot()
             self.assertEqual(adv.findtext("./cache/memorysize"), "20971520")
             self.assertEqual(adv.findtext("./gui/algorithmdirtyregions"), "3")
 
             fav = ET.parse(userdata / "favourites.xml").getroot()
-            self.assertEqual(fav.findtext("./favourite"), "Quit")
+            fav_texts = [el.text for el in fav.findall("./favourite")]
+            self.assertEqual(fav_texts[0], "Quit()")
+            self.assertTrue(any("slyguy.disney.plus" in t for t in fav_texts))
+            self.assertTrue(any("plugin.video.netflix" in t for t in fav_texts))
 
-            valid_gui = userdata / "guisettings.xml"
-            valid_gui.write_text("<settings version=\"2\">" + (" " * 2100) + "</settings>\n", encoding="utf-8")
-            mod.init_userdata(home, force=False)
-            self.assertTrue(valid_gui.exists())
+            src_txt = (userdata / "sources.xml").read_text(encoding="utf-8")
+            self.assertIn("https://slyguy.uk/", src_txt)
+            self.assertIn("https://castagnait.github.io/repository.castagnait/", src_txt)
+
+            # Legado >Quit< deve ser corrigido automaticamente
+            (userdata / "favourites.xml").write_text(
+                '<favourites><favourite name="Old">Quit</favourite></favourites>\n',
+                encoding="utf-8",
+            )
+            upgraded = mod.init_userdata(home, force=False)
+            self.assertEqual(upgraded["favourites.xml"], "written")
+            self.assertIn("Quit()", (userdata / "favourites.xml").read_text(encoding="utf-8"))
 
             # Nao sobrescreve edicoes manuais sem --force
             (userdata / "favourites.xml").write_text(
@@ -105,15 +143,106 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(third["favourites.xml"], "written")
             self.assertNotIn("Custom", (userdata / "favourites.xml").read_text(encoding="utf-8"))
 
+    def test_patch_guisettings_and_sync_addons_db(self) -> None:
+        import sqlite3
+
+        mod = load_module("btv_linuxtv_init", INIT_SCRIPT)
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "box"
+            userdata = home / ".kodi" / "userdata"
+            db_dir = userdata / "Database"
+            addons_dir = home / ".kodi" / "addons"
+            db_dir.mkdir(parents=True)
+            for aid in ("resource.language.pt_br", "slyguy.disney.plus"):
+                (addons_dir / aid).mkdir(parents=True)
+                (addons_dir / aid / "addon.xml").write_text(f'<addon id="{aid}" version="1.0.0"/>\n', encoding="utf-8")
+
+            gui_xml = (
+                '<settings version="2">\n'
+                '  <setting id="addons.unknownsources" default="true">false</setting>\n'
+                '  <setting id="lookandfeel.enablerssfeeds" default="true">true</setting>\n'
+                '  <setting id="locale.language" default="true">resource.language.en_gb</setting>\n'
+                '  <setting id="videoplayer.useprimedecoder" default="true">false</setting>\n'
+                '  <setting id="videoplayer.useprimedecoderforhw" default="true">false</setting>\n'
+                '  <setting id="services.webserver" default="true">false</setting>\n'
+                '  <setting id="services.webserverport" default="true">8080</setting>\n'
+                '  <setting id="services.webserverauthentication" default="true">true</setting>\n'
+                '  <setting id="services.esenabled" default="true">false</setting>\n'
+                f'  <!-- {"x" * 4096} -->\n'
+                '</settings>\n'
+            )
+            (userdata / "guisettings.xml").write_text(gui_xml, encoding="utf-8")
+
+            db_path = db_dir / "Addons33.db"
+            con = sqlite3.connect(str(db_path))
+            con.execute(
+                "CREATE TABLE installed (id INTEGER PRIMARY KEY, addonID TEXT, enabled BOOLEAN, installDate TEXT, lastUpdated TEXT, lastUsed TEXT, origin TEXT NOT NULL DEFAULT '', disabledReason INTEGER NOT NULL DEFAULT 0)"
+            )
+            con.execute(
+                "INSERT INTO installed (addonID, enabled, installDate, lastUpdated, lastUsed, origin, disabledReason) VALUES ('resource.language.pt_br', 0, '', '', '', '', 1)"
+            )
+            con.commit()
+            con.close()
+
+            res = mod.init_userdata(home, force=False)
+            self.assertEqual(res["guisettings"], "patched")
+            self.assertIn("enabled(", res["addons_db"])
+
+            patched_root = ET.parse(userdata / "guisettings.xml").getroot()
+            vals = {el.attrib["id"]: el.text for el in patched_root.findall("./setting")}
+            self.assertEqual(vals["addons.unknownsources"], "true")
+            self.assertEqual(vals["locale.language"], "resource.language.pt_br")
+            self.assertEqual(vals["services.webserverport"], "8085")
+            self.assertEqual(vals["services.webserverauthentication"], "false")
+            self.assertEqual(vals["videoplayer.useprimedecoder"], "true")
+
+            con = sqlite3.connect(str(db_path))
+            rows = dict(con.execute("SELECT addonID, enabled FROM installed").fetchall())
+            con.close()
+            self.assertEqual(rows["resource.language.pt_br"], 1)
+            self.assertEqual(rows["slyguy.disney.plus"], 1)
+
     def test_start_linuxtv_unsets_software_gl_and_display(self) -> None:
         text = START_SCRIPT.read_text(encoding="utf-8")
         self.assertIn("unset LIBGL_ALWAYS_SOFTWARE", text)
         self.assertIn("unset DISPLAY", text)
         self.assertIn("unset KODI_HOME", text)
         self.assertNotIn("export KODI_HOME=", text)
+        self.assertIn("libbtv-wvcompat.so", text)
+        self.assertIn("unset LD_PRELOAD", text)
+        self.assertLess(text.find("export LD_PRELOAD="), text.find("unset LD_PRELOAD"))
         self.assertIn("pgrep -x Xorg", text)
         self.assertIn("/run/btv-session-mode", text)
         self.assertIn("/usr/local/bin/btv-linuxtv-init", text)
+
+    def test_linuxtv_setup_shims_and_c_compat(self) -> None:
+        setup_mod = load_module("btv_linuxtv_setup", SETUP_SCRIPT)
+        self.assertIn("int fcntl64(int fd, int cmd", setup_mod.WV_COMPAT_C)
+        self.assertIn("slyguy.disney.plus", setup_mod.DEFAULT_ADDONS)
+        self.assertIn("plugin.video.netflix", setup_mod.DEFAULT_ADDONS)
+        self.assertIn("plugin.video.amazon-test", setup_mod.DEFAULT_ADDONS)
+        sandmann = [u for name, u, _ in setup_mod.REPO_SOURCES if name == "sandmann79"][0]
+        self.assertIn("packages-py3", sandmann)
+        with tempfile.TemporaryDirectory() as tmp:
+            addons_dir = Path(tmp) / "addons"
+            addons_dir.mkdir(parents=True)
+            created = setup_mod.ensure_system_python_shims(addons_dir)
+            self.assertEqual(set(created), {"script.module.pycryptodome", "script.module.pil"})
+            for aid in created:
+                root = ET.parse(addons_dir / aid / "addon.xml").getroot()
+                self.assertEqual(root.attrib["id"], aid)
+            lib_src = Path(tmp) / "lib_addons"
+            lib_src.mkdir()
+            link_dst = Path(tmp) / "bin_addons"
+            try:
+                st1 = setup_mod.ensure_xbmcbinaddons_symlink(dst=link_dst, src=lib_src)
+                self.assertEqual(st1, "linked")
+                self.assertTrue(link_dst.is_symlink())
+                self.assertEqual(link_dst.resolve(), lib_src.resolve())
+                st2 = setup_mod.ensure_xbmcbinaddons_symlink(dst=link_dst, src=lib_src)
+                self.assertEqual(st2, "ok")
+            except OSError:
+                pass
 
     def test_ir_daemon_skips_mouse_in_linuxtv_mode(self) -> None:
         src = IR_SCRIPT.read_text(encoding="utf-8")

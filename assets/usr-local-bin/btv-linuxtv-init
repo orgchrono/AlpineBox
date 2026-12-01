@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import os
 from pathlib import Path
+import sqlite3
+import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
 ADVANCED_SETTINGS_XML = """<advancedsettings version="1.0">
@@ -27,13 +30,42 @@ ADVANCED_SETTINGS_XML = """<advancedsettings version="1.0">
 """
 
 FAVOURITES_XML = """<favourites>
-  <favourite name="Voltar ao Desktop AlpineBox (E16)">Quit</favourite>
+  <favourite name="Voltar ao Desktop AlpineBox (E16)">Quit()</favourite>
+  <favourite name="Disney+">ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/&quot;,return)</favourite>
+  <favourite name="Netflix">ActivateWindow(10025,&quot;plugin://plugin.video.netflix/&quot;,return)</favourite>
+  <favourite name="Prime Video">ActivateWindow(10025,&quot;plugin://plugin.video.amazon-test/&quot;,return)</favourite>
+  <favourite name="HBO Max">ActivateWindow(10025,&quot;plugin://slyguy.max/&quot;,return)</favourite>
+  <favourite name="Paramount+">ActivateWindow(10025,&quot;plugin://slyguy.paramount.plus/&quot;,return)</favourite>
+  <favourite name="YouTube">ActivateWindow(10025,&quot;plugin://plugin.video.youtube/&quot;,return)</favourite>
+  <favourite name="Pluto TV (Gratis)">ActivateWindow(10025,&quot;plugin://slyguy.pluto.tv.provider/&quot;,return)</favourite>
+  <favourite name="Samsung TV Plus (Gratis)">ActivateWindow(10025,&quot;plugin://slyguy.samsung.tv.plus/&quot;,return)</favourite>
 </favourites>
 """
 
+INPUTSTREAM_ADAPTIVE_SETTINGS_XML = """<settings version="2">
+  <setting id="adaptivestream.type" default="false">default</setting>
+  <setting id="adaptivestream.res.max" default="false">720p</setting>
+  <setting id="adaptivestream.res.secure.max" default="false">720p</setting>
+  <setting id="DECRYPTERPATH" default="false">special://home/cdm</setting>
+</settings>
+"""
+
+YOUTUBE_SETTINGS_XML = """<settings version="2">
+  <setting id="kodion.setup_wizard" default="false">false</setting>
+</settings>
+"""
+
+SYSTEM_BINARY_ADDONS = (
+    "inputstream.adaptive",
+    "inputstream.ffmpegdirect",
+    "inputstream.rtmp",
+    "pvr.iptvsimple",
+    "vfs.libarchive",
+)
+
 
 def build_sources_xml(home_dir: Path) -> str:
-    """Gera sources.xml com pastas locais e pontos de montagem USB."""
+    """Gera sources.xml com pastas locais, USB e repositorios de streaming."""
     videos = escape(str(home_dir / "Videos"))
     music = escape(str(home_dir / "Music"))
     home = escape(str(home_dir))
@@ -77,6 +109,16 @@ def build_sources_xml(home_dir: Path) -> str:
       <path pathversion="1">/mnt</path>
       <allowsharing>true</allowsharing>
     </source>
+    <source>
+      <name>SlyGuy</name>
+      <path pathversion="1">https://slyguy.uk/</path>
+      <allowsharing>true</allowsharing>
+    </source>
+    <source>
+      <name>CastagnaIT (Netflix)</name>
+      <path pathversion="1">https://castagnait.github.io/repository.castagnait/</path>
+      <allowsharing>true</allowsharing>
+    </source>
   </files>
 </sources>
 """
@@ -113,38 +155,149 @@ def _chown_tree(root: Path, uid: int, gid: int) -> None:
                 pass
 
 
+def patch_guisettings(home_dir: Path) -> str:
+    """Atualiza configuracoes seguras no guisettings.xml gerado pelo Kodi (>= 4096 bytes)."""
+    gui_path = home_dir / ".kodi" / "userdata" / "guisettings.xml"
+    if not gui_path.is_file():
+        return "absent"
+    size = gui_path.stat().st_size
+    if size < 4096:
+        try:
+            if "videoplayer.useprime\"" in gui_path.read_text(encoding="utf-8", errors="ignore"):
+                gui_path.unlink()
+                return "removed_stub"
+        except OSError:
+            pass
+        return "too_small"
+
+    desired: dict[str, str] = {
+        "addons.unknownsources": "true",
+        "lookandfeel.enablerssfeeds": "false",
+        "videoplayer.useprimedecoder": "true",
+        "videoplayer.useprimedecoderforhw": "true",
+        "services.webserver": "true",
+        "services.webserverport": "8085",
+        "services.webserverauthentication": "false",
+        "services.esenabled": "true",
+    }
+    pt_br_user = home_dir / ".kodi" / "addons" / "resource.language.pt_br" / "addon.xml"
+    pt_br_sys = Path("/usr/share/kodi/addons/resource.language.pt_br/addon.xml")
+    if pt_br_user.is_file() or pt_br_sys.is_file():
+        desired["locale.language"] = "resource.language.pt_br"
+
+    tree = ET.parse(gui_path)
+    root = tree.getroot()
+    changed = False
+    for el in root.findall(".//setting"):
+        sid = el.attrib.get("id", "")
+        if sid in desired:
+            want = desired[sid]
+            if (el.text or "") != want or el.attrib.get("default") != "false":
+                el.text = want
+                el.attrib["default"] = "false"
+                changed = True
+
+    if changed:
+        xml_bytes = ET.tostring(root, encoding="utf-8")
+        gui_path.write_text(xml_bytes.decode("utf-8") + "\n", encoding="utf-8", newline="\n")
+        return "patched"
+    return "ok"
+
+
+def sync_addons_db(home_dir: Path) -> str:
+    """Habilita add-ons binarios de sistema e add-ons instalados em Addons33.db."""
+    db_path = home_dir / ".kodi" / "userdata" / "Database" / "Addons33.db"
+    if not db_path.is_file():
+        return "absent"
+
+    target_ids: list[str] = []
+    for aid in SYSTEM_BINARY_ADDONS:
+        if (Path("/usr/share/kodi/addons") / aid / "addon.xml").is_file() or (
+            home_dir / ".kodi" / "addons" / aid / "addon.xml"
+        ).is_file():
+            target_ids.append(aid)
+
+    user_addons_dir = home_dir / ".kodi" / "addons"
+    if user_addons_dir.is_dir():
+        for entry in sorted(user_addons_dir.iterdir()):
+            if entry.is_dir() and (entry / "addon.xml").is_file() and entry.name not in target_ids:
+                target_ids.append(entry.name)
+
+    if not target_ids:
+        return "none"
+
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    updated = 0
+    inserted = 0
+    con = sqlite3.connect(str(db_path))
+    try:
+        cur = con.cursor()
+        existing = {
+            row[0]: (row[1], row[2])
+            for row in cur.execute("SELECT addonID, enabled, disabledReason FROM installed").fetchall()
+        }
+        for aid in target_ids:
+            if aid in existing:
+                enabled, reason = existing[aid]
+                if enabled != 1 or reason != 0:
+                    cur.execute(
+                        "UPDATE installed SET enabled=1, disabledReason=0 WHERE addonID=?",
+                        (aid,),
+                    )
+                    updated += 1
+            else:
+                cur.execute(
+                    "INSERT INTO installed (addonID, enabled, installDate, lastUpdated, lastUsed, origin, disabledReason) VALUES (?, 1, ?, ?, '', '', 0)",
+                    (aid, now_str, now_str),
+                )
+                inserted += 1
+        con.commit()
+    finally:
+        con.close()
+    return f"enabled(upd={updated},ins={inserted})"
+
+
 def init_userdata(home_dir: Path, force: bool = False) -> dict[str, str]:
-    """Cria arquivos XML padrao do Kodi em <home_dir>/.kodi/userdata sem sobrescrever sem --force."""
+    """Cria e sincroniza userdata XML + addon_data + guisettings + Addons33.db do Kodi."""
     userdata = home_dir / ".kodi" / "userdata"
+    cdm_dir = home_dir / ".kodi" / "cdm"
+    ia_dir = userdata / "addon_data" / "inputstream.adaptive"
+    yt_dir = userdata / "addon_data" / "plugin.video.youtube"
     videos_dir = home_dir / "Videos"
     music_dir = home_dir / "Music"
-    for directory in (userdata, videos_dir, music_dir):
+    for directory in (userdata, cdm_dir, ia_dir, yt_dir, videos_dir, music_dir):
         directory.mkdir(parents=True, exist_ok=True)
 
-    files: dict[str, str] = {
-        "advancedsettings.xml": ADVANCED_SETTINGS_XML,
-        "favourites.xml": FAVOURITES_XML,
-        "sources.xml": build_sources_xml(home_dir),
-    }
-
-    # Nao pre-escrever guisettings.xml enxuto (Kodi v21 gera o schema completo na 1a execucao);
-    # remove eventual stub antigo incompleto para evitar segfault no CSettings::Load.
-    gui_target = userdata / "guisettings.xml"
-    if gui_target.is_file() and gui_target.stat().st_size < 2048:
+    # Atualiza favourites.xml legado se ainda contiver o comando invalido "Quit" sem parenteses
+    fav_target = userdata / "favourites.xml"
+    upgrade_fav = False
+    if fav_target.is_file() and not force:
         try:
-            if "videoplayer.useprime\"" in gui_target.read_text(encoding="utf-8", errors="ignore"):
-                gui_target.unlink()
+            fav_txt = fav_target.read_text(encoding="utf-8", errors="ignore")
+            if ">Quit<" in fav_txt:
+                upgrade_fav = True
         except OSError:
             pass
 
+    files: dict[Path, str] = {
+        userdata / "advancedsettings.xml": ADVANCED_SETTINGS_XML,
+        fav_target: FAVOURITES_XML,
+        userdata / "sources.xml": build_sources_xml(home_dir),
+        ia_dir / "settings.xml": INPUTSTREAM_ADAPTIVE_SETTINGS_XML,
+        yt_dir / "settings.xml": YOUTUBE_SETTINGS_XML,
+    }
+
     status: dict[str, str] = {}
-    for filename, content in files.items():
-        target = userdata / filename
-        if target.exists() and not force:
-            status[filename] = "kept"
+    for target, content in files.items():
+        key = target.name if target.parent == userdata else f"{target.parent.name}/{target.name}"
+        if target.exists() and not force and not (target == fav_target and upgrade_fav):
+            status[key] = "kept"
             continue
         target.write_text(content, encoding="utf-8", newline="\n")
-        status[filename] = "written"
+        status[key] = "written"
+
+    status["guisettings"] = patch_guisettings(home_dir)
+    status["addons_db"] = sync_addons_db(home_dir)
 
     if _is_root() and home_dir.exists():
         st = home_dir.stat()

@@ -535,6 +535,7 @@ fn ota_tarball_contains_linuxtv_artifacts_and_boot_menu() {
     assert!(mf.files.contains_key("/usr/local/bin/btv-mode-switch"));
     assert!(mf.files.contains_key("/usr/local/bin/btv-start-linuxtv"));
     assert!(mf.files.contains_key("/usr/local/bin/btv-linuxtv-init"));
+    assert!(mf.files.contains_key("/usr/local/bin/btv-linuxtv-setup"));
 
     let dec = GzDecoder::new(Cursor::new(payload));
     let mut arch = Archive::new(dec);
@@ -553,6 +554,7 @@ fn ota_tarball_contains_linuxtv_artifacts_and_boot_menu() {
     assert!(paths.iter().any(|p| p == "rootfs/usr/local/bin/btv-mode-switch"));
     assert!(paths.iter().any(|p| p == "rootfs/usr/local/bin/btv-start-linuxtv"));
     assert!(paths.iter().any(|p| p == "rootfs/usr/local/bin/btv-linuxtv-init"));
+    assert!(paths.iter().any(|p| p == "rootfs/usr/local/bin/btv-linuxtv-setup"));
     assert!(paths.iter().any(|p| p.ends_with("/12-nura-linuxtv.desktop")));
     assert!(paths.iter().any(|p| p.ends_with("/nura_linuxtv.svg")));
     assert!(profiles_json.contains("\"linuxtv\""));

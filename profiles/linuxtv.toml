@@ -13,8 +13,25 @@ alpine_optional = [
   "kodi-inputstream-ffmpegdirect",
   "kodi-inputstream-rtmp",
   "kodi-pvr-iptvsimple",
+  "kodi-vfs-libarchive",
   "kodi-polkit",
-  "libcec"
+  "libcec",
+  "py3-pycryptodome",
+  "py3-pycryptodomex",
+  "py3-requests",
+  "py3-urllib3",
+  "py3-certifi",
+  "py3-idna",
+  "py3-charset-normalizer",
+  "py3-six",
+  "py3-websocket-client",
+  "py3-beautifulsoup4",
+  "py3-dateutil",
+  "py3-pillow",
+  "squashfs-tools",
+  "7zip",
+  "unzip",
+  "curl"
 ]
 debian_required = [
   "kodi"

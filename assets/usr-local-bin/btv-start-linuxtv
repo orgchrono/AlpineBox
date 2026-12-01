@@ -68,6 +68,11 @@ if [ -z "$KODI_BIN" ]; then
     exec /usr/local/bin/btv-start-desktop
 fi
 
+if [ -r /lib/libgcompat.so.0 ] && [ -r /lib/libgcc_s.so.1 ] && [ -r /usr/local/lib/libbtv-wvcompat.so ]; then
+    export LD_PRELOAD="/lib/libgcompat.so.0:/lib/libgcc_s.so.1:/usr/local/lib/libbtv-wvcompat.so"
+    printf '%s\n' "INFO: Widevine compat LD_PRELOAD ativo" >>"$LOG_FILE"
+fi
+
 printf '%s\n' "INFO: iniciando $KODI_BIN $KODI_EXTRA (HOME=$HOME)" >>"$LOG_FILE"
 if [ -n "$KODI_EXTRA" ]; then
     "$KODI_BIN" "$KODI_EXTRA" "$@" >>"$LOG_FILE" 2>&1
@@ -75,6 +80,9 @@ else
     "$KODI_BIN" "$@" >>"$LOG_FILE" 2>&1
 fi
 RC=$?
+
+# Nunca vazar LD_PRELOAD do Widevine para o Desktop E16 / Firefox
+unset LD_PRELOAD
 
 # Ao encerrar o Kodi (ex.: Quit -> Voltar ao Desktop), restaura modo desktop e inicia E16 diretamente na tty1
 set_session_mode "desktop"
