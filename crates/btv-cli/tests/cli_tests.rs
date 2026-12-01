@@ -3,13 +3,16 @@ use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
+use btv_cli::builder_cmd::resolve_github_release_asset;
 use btv_cli::context::AppContext;
 use btv_cli::dtb::extract_dtbs_from_image;
+use btv_cli::init_cmd::{run_init, InitOptions};
 use btv_cli::leds::apply_calibration_json_to_board_toml;
 use btv_cli::ota::{
     build_ota_tar_gz, build_ota_tar_gz_with_manifest, compute_stage_manifest, diff_manifests,
-    OtaOptions,
+    OtaOptions, BACKUP_SNAPSHOT_ITEMS,
 };
+use btv_cli::sources_cmd::{render_sources_summary, run_sources_list};
 use btv_cli::stage::render_to_dir;
 use btv_cli::test_suite::build_test_runner_script;
 use btv_schema::{load_board, load_profiles, load_toml, validate_all, BoardSpec, LedGroup, UserConfig};
@@ -567,6 +570,130 @@ fn ota_tarball_contains_linuxtv_artifacts_and_boot_menu() {
     assert!(apply_ota_sh.contains("BTV_CMA_MB=\"128\""));
     assert!(apply_ota_sh.contains("--sync-extlinux"));
     assert!(apply_ota_sh.contains("btv-linuxtv-setup --ensure-only"));
+    assert!(apply_ota_sh.contains("printf 'desktop\\n' > /run/btv-session-mode"));
+    for item in [
+        "extlinux/extlinux.conf",
+        "boot/extlinux/extlinux.conf",
+        "usr/local/bin/btv-mode-switch",
+        "usr/local/bin/btv-linuxtv-setup",
+    ] {
+        assert!(
+            BACKUP_SNAPSHOT_ITEMS.contains(item),
+            "BACKUP_SNAPSHOT_ITEMS missing {item}"
+        );
+    }
 }
 
+#[test]
+fn btv_init_generates_valid_config_and_respects_force() {
+    let root = repo_root();
+    let tmp_dir = std::env::temp_dir().join("btv_init_cli_test");
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir).unwrap();
+    let out_file = tmp_dir.join("btv.generated.toml");
+
+    let opts = InitOptions {
+        board: "btv-e9-xt-mx5".into(),
+        profiles: vec!["base-desktop".into(), "hub-sala".into(), "linuxtv".into()],
+        user: "box".into(),
+        hostname: "box".into(),
+        ssh_pubkey: Some("~/.ssh/id_test.pub".into()),
+        ssh_password: None,
+        led_preset: "cinema".into(),
+        out: out_file.clone(),
+        force: false,
+    };
+
+    let created = run_init(&root, &opts).unwrap();
+    assert_eq!(created, out_file);
+    let parsed: UserConfig = load_toml(&out_file).unwrap();
+    assert_eq!(parsed.board, "btv-e9-xt-mx5");
+    assert_eq!(parsed.device.ssh_pubkey_path, "~/.ssh/id_test.pub");
+    assert_eq!(parsed.device.ssh_password, "");
+    let board = load_board(&root.join("boards"), &parsed.board).unwrap();
+    let profiles = load_profiles(&root.join("profiles"), &parsed.profiles).unwrap();
+    validate_all(&parsed, &board, &profiles).unwrap();
+
+    // Refuse overwrite without --force
+    let err = run_init(&root, &opts).unwrap_err();
+    assert!(err.to_string().contains("ja existe"));
+
+    // Allow overwrite with --force and empty pubkey fallback to password "1"
+    let mut opts_force = opts;
+    opts_force.force = true;
+    opts_force.ssh_pubkey = Some(String::new());
+    run_init(&root, &opts_force).unwrap();
+    let parsed2: UserConfig = load_toml(&out_file).unwrap();
+    assert_eq!(parsed2.device.ssh_password, "1");
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn resolves_armbian_rolling_asset_ignoring_sha_and_empty_releases() {
+    let api_json = r#"[
+      {
+        "tag_name": "26.11.0-trunk.147",
+        "assets": [
+          {
+            "name": "Armbian_community_26.11.0-trunk.147_Orangepi5_trixie_current_minimal.img.xz",
+            "browser_download_url": "https://github.com/armbian/community/releases/download/26.11.0-trunk.147/opi5.img.xz",
+            "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      },
+      {
+        "tag_name": "26.11.0-trunk.137",
+        "assets": [
+          {
+            "name": "Armbian_community_26.11.0-trunk.137_Rk322x-box_trixie_current_6.18.64_minimal.img.xz.sha",
+            "browser_download_url": "https://github.com/armbian/community/releases/download/26.11.0-trunk.137/Armbian.img.xz.sha",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          {
+            "name": "Armbian_community_26.11.0-trunk.137_Rk322x-box_trixie_current_6.18.64_minimal.img.xz",
+            "browser_download_url": "https://github.com/armbian/community/releases/download/26.11.0-trunk.137/Armbian_community_26.11.0-trunk.137_Rk322x-box_trixie_current_6.18.64_minimal.img.xz",
+            "digest": "sha256:20e40a14cbfff4cea1f40638d966eb5224b6115b5546e0b6fed327796c9d74e9"
+          }
+        ]
+      }
+    ]"#;
+    let needles = vec![
+        "Rk322x-box".to_string(),
+        "trixie_current".to_string(),
+        "_minimal.img.xz".to_string(),
+    ];
+    let (name, url, sha) = resolve_github_release_asset(api_json, &needles).unwrap();
+    assert_eq!(
+        name,
+        "Armbian_community_26.11.0-trunk.137_Rk322x-box_trixie_current_6.18.64_minimal.img.xz"
+    );
+    assert!(url.ends_with(".img.xz"));
+    assert_eq!(
+        sha,
+        "20e40a14cbfff4cea1f40638d966eb5224b6115b5546e0b6fed327796c9d74e9"
+    );
+}
+
+#[test]
+fn renders_sources_json_in_stage_and_lists_all_pillars() {
+    let root = repo_root();
+    let ctx = AppContext::load(Some(&root), Some(&root.join("btv.example.toml"))).unwrap();
+    let tmp_dir = std::env::temp_dir().join("btv_sources_stage_test");
+    let _ = fs::remove_dir_all(&tmp_dir);
+
+    render_to_dir(&ctx, &tmp_dir).unwrap();
+    let sources_json = fs::read_to_string(tmp_dir.join("rootfs/etc/btv/sources.json")).unwrap();
+    for needle in ["armbian", "nura", "libreelec", "kodi", "slyguy", "kodi_omega"] {
+        assert!(sources_json.contains(needle), "sources.json missing '{needle}'");
+    }
+
+    let summary = render_sources_summary(&ctx);
+    for section in ["Rockchip", "Armbian", "Nura", "LibreELEC", "kodi_omega"] {
+        assert!(summary.contains(section), "sources summary missing '{section}'");
+    }
+    run_sources_list(&ctx).unwrap();
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
 

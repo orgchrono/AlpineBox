@@ -1,6 +1,6 @@
 use std::env;
 use std::io::IsTerminal;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::{CommandFactory, Parser, Subcommand};
@@ -9,10 +9,12 @@ use btv_cli::builder_cmd::{run_build, run_flash, BuildTarget, RunnerKind};
 use btv_cli::context::AppContext;
 use btv_cli::discover::discover_box;
 use btv_cli::dtb::extract_dtbs_from_image;
+use btv_cli::init_cmd::{run_init, InitOptions};
 use btv_cli::leds::{handle_leds, LedsAction};
 use btv_cli::logs::capture_logs;
 use btv_cli::ota::run_ota;
 use btv_cli::pipeline::{run_pipeline, PipelineOptions, PipelineStage};
+use btv_cli::sources_cmd::{run_sources, SourcesAction};
 use btv_cli::ssh::{resolve_ssh_target, run_interactive_ssh};
 use btv_cli::stage::render_to_dir;
 use btv_cli::test_suite::{run_ssh_tests, TestSuiteKind};
@@ -43,8 +45,34 @@ pub struct Cli {
 pub enum Commands {
     /// Abre dashboard TUI interativo (ratatui)
     Tui,
+    /// Gera um btv.toml inicial validado detectando chave SSH local
+    Init {
+        #[arg(long, default_value = "btv-e9-xt-mx5")]
+        board: String,
+        #[arg(long, value_delimiter = ',', default_values_t = ["base-desktop".to_string(), "hub-sala".to_string(), "linuxtv".to_string()])]
+        profiles: Vec<String>,
+        #[arg(long, default_value = "box")]
+        user: String,
+        #[arg(long, default_value = "box")]
+        hostname: String,
+        #[arg(long)]
+        ssh_pubkey: Option<String>,
+        #[arg(long)]
+        ssh_password: Option<String>,
+        #[arg(long, default_value = "standard")]
+        led_preset: String,
+        #[arg(long, default_value = "btv.toml")]
+        out: PathBuf,
+        #[arg(long)]
+        force: bool,
+    },
     /// Valida btv.toml, placa, perfis OpenRC e manifesto de fontes
     Validate,
+    /// Lista, testa conectividade ou baixa fontes upstream configuradas em sources.toml
+    Sources {
+        #[command(subcommand)]
+        action: Option<SourcesAction>,
+    },
     /// Operacoes sobre JSON Schemas SSOT
     Schema {
         #[command(subcommand)]
@@ -142,6 +170,8 @@ pub enum Commands {
         runner: RunnerKind,
         #[arg(long)]
         base_image: Option<PathBuf>,
+        #[arg(long)]
+        compress: bool,
     },
     /// Grava imagem na eMMC via rkdeveloptool (Linux nativo ou WSL2/usbipd no Windows)
     Flash {
@@ -157,6 +187,167 @@ pub enum SchemaAction {
         #[arg(long, default_value = "schemas")]
         out: PathBuf,
     },
+}
+
+#[inline(never)]
+fn with_ctx<F>(root_opt: Option<&Path>, cfg_opt: Option<&Path>, f: F) -> Result<()>
+where
+    F: FnOnce(&mut AppContext) -> Result<()>,
+{
+    let mut ctx = AppContext::load(root_opt, cfg_opt)?;
+    f(&mut ctx)
+}
+
+#[inline(never)]
+fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> Result<()> {
+    match cmd {
+        Commands::Tui => {
+            if !std::io::stdout().is_terminal() {
+                Cli::command().print_help()?;
+                println!();
+                return Ok(());
+            }
+            run_tui(root_opt, cfg_opt)?;
+        }
+        Commands::Init {
+            board,
+            profiles,
+            user,
+            hostname,
+            ssh_pubkey,
+            ssh_password,
+            led_preset,
+            out,
+            force,
+        } => {
+            let root = btv_cli::context::resolve_repo_root(root_opt)?;
+            let opts = InitOptions {
+                board,
+                profiles,
+                user,
+                hostname,
+                ssh_pubkey,
+                ssh_password,
+                led_preset,
+                out,
+                force,
+            };
+            let _ = run_init(&root, &opts)?;
+        }
+        Commands::Validate => with_ctx(root_opt, cfg_opt, |ctx| {
+            println!(
+                "[OK] Config '{}' | Placa '{}' ({}, {}MB RAM) | Perfis: {} | LEDs: {}",
+                ctx.config_path.display(),
+                ctx.board.id,
+                ctx.board.soc,
+                ctx.board.ram_mb,
+                ctx.profiles
+                    .iter()
+                    .map(|p| p.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                ctx.board.leds.len()
+            );
+            Ok(())
+        })?,
+        Commands::Sources { action } => with_ctx(root_opt, cfg_opt, |ctx| {
+            run_sources(ctx, action)
+        })?,
+        Commands::Schema { action } => match action {
+            SchemaAction::Export { out } => {
+                let root = btv_cli::context::resolve_repo_root(root_opt)?;
+                let target = if out.is_absolute() { out } else { root.join(out) };
+                let files = export_json_schemas(&target)?;
+                for f in files {
+                    println!("[schema] {}", f.display());
+                }
+            }
+        },
+        Commands::Render { out } => with_ctx(root_opt, cfg_opt, |ctx| {
+            let target = if out.is_absolute() { out } else { ctx.root.join(&out) };
+            render_to_dir(ctx, &target)?;
+            println!("[render] SSOT e assets materializados em '{}'", target.display());
+            Ok(())
+        })?,
+        Commands::Discover { subnet } => with_ctx(root_opt, cfg_opt, |ctx| {
+            let _ = discover_box(ctx, subnet.as_deref())?;
+            Ok(())
+        })?,
+        Commands::Deploy {
+            host,
+            plan,
+            skip_packages,
+            skip_tests,
+            no_rollback,
+            force_x_restart,
+            suite,
+            from,
+            to,
+        } => with_ctx(root_opt, cfg_opt, |ctx| {
+            let opts = PipelineOptions {
+                host,
+                plan_only: plan,
+                skip_packages,
+                skip_tests,
+                no_rollback,
+                force_x_restart,
+                suite,
+                from,
+                to,
+            };
+            let _ = run_pipeline(ctx, &opts)?;
+            Ok(())
+        })?,
+        Commands::Ota { host, dry_run, out } => with_ctx(root_opt, cfg_opt, |ctx| {
+            run_ota(ctx, host.as_deref(), dry_run, out.as_deref())
+        })?,
+        Commands::Ssh { host } => with_ctx(root_opt, cfg_opt, |ctx| {
+            let ip = resolve_ssh_target(host.as_deref(), &ctx.config.device, &ctx.state.last_discovered_ip);
+            run_interactive_ssh(&ip, &ctx.config.device, None)
+        })?,
+        Commands::Logs { host, out } => with_ctx(root_opt, cfg_opt, |ctx| {
+            let _ = capture_logs(ctx, host.as_deref(), out.as_deref())?;
+            Ok(())
+        })?,
+        Commands::Test {
+            host,
+            suite,
+            json,
+            out,
+        } => with_ctx(root_opt, cfg_opt, |ctx| {
+            let _ = run_ssh_tests(ctx, host.as_deref(), suite, json, out.as_deref())?;
+            Ok(())
+        })?,
+        Commands::Leds { action } => with_ctx(root_opt, cfg_opt, |ctx| {
+            handle_leds(ctx, action)
+        })?,
+        Commands::Uart { port, baud } => with_ctx(root_opt, cfg_opt, |ctx| {
+            run_uart_monitor(ctx, port.as_deref(), baud)
+        })?,
+        Commands::ExtractDtb { image, out, max } => {
+            let root = btv_cli::context::resolve_repo_root(root_opt)?;
+            let target = if out.is_absolute() { out } else { root.join(out) };
+            let (dtbs, rep) = extract_dtbs_from_image(&image, &target, max)?;
+            println!(
+                "[extract-dtb] {} DTB(s) extraido(s) em '{}'. Relatorio: '{}'",
+                dtbs.len(),
+                target.display(),
+                rep.display()
+            );
+        }
+        Commands::Build {
+            target,
+            runner,
+            base_image,
+            compress,
+        } => with_ctx(root_opt, cfg_opt, |ctx| {
+            run_build(ctx, target, runner, base_image.as_deref(), compress)
+        })?,
+        Commands::Flash { image } => with_ctx(root_opt, cfg_opt, |ctx| {
+            run_flash(ctx, image.as_deref())
+        })?,
+    }
+    Ok(())
 }
 
 fn main() -> Result<()> {
@@ -188,131 +379,7 @@ fn main() -> Result<()> {
         return run_tui(root_opt, cfg_opt);
     };
 
-    match cmd {
-        Commands::Tui => {
-            if !std::io::stdout().is_terminal() {
-                Cli::command().print_help()?;
-                println!();
-                return Ok(());
-            }
-            run_tui(root_opt, cfg_opt)?;
-        }
-        Commands::Validate => {
-            let ctx = AppContext::load(root_opt, cfg_opt)?;
-            println!(
-                "[OK] Config '{}' | Placa '{}' ({}, {}MB RAM) | Perfis: {} | LEDs: {}",
-                ctx.config_path.display(),
-                ctx.board.id,
-                ctx.board.soc,
-                ctx.board.ram_mb,
-                ctx.profiles
-                    .iter()
-                    .map(|p| p.id.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                ctx.board.leds.len()
-            );
-        }
-        Commands::Schema { action } => match action {
-            SchemaAction::Export { out } => {
-                let root = btv_cli::context::resolve_repo_root(root_opt)?;
-                let target = if out.is_absolute() { out } else { root.join(out) };
-                let files = export_json_schemas(&target)?;
-                for f in files {
-                    println!("[schema] {}", f.display());
-                }
-            }
-        },
-        Commands::Render { out } => {
-            let ctx = AppContext::load(root_opt, cfg_opt)?;
-            let target = if out.is_absolute() { out } else { ctx.root.join(out) };
-            render_to_dir(&ctx, &target)?;
-            println!("[render] SSOT e assets materializados em '{}'", target.display());
-        }
-        Commands::Discover { subnet } => {
-            let mut ctx = AppContext::load(root_opt, cfg_opt)?;
-            let _ = discover_box(&mut ctx, subnet.as_deref())?;
-        }
-        Commands::Deploy {
-            host,
-            plan,
-            skip_packages,
-            skip_tests,
-            no_rollback,
-            force_x_restart,
-            suite,
-            from,
-            to,
-        } => {
-            let mut ctx = AppContext::load(root_opt, cfg_opt)?;
-            let opts = PipelineOptions {
-                host,
-                plan_only: plan,
-                skip_packages,
-                skip_tests,
-                no_rollback,
-                force_x_restart,
-                suite,
-                from,
-                to,
-            };
-            let _ = run_pipeline(&mut ctx, &opts)?;
-        }
-        Commands::Ota { host, dry_run, out } => {
-            let mut ctx = AppContext::load(root_opt, cfg_opt)?;
-            run_ota(&mut ctx, host.as_deref(), dry_run, out.as_deref())?;
-        }
-        Commands::Ssh { host } => {
-            let ctx = AppContext::load(root_opt, cfg_opt)?;
-            let ip = resolve_ssh_target(host.as_deref(), &ctx.config.device, &ctx.state.last_discovered_ip);
-            run_interactive_ssh(&ip, &ctx.config.device, None)?;
-        }
-        Commands::Logs { host, out } => {
-            let mut ctx = AppContext::load(root_opt, cfg_opt)?;
-            let _ = capture_logs(&mut ctx, host.as_deref(), out.as_deref())?;
-        }
-        Commands::Test {
-            host,
-            suite,
-            json,
-            out,
-        } => {
-            let mut ctx = AppContext::load(root_opt, cfg_opt)?;
-            let _ = run_ssh_tests(&mut ctx, host.as_deref(), suite, json, out.as_deref())?;
-        }
-        Commands::Leds { action } => {
-            let mut ctx = AppContext::load(root_opt, cfg_opt)?;
-            handle_leds(&mut ctx, action)?;
-        }
-        Commands::Uart { port, baud } => {
-            let ctx = AppContext::load(root_opt, cfg_opt)?;
-            run_uart_monitor(&ctx, port.as_deref(), baud)?;
-        }
-        Commands::ExtractDtb { image, out, max } => {
-            let root = btv_cli::context::resolve_repo_root(root_opt)?;
-            let target = if out.is_absolute() { out } else { root.join(out) };
-            let (dtbs, rep) = extract_dtbs_from_image(&image, &target, max)?;
-            println!(
-                "[extract-dtb] {} DTB(s) extraido(s) em '{}'. Relatorio: '{}'",
-                dtbs.len(),
-                target.display(),
-                rep.display()
-            );
-        }
-        Commands::Build {
-            target,
-            runner,
-            base_image,
-        } => {
-            let ctx = AppContext::load(root_opt, cfg_opt)?;
-            run_build(&ctx, target, runner, base_image.as_deref())?;
-        }
-        Commands::Flash { image } => {
-            let ctx = AppContext::load(root_opt, cfg_opt)?;
-            run_flash(&ctx, image.as_deref())?;
-        }
-    }
-    Ok(())
+    dispatch(cmd, root_opt, cfg_opt)
 }
 
 #[cfg(test)]

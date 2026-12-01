@@ -56,13 +56,25 @@ fi
 
 DTB_REL=$(awk '/^[[:space:]]*fdt[[:space:]]+/{print $2; exit}' "$EXT_FILE" 2>/dev/null | sed 's|^/||')
 if [ -n "$DTB_REL" ] && [ -f "$MNT_CHK/$DTB_REL" ]; then
-    if dtc -I dtb -O dts "$MNT_CHK/$DTB_REL" 2>/dev/null | awk '/hdmi@200a0000/{f=1} f&&/status =/{print; exit}' | grep -q "okay"; then
+    DTB_DTS=$(dtc -I dtb -O dts "$MNT_CHK/$DTB_REL" 2>/dev/null || true)
+    if printf '%s\n' "$DTB_DTS" | awk '/hdmi@200a0000/{f=1} f&&/status =/{print; exit}' | grep -q "okay"; then
         pass "DTB $DTB_REL HDMI okay"
     else
         fail "DTB $DTB_REL sem hdmi@200a0000 status=okay"
     fi
+    if printf '%s\n' "$DTB_DTS" | awk '/gpio-leds/{f=1} f{print} f&&/^\t\};/{exit}' | grep -q 'default-state = "off"'; then
+        pass "DTB $DTB_REL gpio-leds default-state=off"
+    else
+        fail "DTB $DTB_REL sem gpio-leds default-state=off"
+    fi
 else
     fail "DTB $DTB_REL nao encontrado na imagem"
+fi
+
+if [ -x "$MNT_CHK/usr/local/bin/btv-mode-switch" ] && [ -x "$MNT_CHK/usr/local/bin/btv-linuxtv-setup" ]; then
+    pass "Scripts LinuxTV (btv-mode-switch + btv-linuxtv-setup) presentes e executaveis"
+else
+    fail "Scripts LinuxTV ausentes ou sem permissao de execucao"
 fi
 
 grep -q "^box:" "$MNT_CHK/etc/passwd" 2>/dev/null && pass "Usuario box em /etc/passwd" || fail "Usuario box ausente"

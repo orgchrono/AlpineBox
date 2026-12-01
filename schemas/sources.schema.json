@@ -15,6 +15,36 @@
     "images": {
       "$ref": "#/definitions/ImagesManifest"
     },
+    "kodi": {
+      "default": {
+        "release_series": "",
+        "repos": [],
+        "widevine_base_url": "",
+        "widevine_modules_url": ""
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/KodiSource"
+        }
+      ]
+    },
+    "nura": {
+      "default": {
+        "device_target": "",
+        "home_url": "",
+        "images_url": "",
+        "notes": "",
+        "pmaports_repo": "",
+        "pmbootstrap_repo": "",
+        "repo_mirror": "",
+        "wiki_url": ""
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/NuraSource"
+        }
+      ]
+    },
     "rkbin": {
       "$ref": "#/definitions/RkbinSource"
     },
@@ -32,6 +62,14 @@
       ],
       "properties": {
         "branch": {
+          "type": "string"
+        },
+        "minirootfs_sha256": {
+          "default": "",
+          "type": "string"
+        },
+        "minirootfs_url": {
+          "default": "",
           "type": "string"
         },
         "mirror": {
@@ -55,7 +93,34 @@
         "filename"
       ],
       "properties": {
+        "asset_contains": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "filename": {
+          "type": "string"
+        },
+        "page_url": {
+          "default": "",
+          "type": "string"
+        },
+        "releases_api_url": {
+          "default": "",
+          "type": "string"
+        },
+        "releases_url": {
+          "default": "",
+          "type": "string"
+        },
+        "repo_url": {
+          "default": "",
+          "type": "string"
+        },
+        "role": {
+          "default": "",
           "type": "string"
         },
         "sha256": {
@@ -80,6 +145,109 @@
         },
         "libreelec": {
           "$ref": "#/definitions/ImageSource"
+        },
+        "multitool": {
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ImageSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "KodiRepoSource": {
+      "type": "object",
+      "required": [
+        "datadir",
+        "id",
+        "xml_url"
+      ],
+      "properties": {
+        "datadir": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "project_url": {
+          "default": "",
+          "type": "string"
+        },
+        "xml_url": {
+          "type": "string"
+        },
+        "zip_fallback_id": {
+          "default": "",
+          "type": "string"
+        },
+        "zip_fallback_url": {
+          "default": "",
+          "type": "string"
+        }
+      }
+    },
+    "KodiSource": {
+      "type": "object",
+      "properties": {
+        "release_series": {
+          "default": "",
+          "type": "string"
+        },
+        "repos": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/KodiRepoSource"
+          }
+        },
+        "widevine_base_url": {
+          "default": "",
+          "type": "string"
+        },
+        "widevine_modules_url": {
+          "default": "",
+          "type": "string"
+        }
+      }
+    },
+    "NuraSource": {
+      "type": "object",
+      "properties": {
+        "device_target": {
+          "default": "",
+          "type": "string"
+        },
+        "home_url": {
+          "default": "",
+          "type": "string"
+        },
+        "images_url": {
+          "default": "",
+          "type": "string"
+        },
+        "notes": {
+          "default": "",
+          "type": "string"
+        },
+        "pmaports_repo": {
+          "default": "",
+          "type": "string"
+        },
+        "pmbootstrap_repo": {
+          "default": "",
+          "type": "string"
+        },
+        "repo_mirror": {
+          "default": "",
+          "type": "string"
+        },
+        "wiki_url": {
+          "default": "",
+          "type": "string"
         }
       }
     },
@@ -91,6 +259,10 @@
         "repo_url"
       ],
       "properties": {
+        "alt_loader_url": {
+          "default": "",
+          "type": "string"
+        },
         "loader_name": {
           "type": "string"
         },
@@ -101,7 +273,15 @@
         "loader_url": {
           "type": "string"
         },
+        "notes": {
+          "default": "",
+          "type": "string"
+        },
         "repo_url": {
+          "type": "string"
+        },
+        "rkdeveloptool_url": {
+          "default": "",
           "type": "string"
         }
       }

@@ -2,10 +2,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use btv_schema::{
-    export_json_schemas, load_board, load_profiles, load_toml, validate_all, BoardSpec,
-    IrPowerAction, LedBehaviorPreset, LedEffect, LedEffectSpeed, LedGroup, LedPinDrive, LedRole,
-    LedSemanticsSpec, LedSpec, LedStatePreset, PinDriveState, ProfileSpec, ResolvedPlan,
-    SchemaError, SourcesManifest, UserConfig,
+    export_json_schemas, load_board, load_profiles, load_toml, validate_all, validate_sources,
+    BoardSpec, IrPowerAction, KodiRepoSource, LedBehaviorPreset, LedEffect, LedEffectSpeed,
+    LedGroup, LedPinDrive, LedRole, LedSemanticsSpec, LedSpec, LedStatePreset, PinDriveState,
+    ProfileSpec, ResolvedPlan, SchemaError, SourcesManifest, UserConfig,
 };
 
 fn repo_root() -> PathBuf {
@@ -23,7 +23,16 @@ fn parses_and_validates_all_repo_ssot_files() {
     let cfg: UserConfig = load_toml(&root.join("btv.example.toml")).unwrap();
     let sources: SourcesManifest = load_toml(&root.join("sources.toml")).unwrap();
     assert_eq!(sources.version, "0.4.0");
+    validate_sources(&sources).unwrap();
     assert!(!sources.rkbin.loader_url.is_empty());
+    assert!(!sources.nura.home_url.is_empty());
+    assert!(!sources.images.armbian.url.is_empty());
+    assert!(!sources.images.libreelec.url.is_empty());
+    assert!(!sources.kodi.widevine_modules_url.is_empty());
+    let kodi_ids: Vec<&str> = sources.kodi.repos.iter().map(|r| r.id.as_str()).collect();
+    for expected in ["kodi_omega", "slyguy", "castagnait", "sandmann79"] {
+        assert!(kodi_ids.contains(&expected), "missing kodi repo '{expected}'");
+    }
 
     let boards_dir = root.join("boards");
     let profiles_dir = root.join("profiles");
@@ -439,4 +448,35 @@ fn resolves_led_presets_manual_overrides_and_rejects_incoherent_specs() {
     let mut bad_duty_board = board.clone();
     bad_duty_board.leds[0].default_duty = Some(100);
     assert!(validate_all(&base_cfg, &bad_duty_board, &profiles).is_err());
+}
+
+#[test]
+fn rejects_invalid_sources_manifest() {
+    let root = repo_root();
+    let valid: SourcesManifest = load_toml(&root.join("sources.toml")).unwrap();
+
+    let mut short_sha = valid.clone();
+    short_sha.rkbin.loader_sha256 = "abcd".into();
+    let err = validate_sources(&short_sha).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("SHA-256")));
+
+    let mut non_hex_sha = valid.clone();
+    non_hex_sha.images.armbian.sha256 = "z".repeat(64);
+    let err = validate_sources(&non_hex_sha).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("SHA-256")));
+
+    let mut bad_url = valid.clone();
+    bad_url.nura.home_url = "ftp://nura.eco/".into();
+    let err = validate_sources(&bad_url).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("URL")));
+
+    let mut dup_kodi = valid;
+    dup_kodi.kodi.repos.push(KodiRepoSource {
+        id: "slyguy".into(),
+        xml_url: "https://slyguy.uk/addons.xml".into(),
+        datadir: "https://slyguy.uk/".into(),
+        ..Default::default()
+    });
+    let err = validate_sources(&dup_kodi).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("Duplicate Kodi repo id")));
 }

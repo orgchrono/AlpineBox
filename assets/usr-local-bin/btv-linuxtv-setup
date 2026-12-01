@@ -28,6 +28,7 @@ LIBGCC_CANDIDATES = (Path("/lib/libgcc_s.so.1"), Path("/usr/lib/libgcc_s.so.1"))
 
 SLYGUY_MODULES_URL = "https://slyguy.uk/.decryptmodules/modules.json.gz"
 SLYGUY_WV_BASE = "https://slyguy.uk/.decryptmodules/widevine/"
+DEFAULT_SOURCES_JSON = Path("/etc/btv/sources.json")
 
 REPO_SOURCES = (
     (
@@ -57,6 +58,47 @@ DIRECT_ZIP_FALLBACKS = {
     "repository.castagnait": "https://castagnait.github.io/repository.castagnait/repository.castagnait-2.0.1.zip",
     "repository.sandmann79.plugins": "https://github.com/Sandmann79/xbmc/releases/download/Repository/repository.sandmann79.plugins-1.0.4.zip",
 }
+
+
+def load_kodi_sources(
+    sources_json: Path = DEFAULT_SOURCES_JSON,
+) -> tuple[str, str, tuple[tuple[str, str, str], ...], dict[str, str]]:
+    """Carrega repositorios Kodi e URLs Widevine de /etc/btv/sources.json com fallback seguro."""
+    wv_modules = SLYGUY_MODULES_URL
+    wv_base = SLYGUY_WV_BASE
+    repos = REPO_SOURCES
+    fallbacks = dict(DIRECT_ZIP_FALLBACKS)
+    try:
+        if sources_json.is_file():
+            data = json.loads(sources_json.read_text(encoding="utf-8"))
+            kodi = data.get("kodi") or {}
+            if isinstance(kodi, dict):
+                mod_u = str(kodi.get("widevine_modules_url") or "").strip()
+                base_u = str(kodi.get("widevine_base_url") or "").strip()
+                if mod_u:
+                    wv_modules = mod_u
+                if base_u:
+                    wv_base = base_u
+                raw_repos = kodi.get("repos")
+                if isinstance(raw_repos, list) and raw_repos:
+                    parsed_repos: list[tuple[str, str, str]] = []
+                    for entry in raw_repos:
+                        if not isinstance(entry, dict):
+                            continue
+                        rid = str(entry.get("id") or "").strip()
+                        xml_u = str(entry.get("xml_url") or "").strip()
+                        ddir = str(entry.get("datadir") or "").strip()
+                        if rid and xml_u and ddir:
+                            parsed_repos.append((rid, xml_u, ddir))
+                        fid = str(entry.get("zip_fallback_id") or "").strip()
+                        furl = str(entry.get("zip_fallback_url") or "").strip()
+                        if fid and furl:
+                            fallbacks[fid] = furl
+                    if parsed_repos:
+                        repos = tuple(parsed_repos)
+    except Exception:
+        return SLYGUY_MODULES_URL, SLYGUY_WV_BASE, REPO_SOURCES, dict(DIRECT_ZIP_FALLBACKS)
+    return wv_modules, wv_base, repos, fallbacks
 
 DEFAULT_ADDONS = (
     "resource.language.pt_br",
@@ -261,13 +303,18 @@ def verify_widevine_dlopen(so_path: Path) -> str:
     return proc.stdout.strip()
 
 
-def install_widevine_cdm(home_dir: Path, force: bool = False) -> tuple[str, str]:
+def install_widevine_cdm(
+    home_dir: Path,
+    force: bool = False,
+    sources_json: Path = DEFAULT_SOURCES_JSON,
+) -> tuple[str, str]:
     """Baixa e valida libwidevinecdm.so Linuxarmv7 em <home_dir>/.kodi/cdm/."""
+    wv_modules_url, wv_base_url, _, _ = load_kodi_sources(sources_json)
     cdm_dir = home_dir / ".kodi" / "cdm"
     cdm_dir.mkdir(parents=True, exist_ok=True)
     so_path = cdm_dir / "libwidevinecdm.so"
 
-    raw = fetch_bytes(SLYGUY_MODULES_URL)
+    raw = fetch_bytes(wv_modules_url)
     if raw[:2] == b"\x1f\x8b":
         raw = gzip.decompress(raw)
     manifest = json.loads(raw.decode("utf-8"))
@@ -282,7 +329,7 @@ def install_widevine_cdm(home_dir: Path, force: bool = False) -> tuple[str, str]
     ver = str(chosen["ver"])
     expected_md5 = str(chosen.get("md5", "")).lower()
     src = str(chosen["src"])
-    url = src if src.startswith("http") else (SLYGUY_WV_BASE + src.lstrip("/"))
+    url = src if src.startswith("http") else (wv_base_url.rstrip("/") + "/" + src.lstrip("/"))
 
     need_download = force or not so_path.is_file()
     if not need_download and expected_md5:
@@ -308,10 +355,11 @@ def install_widevine_cdm(home_dir: Path, force: bool = False) -> tuple[str, str]
     return ver, probe
 
 
-def build_repo_catalog() -> dict[str, dict]:
+def build_repo_catalog(sources_json: Path = DEFAULT_SOURCES_JSON) -> dict[str, dict]:
     """Carrega catalogos addons.xml dos repositorios oficiais/streaming."""
+    _, _, repo_sources, _ = load_kodi_sources(sources_json)
     catalog: dict[str, dict] = {}
-    for repo_name, xml_url, datadir in REPO_SOURCES:
+    for repo_name, xml_url, datadir in repo_sources:
         try:
             raw = fetch_bytes(xml_url, timeout=30)
             if raw[:2] == b"\x1f\x8b":
@@ -381,13 +429,18 @@ def _extract_addon_zip(zip_bytes: bytes, addons_dir: Path, expected_id: str) -> 
                     shutil.copyfileobj(src, dst)
 
 
-def install_streaming_suite(home_dir: Path, force: bool = False) -> tuple[list[str], list[str]]:
+def install_streaming_suite(
+    home_dir: Path,
+    force: bool = False,
+    sources_json: Path = DEFAULT_SOURCES_JSON,
+) -> tuple[list[str], list[str]]:
     """Instala shims nativos, repositorios, traducao PT-BR e add-ons padrao de streaming."""
+    _, _, _, direct_fallbacks = load_kodi_sources(sources_json)
     addons_dir = home_dir / ".kodi" / "addons"
     addons_dir.mkdir(parents=True, exist_ok=True)
     ensure_system_python_shims(addons_dir)
 
-    catalog = build_repo_catalog()
+    catalog = build_repo_catalog(sources_json)
     installed: list[str] = []
     skipped: list[str] = []
     visited: set[str] = set()
@@ -400,7 +453,7 @@ def install_streaming_suite(home_dir: Path, force: bool = False) -> tuple[list[s
 
         existing_dir = addons_dir / aid
         entry = catalog.get(aid)
-        zip_url = entry["zip_url"] if entry else DIRECT_ZIP_FALLBACKS.get(aid)
+        zip_url = entry["zip_url"] if entry else direct_fallbacks.get(aid)
         if not zip_url:
             if not optional:
                 print(f"WARN: dependencia/add-on '{aid}' nao encontrado nos repositorios", file=sys.stderr)
@@ -417,7 +470,7 @@ def install_streaming_suite(home_dir: Path, force: bool = False) -> tuple[list[s
         try:
             zbytes = fetch_bytes(zip_url, timeout=45)
         except Exception as exc:
-            fb = DIRECT_ZIP_FALLBACKS.get(aid)
+            fb = direct_fallbacks.get(aid)
             if fb and fb != zip_url:
                 zbytes = fetch_bytes(fb, timeout=45)
             else:

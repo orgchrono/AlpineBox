@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use btv_schema::{
-    load_board, load_profiles, load_toml, validate_all, BoardSpec, ProfileSpec, ResolvedPlan,
-    RuntimeState, SourcesManifest, UserConfig,
+    load_board, load_profiles, load_toml, validate_all, validate_sources, BoardSpec, ProfileSpec,
+    ResolvedPlan, RuntimeState, SourcesManifest, UserConfig,
 };
 
 #[derive(Debug, Clone)]
@@ -36,6 +36,8 @@ impl AppContext {
 
         validate_all(&config, &board, &profiles)
             .map_err(|e| anyhow::anyhow!("SSOT validation failed: {e}"))?;
+        validate_sources(&sources)
+            .map_err(|e| anyhow::anyhow!("SSOT sources.toml validation failed: {e}"))?;
 
         let plan = ResolvedPlan::resolve(&config, &board, &profiles);
         let state_path = root.join(".btv").join("state.json");

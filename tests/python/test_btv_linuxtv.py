@@ -429,6 +429,66 @@ class TestLinuxTV(unittest.TestCase):
             for call in run_mock.call_args_list:
                 self.assertIn("btv-linuxtv-init", str(call))
 
+    def test_load_kodi_sources_reads_json_override_and_matches_sources_toml(self) -> None:
+        import json
+        import tomllib
+
+        setup_mod = load_module("btv_linuxtv_setup_sources", SETUP_SCRIPT)
+
+        # Fallback padrao quando arquivo nao existe
+        wv_mod, wv_base, repos, fallbacks = setup_mod.load_kodi_sources(Path("/nonexistent/btv_sources.json"))
+        self.assertEqual(wv_mod, setup_mod.SLYGUY_MODULES_URL)
+        self.assertEqual(wv_base, setup_mod.SLYGUY_WV_BASE)
+        self.assertEqual(repos, setup_mod.REPO_SOURCES)
+        self.assertEqual(fallbacks, setup_mod.DIRECT_ZIP_FALLBACKS)
+
+        # Consistencia 1:1 entre [kodi] em sources.toml e os defaults de btv-linuxtv-setup
+        sources_toml = tomllib.loads((REPO_ROOT / "sources.toml").read_text(encoding="utf-8"))
+        kodi = sources_toml["kodi"]
+        self.assertEqual(kodi["widevine_modules_url"], setup_mod.SLYGUY_MODULES_URL)
+        self.assertEqual(kodi["widevine_base_url"], setup_mod.SLYGUY_WV_BASE)
+        toml_repos = tuple((r["id"], r["xml_url"], r["datadir"]) for r in kodi["repos"])
+        self.assertEqual(toml_repos, setup_mod.REPO_SOURCES)
+        toml_fallbacks = {
+            r["zip_fallback_id"]: r["zip_fallback_url"]
+            for r in kodi["repos"]
+            if r.get("zip_fallback_id") and r.get("zip_fallback_url")
+        }
+        self.assertEqual(toml_fallbacks, setup_mod.DIRECT_ZIP_FALLBACKS)
+
+        # Override via JSON customizado
+        with tempfile.TemporaryDirectory() as tmp:
+            override_p = Path(tmp) / "sources.json"
+            override_p.write_text(
+                json.dumps(
+                    {
+                        "kodi": {
+                            "widevine_modules_url": "https://example.invalid/modules.json.gz",
+                            "widevine_base_url": "https://example.invalid/wv/",
+                            "repos": [
+                                {
+                                    "id": "custom_repo",
+                                    "xml_url": "https://example.invalid/addons.xml",
+                                    "datadir": "https://example.invalid/data/",
+                                    "zip_fallback_id": "repository.custom",
+                                    "zip_fallback_url": "https://example.invalid/custom.zip",
+                                }
+                            ],
+                        }
+                    }
+                ),
+                encoding="utf-8",
+                newline="\n",
+            )
+            ov_mod, ov_base, ov_repos, ov_fb = setup_mod.load_kodi_sources(override_p)
+            self.assertEqual(ov_mod, "https://example.invalid/modules.json.gz")
+            self.assertEqual(ov_base, "https://example.invalid/wv/")
+            self.assertEqual(
+                ov_repos,
+                (("custom_repo", "https://example.invalid/addons.xml", "https://example.invalid/data/"),),
+            )
+            self.assertEqual(ov_fb["repository.custom"], "https://example.invalid/custom.zip")
+
 
 if __name__ == "__main__":
     unittest.main()

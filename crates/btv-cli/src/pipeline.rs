@@ -2,7 +2,7 @@ use std::fs;
 use std::time::Instant;
 
 use anyhow::{bail, Result};
-use btv_schema::validate_all;
+use btv_schema::{validate_all, DeviceConfig};
 use chrono::Utc;
 use clap::ValueEnum;
 
@@ -115,6 +115,55 @@ pub struct PipelineSummary {
 
 fn should_run(stage: PipelineStage, opts: &PipelineOptions) -> bool {
     stage >= opts.from && stage <= opts.to
+}
+
+fn run_sudo_ssh_command(host: &str, cfg: &DeviceConfig, script: &str) -> Result<std::process::Output> {
+    let cmd = if cfg.user == "root" {
+        script.to_string()
+    } else {
+        let pw = cfg.ssh_password.replace('\'', "'\\''");
+        format!("printf '%s\\n' '{pw}' | sudo -S sh -c '{}'", script.replace('\'', "'\\''"))
+    };
+    run_ssh_command(host, cfg, &cmd)
+}
+
+fn query_remote_active_mode(host: &str, cfg: &DeviceConfig) -> Option<String> {
+    let out = run_ssh_command(host, cfg, "/usr/local/bin/btv-mode-switch status 2>/dev/null || true").ok()?;
+    let txt = String::from_utf8_lossy(&out.stdout);
+    txt.lines()
+        .find_map(|ln| ln.strip_prefix("active_mode="))
+        .map(|v| v.trim().to_string())
+}
+
+fn switch_remote_mode(host: &str, cfg: &DeviceConfig, target: &str) -> Result<()> {
+    let out = run_sudo_ssh_command(host, cfg, &format!("/usr/local/bin/btv-mode-switch {target}"))?;
+    if !out.status.success() {
+        bail!(
+            "Falha ao alternar modo da Box para '{target}': {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    if target == "desktop" {
+        let wait_sh = concat!(
+            "i=0; while [ \"$i\" -lt 35 ]; do ",
+            "if pgrep -x Xorg >/dev/null 2>&1 && pgrep -x e16 >/dev/null 2>&1 && ! pgrep -x kodi-gbm >/dev/null 2>&1 && ! pgrep -x kodi.bin >/dev/null 2>&1; then ",
+            "echo DESK_OK; exit 0; ",
+            "fi; sleep 1; i=$((i+1)); done; exit 1"
+        );
+        let w = run_ssh_command(host, cfg, wait_sh)?;
+        if !w.status.success() || !String::from_utf8_lossy(&w.stdout).contains("DESK_OK") {
+            bail!("Desktop E16 (Xorg + e16) nao subiu em 35s apos sair do modo linuxtv");
+        }
+    } else if target == "linuxtv" {
+        let wait_sh = concat!(
+            "i=0; while [ \"$i\" -lt 25 ]; do ",
+            "if ! pgrep -x Xorg >/dev/null 2>&1 && (pgrep -x kodi-gbm >/dev/null 2>&1 || pgrep -x kodi.bin >/dev/null 2>&1); then ",
+            "echo LTV_OK; exit 0; ",
+            "fi; sleep 1; i=$((i+1)); done; exit 0"
+        );
+        let _ = run_ssh_command(host, cfg, wait_sh);
+    }
+    Ok(())
 }
 
 pub fn run_pipeline_with_callback<F>(
@@ -269,9 +318,18 @@ where
 
     // [5/7] Apply
     let stage = PipelineStage::Apply;
+    let mut prior_mode: Option<String> = None;
     if should_run(stage, opts) {
         let t0 = Instant::now();
         on_event(PipelineEvent::StageStart(stage));
+        prior_mode = query_remote_active_mode(&host, &ctx.config.device);
+        if prior_mode.as_deref() == Some("linuxtv") {
+            on_event(PipelineEvent::StageLog(
+                stage,
+                "Box em modo LinuxTV; alternando temporariamente para Desktop para Apply + Verify Gate...".into(),
+            ));
+            switch_remote_mode(&host, &ctx.config.device, "desktop")?;
+        }
         let ota_opts = OtaOptions {
             skip_packages: opts.skip_packages,
             backup: summary.backup_path.is_none(),
@@ -382,6 +440,13 @@ where
             t0.elapsed().as_millis() as u64,
             format!("state committed (manifest={short})"),
         ));
+        if !summary.rolled_back && prior_mode.as_deref() == Some("linuxtv") {
+            on_event(PipelineEvent::StageLog(
+                stage,
+                "Restaurando modo LinuxTV ativo antes do deploy...".into(),
+            ));
+            let _ = switch_remote_mode(&host, &ctx.config.device, "linuxtv");
+        }
     } else {
         on_event(PipelineEvent::StageSkipped(stage, "out of --from/--to range".into()));
     }

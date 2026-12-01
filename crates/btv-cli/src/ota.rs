@@ -18,6 +18,17 @@ use crate::discover::discover_box_with_options;
 use crate::ssh::{resolve_ssh_target, run_ssh_command, stream_bytes_ssh};
 use crate::stage::render_to_dir;
 
+pub const BACKUP_SNAPSHOT_ITEMS: &str = "\
+etc/btv etc/X11 etc/chrony etc/NetworkManager/conf.d etc/asound.conf etc/sysctl.conf \
+extlinux/extlinux.conf boot/extlinux/extlinux.conf \
+etc/init.d/btv-performance etc/init.d/btv-ir-remote etc/init.d/btv-leds-early etc/init.d/btv-boot-ready \
+usr/local/bin/btv-autologin usr/local/bin/btv-start-desktop usr/local/bin/btv-open-url \
+usr/local/bin/btv-hdmi-init usr/local/bin/btv-led-ctl usr/local/bin/btv-web-hub \
+usr/local/bin/btv-ir-mouse-daemon usr/local/bin/btv-theme-switcher \
+usr/local/bin/btv-streaming-validator usr/local/bin/btv-expand-rootfs usr/local/bin/btv-appliance-ctl \
+usr/local/bin/btv-settings-gui usr/local/bin/btv-app-menu \
+usr/local/bin/btv-mode-switch usr/local/bin/btv-start-linuxtv usr/local/bin/btv-linuxtv-init usr/local/bin/btv-linuxtv-setup";
+
 #[derive(Debug, Clone)]
 pub struct OtaOptions {
     pub skip_packages: bool,
@@ -155,6 +166,7 @@ fn build_apply_ota_script(ctx: &AppContext, opts: &OtaOptions) -> String {
     let force_x = if opts.force_x_restart { 1 } else { 0 };
     let has_linuxtv = if ctx.config.profiles.iter().any(|p| p == "linuxtv") { 1 } else { 0 };
     let cma_mb = ctx.board.boot.cma_mb;
+    let backup_items = BACKUP_SNAPSHOT_ITEMS;
 
     format!(
         r#"#!/bin/sh
@@ -203,13 +215,7 @@ if [ "$DO_BACKUP" -eq 1 ]; then
     mkdir -p /var/backups/btv
     BACKUP_PATH="/var/backups/btv/pre_$(date -u +%Y%m%d_%H%M%S 2>/dev/null || echo 0).tar.gz"
     ITEMS=""
-    for p in etc/btv etc/X11 etc/chrony etc/NetworkManager/conf.d etc/asound.conf etc/sysctl.conf extlinux/extlinux.conf boot/extlinux/extlinux.conf etc/init.d/btv-performance etc/init.d/btv-ir-remote etc/init.d/btv-leds-early etc/init.d/btv-boot-ready \
-             usr/local/bin/btv-autologin usr/local/bin/btv-start-desktop usr/local/bin/btv-open-url \
-             usr/local/bin/btv-hdmi-init usr/local/bin/btv-led-ctl usr/local/bin/btv-web-hub \
-             usr/local/bin/btv-ir-mouse-daemon usr/local/bin/btv-theme-switcher \
-             usr/local/bin/btv-streaming-validator usr/local/bin/btv-expand-rootfs usr/local/bin/btv-appliance-ctl \
-             usr/local/bin/btv-settings-gui usr/local/bin/btv-app-menu \
-             usr/local/bin/btv-mode-switch usr/local/bin/btv-start-linuxtv usr/local/bin/btv-linuxtv-init usr/local/bin/btv-linuxtv-setup; do
+    for p in {backup_items}; do
         [ -e "/$p" ] && ITEMS="$ITEMS $p"
     done
     if [ -n "$ITEMS" ]; then
@@ -262,7 +268,7 @@ chown -R root:root /etc/btv /etc/X11 /etc/firefox /etc/chrony /etc/nftables.d /e
 chown root:root /etc/asound.conf /etc/sysctl.conf /etc/NetworkManager/conf.d/10-btv-wifi.conf 2>/dev/null || true
 chmod 700 /etc/NetworkManager/system-connections 2>/dev/null || true
 chmod 600 /etc/NetworkManager/system-connections/*.nmconnection 2>/dev/null || true
-chmod 644 /etc/btv/leds.conf /etc/btv/runtime.env /etc/btv/btv-leds-overlay.dts /etc/btv/manifest.json /etc/btv/profiles.json /etc/chrony/chrony.conf /etc/nftables.d/60_btv_appliance.nft /etc/NetworkManager/conf.d/10-btv-wifi.conf /etc/polkit-1/rules.d/*.rules /etc/asound.conf /etc/sysctl.conf /etc/locale.conf /etc/vconsole.conf 2>/dev/null || true
+chmod 644 /etc/btv/leds.conf /etc/btv/runtime.env /etc/btv/btv-leds-overlay.dts /etc/btv/manifest.json /etc/btv/profiles.json /etc/btv/sources.json /etc/chrony/chrony.conf /etc/nftables.d/60_btv_appliance.nft /etc/NetworkManager/conf.d/10-btv-wifi.conf /etc/polkit-1/rules.d/*.rules /etc/asound.conf /etc/sysctl.conf /etc/locale.conf /etc/vconsole.conf 2>/dev/null || true
 chmod 755 /etc/X11 /etc/X11/xorg.conf.d /etc/btv /etc/btv/xinitrc /etc/firefox /etc/firefox/policies \
           /etc/init.d /etc/udev /etc/udev/rules.d /etc/rc_keymaps /etc/modprobe.d \
           /etc/modules-load.d /etc/NetworkManager /etc/NetworkManager/conf.d /etc/polkit-1 /etc/polkit-1/rules.d /etc/chrony /etc/nftables.d /etc/conf.d \
@@ -493,6 +499,7 @@ if [ "$NEED_X_RESTART" -eq 1 ]; then
         sleep 1
         kill -KILL $TTY1_PIDS 2>/dev/null || true
     fi
+    mkdir -p /run && printf 'desktop\n' > /run/btv-session-mode 2>/dev/null || true
     kill -HUP 1 2>/dev/null || true
 elif pidof Xorg >/dev/null 2>&1 || pidof X >/dev/null 2>&1; then
     export DISPLAY=:0
@@ -668,14 +675,11 @@ pub fn fetch_remote_manifest(host: &str, cfg: &btv_schema::DeviceConfig) -> Opti
 }
 
 pub fn create_remote_snapshot(host: &str, cfg: &btv_schema::DeviceConfig) -> Result<Option<String>> {
-    let snap_sh = r#"mkdir -p /var/backups/btv
+    let snap_sh = format!(
+        r#"mkdir -p /var/backups/btv
 BACKUP_PATH="/var/backups/btv/pre_$(date -u +%Y%m%d_%H%M%S 2>/dev/null || echo 0).tar.gz"
 ITEMS=""
-for p in etc/btv etc/X11 etc/chrony etc/NetworkManager/conf.d etc/asound.conf etc/sysctl.conf etc/init.d/btv-performance etc/init.d/btv-ir-remote \
-         usr/local/bin/btv-autologin usr/local/bin/btv-start-desktop usr/local/bin/btv-open-url \
-         usr/local/bin/btv-hdmi-init usr/local/bin/btv-led-ctl usr/local/bin/btv-web-hub \
-         usr/local/bin/btv-ir-mouse-daemon usr/local/bin/btv-theme-switcher \
-         usr/local/bin/btv-streaming-validator usr/local/bin/btv-expand-rootfs usr/local/bin/btv-appliance-ctl; do
+for p in {BACKUP_SNAPSHOT_ITEMS}; do
     [ -e "/$p" ] && ITEMS="$ITEMS $p"
 done
 if [ -n "$ITEMS" ]; then
@@ -686,7 +690,8 @@ BCOUNT=0
 for bf in $(ls -1t /var/backups/btv/pre_*.tar.gz 2>/dev/null); do
     BCOUNT=$((BCOUNT + 1))
     [ "$BCOUNT" -gt 3 ] && rm -f "$bf" 2>/dev/null || true
-done"#;
+done"#
+    );
     let cmd = if cfg.user == "root" {
         snap_sh.to_string()
     } else {

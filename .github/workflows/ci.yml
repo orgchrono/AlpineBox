@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  validate-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain with clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate SSOT config, boards, profiles and sources
+        run: cargo run -p btv-cli -- --config btv.example.toml validate
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
+
+      - name: Run Clippy lints
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Verify exported JSON Schemas have no drift
+        run: |
+          cargo run -p btv-cli -- --config btv.example.toml schema export
+          git diff --exit-code schemas/
+
+      - name: Run Python unit tests
+        run: python3 -B -m unittest discover -s tests/python -v
+
+      - name: Syntax-check builder scripts
+        run: |
+          bash -n builder/build-image.sh builder/check-image.sh
+          python3 -m py_compile builder/patch-dtb.py

@@ -1,27 +1,96 @@
 # ==============================================================================
-# AlpineBox — Manifesto de Fontes & Checksums para Reprodutibilidade
+# AlpineBox — Manifesto SSOT de Fontes Externas, Imagens Base & Checksums
 # ==============================================================================
+# Organiza as referencias completas dos 3 pilares do projeto (Armbian, Nura/Alpine
+# e Kodi/LibreELEC) + ferramentas Rockchip para que qualquer fork seja 100%
+# reproduzivel. Veja tambem: docs/UPSTREAM-REFERENCES.md
 version = "0.4.0"
 
 [rkbin]
-loader_name = "rk322x_loader_v1.10.256.bin"
-loader_url = "https://github.com/rockchip-linux/rkbin/raw/master/bin/rk32/rk322x_loader_v1.10.256.bin"
-# Preencha com o SHA-256 esperado após baixar/verificar em máquina de referência para travar integridade
-loader_sha256 = ""
+loader_name = "rk322x_miniloader_at_v2.56.bin"
+loader_url = "https://raw.githubusercontent.com/rockchip-linux/rkbin/master/bin/rk32/rk322x_miniloader_at_v2.56.bin"
+loader_sha256 = "54e18337680fa2c566e073bf3b67793d63b2476e2ae09363cca478ab45975182"
 repo_url = "https://github.com/rockchip-linux/rkbin.git"
+alt_loader_url = "https://github.com/ilmich/rkbin/raw/refs/heads/le/rk32/rk322x_loader_v1.10.256.bin"
+rkdeveloptool_url = "https://github.com/rockchip-linux/rkdeveloptool"
+notes = "Miniloader Rockchip para inicializacao USB Maskrom (VID 2207 / PID 320b) via rkdeveloptool db."
+
+[nura]
+home_url = "https://nura.eco/"
+wiki_url = "https://wiki.nura.eco/wiki/Generic_RK322X_(rockchip-rk322x)"
+pmbootstrap_repo = "https://gitlab.nura.eco/nura/pmbootstrap.git"
+pmaports_repo = "https://gitlab.nura.eco/nura/pmaports.git"
+device_target = "rockchip-rk322x"
+repo_mirror = "https://mirror.nura.eco/postmarketos/main"
+images_url = "https://images.nura.eco/bpo/edge/"
+notes = "Nura (ex-postmarketOS) e a base historica do rootfs OpenRC/Alpine rockchip-rk322x; no target fusion o builder aceita chroot/imagem pmbootstrap local ou faz bootstrap autonomo via Alpine armv7 minirootfs."
 
 [alpine]
 branch = "edge"
 mirror = "https://dl-cdn.alpinelinux.org/alpine"
 repos = ["main", "community", "testing"]
-pmbootstrap_repo = "https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git"
+pmbootstrap_repo = "https://gitlab.nura.eco/nura/pmbootstrap.git"
+minirootfs_url = "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/armv7/alpine-minirootfs-3.24.4-armv7.tar.gz"
+minirootfs_sha256 = "2054061dafea7fe4cd38015701ee77119e780dd0382d0c32fad56986fe31b699"
 
 [images.armbian]
-filename = "Armbian_community_26.11.0-trunk.83_Rk322x-box_trixie_current_6.18.55_minimal.img.xz"
-url = ""
-sha256 = ""
+filename = "Armbian_community_26.11.0-trunk.137_Rk322x-box_trixie_current_6.18.64_minimal.img.xz"
+url = "https://github.com/armbian/community/releases/download/26.11.0-trunk.137/Armbian_community_26.11.0-trunk.137_Rk322x-box_trixie_current_6.18.64_minimal.img.xz"
+sha256 = "20e40a14cbfff4cea1f40638d966eb5224b6115b5546e0b6fed327796c9d74e9"
+page_url = "https://armbian.com/boards/rk322x-box"
+releases_url = "https://github.com/armbian/community/releases"
+releases_api_url = "https://api.github.com/repos/armbian/community/releases?per_page=10"
+asset_contains = ["Rk322x-box", "trixie_current", "_minimal.img.xz"]
+repo_url = "https://github.com/paolosabatino/armbian-build"
+role = "Fornece U-Boot/SPL/idbloader, kernel Linux current-rockchip, /lib/modules, /lib/firmware, rk322x-box.dtb e overlays (.dtbo) para os targets fusion e armbian."
 
 [images.libreelec]
-filename = "LibreELEC-RK322x.arm-11.0.img.gz"
+filename = "LibreELEC-RK322X.arm-12.2-nightly-20260311-1b9970a-rk322x.img.gz"
+url = "https://ilmich.libreelec.tv/libreelec-12/LibreELEC-RK322X.arm-12.2-nightly-20260311-1b9970a-rk322x.img.gz"
+sha256 = "6d0a24f734387f409cfc0c5df44193f2af791a8bf740d4f978bd6e29602f2d29"
+page_url = "https://ilmich.libreelec.tv/"
+releases_url = "https://ilmich.libreelec.tv/libreelec-12/"
+repo_url = "https://github.com/ilmich/LibreELEC.tv"
+role = "Imagem dedicada Kodi/LibreELEC RK322x (target libreelec) e referencia das permissoes VPU/RGA/DRM/DMA-Heap/HDMI-CEC usadas no LinuxTV."
+
+[images.multitool]
+filename = "multitool.img.xz"
 url = ""
 sha256 = ""
+page_url = "https://forum.armbian.com/topic/12656-csc-armbian-for-rk322x-tv-boxes/"
+role = "Utilitario SD opcional (Armbian CSC / jock) para backup da eMMC/NAND original e gravacao via cartao SD."
+
+[kodi]
+release_series = "21-omega"
+widevine_modules_url = "https://slyguy.uk/.decryptmodules/modules.json.gz"
+widevine_base_url = "https://slyguy.uk/.decryptmodules/widevine/"
+
+[[kodi.repos]]
+id = "kodi_omega"
+xml_url = "https://mirrors.kodi.tv/addons/omega/addons.xml.gz"
+datadir = "https://mirrors.kodi.tv/addons/omega/"
+project_url = "https://kodi.tv/"
+
+[[kodi.repos]]
+id = "slyguy"
+xml_url = "https://slyguy.uk/.repo/repository.slyguy/addons.xml"
+datadir = "https://slyguy.uk/.repo/repository.slyguy/"
+zip_fallback_id = "repository.slyguy"
+zip_fallback_url = "https://slyguy.uk/repository.slyguy.zip"
+project_url = "https://slyguy.uk/"
+
+[[kodi.repos]]
+id = "castagnait"
+xml_url = "https://raw.githubusercontent.com/CastagnaIT/repository.castagnait/kodi/kodi19/addons.xml"
+datadir = "https://raw.githubusercontent.com/CastagnaIT/repository.castagnait/kodi/kodi19/"
+zip_fallback_id = "repository.castagnait"
+zip_fallback_url = "https://castagnait.github.io/repository.castagnait/repository.castagnait-2.0.1.zip"
+project_url = "https://github.com/CastagnaIT/plugin.video.netflix"
+
+[[kodi.repos]]
+id = "sandmann79"
+xml_url = "https://raw.githubusercontent.com/Sandmann79/xbmc/master/packages-py3/addons.xml"
+datadir = "https://raw.githubusercontent.com/Sandmann79/xbmc/master/packages-py3/"
+zip_fallback_id = "repository.sandmann79.plugins"
+zip_fallback_url = "https://github.com/Sandmann79/xbmc/releases/download/Repository/repository.sandmann79.plugins-1.0.4.zip"
+project_url = "https://github.com/Sandmann79/xbmc"

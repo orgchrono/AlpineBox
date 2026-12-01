@@ -8,6 +8,11 @@ BASE_IMG=""
 OUT_IMG=".btv/out/alpinebox-rockchip-rk322x.img"
 ROOTFS_DIR="${HOME:-/root}/pmb_work/chroot_rootfs_rockchip-rk322x"
 PMOS_IMG="${HOME:-/root}/pmb_export/rockchip-rk322x.img"
+MINIROOTFS_URL="https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/armv7/alpine-minirootfs-3.24.4-armv7.tar.gz"
+MINIROOTFS_SHA256="2054061dafea7fe4cd38015701ee77119e780dd0382d0c32fad56986fe31b699"
+ALPINE_MIRROR="https://dl-cdn.alpinelinux.org/alpine"
+ALPINE_BRANCH="edge"
+COMPRESS_IMG=0
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -17,6 +22,11 @@ while [ "$#" -gt 0 ]; do
         --base-image) BASE_IMG="$2"; shift 2 ;;
         --out) OUT_IMG="$2"; shift 2 ;;
         --rootfs) ROOTFS_DIR="$2"; shift 2 ;;
+        --minirootfs-url) MINIROOTFS_URL="$2"; shift 2 ;;
+        --minirootfs-sha256) MINIROOTFS_SHA256="$2"; shift 2 ;;
+        --alpine-mirror) ALPINE_MIRROR="$2"; shift 2 ;;
+        --alpine-branch) ALPINE_BRANCH="$2"; shift 2 ;;
+        --compress) COMPRESS_IMG=1; shift 1 ;;
         *) echo "Argumento desconhecido: $1" >&2; exit 1 ;;
     esac
 done
@@ -112,6 +122,123 @@ enable_hdmi_in_dtb() {
     rm -f "$TMP_DTS" "$TMP_OUT"
 }
 
+patch_dtb_with_ssot() {
+    local DTB_PATH="$1"
+    [ ! -f "$DTB_PATH" ] && return 0
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    if command -v python3 >/dev/null 2>&1 && [ -f "$SCRIPT_DIR/patch-dtb.py" ]; then
+        echo "[build] Aplicando patch DTB SSOT (HDMI/GPU/IR + LEDs off): $(basename "$DTB_PATH")"
+        python3 "$SCRIPT_DIR/patch-dtb.py" --dtb-in "$DTB_PATH" --dtb-out "$DTB_PATH" --plan "$PLAN_FILE"
+    else
+        enable_hdmi_in_dtb "$DTB_PATH"
+    fi
+}
+
+bootstrap_alpine_minirootfs() {
+    local TARGET_ROOT="$1"
+    local CACHE_DIR=".btv/cache"
+    mkdir -p "$CACHE_DIR"
+    local FNAME
+    FNAME="$(basename "$MINIROOTFS_URL")"
+    local CACHE_TAR="$CACHE_DIR/$FNAME"
+
+    if [ -f "$CACHE_TAR" ] && [ -n "$MINIROOTFS_SHA256" ]; then
+        local GOT
+        GOT=$(sha256sum "$CACHE_TAR" | awk '{print $1}')
+        if [ "$GOT" != "$MINIROOTFS_SHA256" ]; then
+            echo "[build] Cache minirootfs SHA-256 divergente; baixando novamente..."
+            rm -f "$CACHE_TAR"
+        fi
+    fi
+
+    if [ ! -f "$CACHE_TAR" ]; then
+        local TMP_TAR="${CACHE_TAR}.part"
+        rm -f "$TMP_TAR"
+        echo "[build] Baixando Alpine armv7 minirootfs: $MINIROOTFS_URL"
+        if command -v curl >/dev/null 2>&1; then
+            curl -fSL --retry 2 -o "$TMP_TAR" "$MINIROOTFS_URL"
+        elif command -v wget >/dev/null 2>&1; then
+            wget -O "$TMP_TAR" "$MINIROOTFS_URL"
+        else
+            echo "[build] ERRO: curl ou wget necessario para baixar '$MINIROOTFS_URL'." >&2
+            exit 1
+        fi
+        if [ -n "$MINIROOTFS_SHA256" ]; then
+            local GOT
+            GOT=$(sha256sum "$TMP_TAR" | awk '{print $1}')
+            if [ "$GOT" != "$MINIROOTFS_SHA256" ]; then
+                rm -f "$TMP_TAR"
+                echo "[build] ERRO: SHA-256 invalido para minirootfs (esperado $MINIROOTFS_SHA256, obtido $GOT)." >&2
+                exit 1
+            fi
+        fi
+        mv -f "$TMP_TAR" "$CACHE_TAR"
+    fi
+
+    echo "[build] Extraindo Alpine armv7 minirootfs ($CACHE_TAR)..."
+    tar -xzf "$CACHE_TAR" -C "$TARGET_ROOT"
+
+    mkdir -p "$TARGET_ROOT/etc/apk"
+    cat << EOF_REPOS > "$TARGET_ROOT/etc/apk/repositories"
+${ALPINE_MIRROR}/${ALPINE_BRANCH}/main
+${ALPINE_MIRROR}/${ALPINE_BRANCH}/community
+${ALPINE_MIRROR}/${ALPINE_BRANCH}/testing
+EOF_REPOS
+    printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "$TARGET_ROOT/etc/resolv.conf"
+
+    local ARCH CLEAN_QEMU=0
+    ARCH=$(uname -m)
+    case "$ARCH" in
+        armv7*) ;;
+        *)
+            if command -v qemu-arm-static >/dev/null 2>&1; then
+                cp -f "$(command -v qemu-arm-static)" "$TARGET_ROOT/usr/bin/qemu-arm-static"
+                CLEAN_QEMU=1
+            elif [ -x /usr/bin/qemu-arm-static ]; then
+                cp -f /usr/bin/qemu-arm-static "$TARGET_ROOT/usr/bin/qemu-arm-static"
+                CLEAN_QEMU=1
+            else
+                echo "[build] ERRO: para cross-build Alpine armv7 em '$ARCH', instale 'qemu-user-static' ou execute 'btv build --runner docker'." >&2
+                exit 1
+            fi
+            ;;
+    esac
+
+    local ALP_REQ ALP_OPT
+    ALP_REQ=$(jq -r '.packages.alpine_required | join(" ")' "$PLAN_FILE")
+    ALP_OPT=$(jq -r '.packages.alpine_optional | join(" ")' "$PLAN_FILE")
+
+    echo "[build] Instalando pacotes Alpine armv7 via chroot ($ALPINE_BRANCH)..."
+    chroot "$TARGET_ROOT" /sbin/apk update
+    if [ -n "$ALP_REQ" ]; then
+        chroot "$TARGET_ROOT" /sbin/apk add --no-cache $ALP_REQ
+    fi
+    if [ ! -x "$TARGET_ROOT/usr/bin/sudo" ]; then
+        chroot "$TARGET_ROOT" /sbin/apk add --no-cache sudo || true
+    fi
+    for opt in $ALP_OPT; do
+        chroot "$TARGET_ROOT" /sbin/apk add --no-cache "$opt" >/dev/null 2>&1 || echo "[build] aviso opcional indisponivel em armv7: $opt"
+    done
+
+    if ! grep -q "^${BTV_USER}:" "$TARGET_ROOT/etc/passwd" 2>/dev/null; then
+        chroot "$TARGET_ROOT" /usr/sbin/adduser -D -u 10000 -s /bin/sh "$BTV_USER"
+        for grp in wheel video audio input plugdev netdev; do
+            chroot "$TARGET_ROOT" /usr/sbin/addgroup "$BTV_USER" "$grp" >/dev/null 2>&1 || true
+        done
+    fi
+    if [ -x "$TARGET_ROOT/bin/bash" ]; then
+        sed -i "s|^\(${BTV_USER}:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:\).*|\1/bin/bash|" "$TARGET_ROOT/etc/passwd" 2>/dev/null || true
+    fi
+    if [ -d "$TARGET_ROOT/usr/lib/kodi/addons" ] && [ ! -e "$TARGET_ROOT/usr/bin/addons" ]; then
+        ln -sfn /usr/lib/kodi/addons "$TARGET_ROOT/usr/bin/addons"
+    fi
+
+    if [ "$CLEAN_QEMU" -eq 1 ]; then
+        rm -f "$TARGET_ROOT/usr/bin/qemu-arm-static"
+    fi
+    rm -rf "$TARGET_ROOT/var/cache/apk/"* 2>/dev/null || true
+}
+
 inject_ssot_stage() {
     local TARGET_ROOT="$1"
     cp -a "$STAGE_DIR/rootfs/." "$TARGET_ROOT/"
@@ -149,8 +276,8 @@ if [ "$TARGET" = "libreelec" ]; then
     udevadm settle 2>/dev/null || true
     mkdir -p "$MNT_WORK"
     if mount -o rw "${LOOP_DEV}p1" "$MNT_WORK"; then
-        [ -f "$MNT_WORK/$BOARD_DTB" ] && enable_hdmi_in_dtb "$MNT_WORK/$BOARD_DTB"
-        [ -f "$MNT_WORK/dtb/$BOARD_DTB" ] && enable_hdmi_in_dtb "$MNT_WORK/dtb/$BOARD_DTB"
+        [ -f "$MNT_WORK/$BOARD_DTB" ] && patch_dtb_with_ssot "$MNT_WORK/$BOARD_DTB"
+        [ -f "$MNT_WORK/dtb/$BOARD_DTB" ] && patch_dtb_with_ssot "$MNT_WORK/dtb/$BOARD_DTB"
         if [ -f "$MNT_WORK/extlinux/extlinux.conf" ]; then
             sed -i "s|FDT /.*|FDT /$BOARD_DTB|g; s|fdt /.*|fdt /$BOARD_DTB|g" "$MNT_WORK/extlinux/extlinux.conf"
         fi
@@ -197,7 +324,7 @@ if [ "$TARGET" = "fusion" ]; then
         rm -rf "$item"
     done
 
-    # Prioriza chroot ROOTFS_DIR atualizado antes da imagem pmOS antiga
+    # Prioriza chroot/pmOS se existirem localmente; caso contrario faz bootstrap autonomo Alpine armv7
     if [ -d "$ROOTFS_DIR/sbin" ]; then
         echo "[build] Copiando rootfs Alpine atualizado de $ROOTFS_DIR..."
         cp -a "$ROOTFS_DIR/." "$MNT_WORK/"
@@ -211,8 +338,7 @@ if [ "$TARGET" = "fusion" ]; then
         losetup -d "$LOOP_PMOS"
         LOOP_PMOS=""
     else
-        echo "[build] ERRO: nenhum rootfs Alpine encontrado ($ROOTFS_DIR ou $PMOS_IMG)." >&2
-        exit 1
+        bootstrap_alpine_minirootfs "$MNT_WORK"
     fi
 
     mkdir -p "$MNT_WORK/boot" "$MNT_WORK/lib/modules" "$MNT_WORK/lib/firmware"
@@ -232,9 +358,17 @@ if [ "$TARGET" = "fusion" ]; then
     [ -n "$I_BIN" ] && cp -L -f "$I_BIN" "$MNT_WORK/initramfs"
 fi
 
-# DTB + Overlays (inclui btv-leds-overlay.dtbo se compilado)
+# DTB + Overlays (preserva fallback sem patch e aplica patch SSOT no DTB principal)
+FALLBACK_SRC=$(find "$MNT_WORK/boot" -name "$FALLBACK_DTB" | head -n 1 || true)
+if [ -n "$FALLBACK_SRC" ]; then
+    [ ! -f "$MNT_WORK/$FALLBACK_DTB" ] && cp -f "$FALLBACK_SRC" "$MNT_WORK/$FALLBACK_DTB"
+    [ ! -f "$MNT_WORK/boot/$FALLBACK_DTB" ] && cp -f "$FALLBACK_SRC" "$MNT_WORK/boot/$FALLBACK_DTB"
+fi
 DTB_SRC=$(find "$MNT_WORK/boot" -name "$BOARD_DTB" | head -n 1 || true)
 if [ -n "$DTB_SRC" ]; then
+    if [ "$FALLBACK_DTB" = "$BOARD_DTB" ] && [ ! -f "$MNT_WORK/boot/${BOARD_DTB}.raw" ]; then
+        cp -f "$DTB_SRC" "$MNT_WORK/boot/${BOARD_DTB}.raw"
+    fi
     OV_DIR="$(dirname "$DTB_SRC")/overlays"
     OV_ARGS=()
     [ -f "$OV_DIR/rk322x-emmc.dtbo" ] && OV_ARGS+=("$OV_DIR/rk322x-emmc.dtbo")
@@ -243,7 +377,7 @@ if [ -n "$DTB_SRC" ]; then
     if [ "${#OV_ARGS[@]}" -gt 0 ]; then
         fdtoverlay -i "$DTB_SRC" -o "${DTB_SRC}.merged" "${OV_ARGS[@]}" 2>/dev/null && mv -f "${DTB_SRC}.merged" "$DTB_SRC" || true
     fi
-    enable_hdmi_in_dtb "$DTB_SRC"
+    patch_dtb_with_ssot "$DTB_SRC"
     cp -f "$DTB_SRC" "$MNT_WORK/$BOARD_DTB"
     cp -f "$DTB_SRC" "$MNT_WORK/boot/$BOARD_DTB"
 fi
@@ -289,9 +423,18 @@ tmpfs	/tmp	tmpfs	defaults,nosuid,nodev	0	0
 EOF_FSTAB
 
 inject_ssot_stage "$MNT_WORK"
+if [ -d "$MNT_WORK/usr/lib/kodi/addons" ] && [ ! -e "$MNT_WORK/usr/bin/addons" ]; then
+    ln -sfn /usr/lib/kodi/addons "$MNT_WORK/usr/bin/addons"
+fi
 sync
 umount "$MNT_WORK"
 losetup -d "$LOOP_DEV"
 LOOP_DEV=""
 
 echo "[build] Imagem '$TARGET' pronta em: $OUT_IMG"
+if [ "$COMPRESS_IMG" -eq 1 ]; then
+    echo "[build] Comprimindo imagem em ${OUT_IMG}.xz..."
+    xz -T0 -6 -k -f "$OUT_IMG"
+    sha256sum "${OUT_IMG}.xz" > "${OUT_IMG}.xz.sha256"
+    echo "[build] Imagem comprimida pronta em: ${OUT_IMG}.xz"
+fi

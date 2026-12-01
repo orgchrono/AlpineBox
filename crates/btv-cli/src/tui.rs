@@ -695,7 +695,7 @@ impl TuiApp {
                 }
                 4 => {
                     let ctx = &self.ctx;
-                    suspend_and_run(term, || run_build(ctx, BuildTarget::Fusion, RunnerKind::Auto, None))?;
+                    suspend_and_run(term, || run_build(ctx, BuildTarget::Fusion, RunnerKind::Auto, None, false))?;
                     self.push_log("Build Linux finalizado.");
                 }
                 _ => {

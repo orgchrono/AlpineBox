@@ -173,6 +173,8 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
     }
     let catalog_json = serde_json::to_string_pretty(&profiles_catalog)? + "\n";
     fs::write(btv_etc.join("profiles.json"), catalog_json)?;
+    let sources_json = serde_json::to_string_pretty(&ctx.sources)? + "\n";
+    fs::write(btv_etc.join("sources.json"), sources_json)?;
 
     fs::create_dir_all(rootfs.join("etc/modprobe.d"))?;
     fs::write(
