@@ -32,6 +32,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install Linux system libraries (libudev for serialport)
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libudev-dev
+
       - name: Validate SSOT config, boards, profiles and sources
         run: cargo run -p btv-cli -- --config btv.example.toml validate
 

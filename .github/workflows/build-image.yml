@@ -1,0 +1,60 @@
+name: Build Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Imagem alvo (fusion, armbian ou libreelec)
+        required: false
+        default: fusion
+        type: choice
+        options:
+          - fusion
+          - armbian
+          - libreelec
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  build-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux dependencies and cross-build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libudev-dev device-tree-compiler dosfstools e2fsprogs \
+            jq kmod parted python3 qemu-user-static binfmt-support u-boot-tools \
+            xz-utils xxd curl gzip tar
+          sudo update-binfmts --enable qemu-arm || true
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build btv CLI (release)
+        run: cargo build --release -p btv-cli
+
+      - name: Build RK322x image with compressed output
+        run: |
+          TARGET="${{ inputs.target || 'fusion' }}"
+          sudo -E ./target/release/btv --config btv.example.toml build --target "$TARGET" --runner native --compress
+          ls -lh .btv/out/
+          cat .btv/out/alpinebox-rockchip-rk322x.img.xz.sha256
+
+      - name: Upload built image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: alpinebox-rk322x-${{ inputs.target || 'fusion' }}
+          path: |
+            .btv/out/alpinebox-rockchip-rk322x.img.xz
+            .btv/out/alpinebox-rockchip-rk322x.img.xz.sha256
+          if-no-files-found: error

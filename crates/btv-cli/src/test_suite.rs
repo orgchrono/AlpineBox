@@ -17,6 +17,7 @@ pub enum TestSuiteKind {
     Desktop,
     Services,
     Leds,
+    Linuxtv,
 }
 
 impl TestSuiteKind {
@@ -27,6 +28,7 @@ impl TestSuiteKind {
             Self::Desktop => "desktop",
             Self::Services => "services",
             Self::Leds => "leds",
+            Self::Linuxtv => "linuxtv",
         }
     }
 }
@@ -56,6 +58,7 @@ struct RemoteTestSpec {
     hostname: String,
     web_hub_port: u16,
     audio_output: String,
+    cma_mb: u32,
     suite: String,
     protected_gpios: Vec<String>,
     expected_led_states: Vec<String>,
@@ -66,6 +69,7 @@ pub fn build_test_runner_script(spec_json: &str) -> String {
     let spec_hex = hex::encode(spec_json.as_bytes());
     format!(
         r#"#!/usr/bin/env python3
+import grp
 import http.client
 import json
 import os
@@ -530,6 +534,137 @@ def check_electrical_readback():
     return ok, detail
 
 
+def check_session_mode_linuxtv():
+    user = SPEC["user"]
+    mode = read_text("/run/btv-session-mode").strip().lower() if os.path.exists("/run/btv-session-mode") else ""
+    ps_rows = get_ps_lines()
+    kodi_users = [
+        u
+        for _, u, args in ps_rows
+        if args.split() and os.path.basename(args.split()[0]) in ("kodi-gbm", "kodi.bin")
+    ]
+    xorg_running = any(
+        os.path.basename(args.split()[0]) == "Xorg"
+        for _, _, args in ps_rows
+        if args.split()
+    )
+    ok = (mode == "linuxtv") and bool(kodi_users) and all(u == user for u in kodi_users) and (not xorg_running)
+    return ok, f"mode={{mode}} kodi_users={{kodi_users}} xorg_running={{xorg_running}}"
+
+
+def check_cma_reserved():
+    req_mb = int(SPEC.get("cma_mb", 128))
+    meminfo = read_text("/proc/meminfo")
+    m = re.search(r"^CmaTotal:\s+(\d+)\s+kB", meminfo, re.MULTILINE)
+    cma_kb = int(m.group(1)) if m else 0
+    cmdline = read_text("/proc/cmdline")
+    has_cmd = f"cma={{req_mb}}M" in cmdline
+    ok = (cma_kb >= req_mb * 1024) and has_cmd
+    return ok, f"CmaTotal={{cma_kb}}kB req={{req_mb * 1024}}kB cmdline_cma={{has_cmd}}"
+
+
+def check_gpu_mali400_gbm():
+    pw = pwd.getpwnam(SPEC["user"])
+    log_path = os.path.join(pw.pw_dir, ".kodi", "temp", "kodi.log")
+    if not os.path.exists(log_path):
+        return False, f"missing {{log_path}}"
+    txt = read_text(log_path)
+    renderer_lines = [ln.strip() for ln in txt.splitlines() if "GL_RENDERER" in ln]
+    has_hw = any(("mali" in ln.lower()) or ("lima" in ln.lower()) for ln in renderer_lines)
+    low = txt.lower()
+    has_sw = ("llvmpipe" in low) or ("softpipe" in low)
+    ok = has_hw and (not has_sw)
+    summary = renderer_lines[-1] if renderer_lines else "no GL_RENDERER in kodi.log"
+    return ok, f"{{summary}} | sw_fallback={{has_sw}}"
+
+
+def check_kodi_jsonrpc_alive():
+    payload = json.dumps({{"jsonrpc": "2.0", "method": "JSONRPC.Ping", "id": 1}})
+    last_err = "no attempts"
+    for _ in range(5):
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", 8085, timeout=4)
+            conn.request("POST", "/jsonrpc", body=payload, headers={{"Content-Type": "application/json"}})
+            resp = conn.getresponse()
+            body = resp.read().decode("utf-8", errors="ignore")
+            conn.close()
+            if resp.status == 200 and "pong" in body.lower():
+                return True, f"http={{resp.status}} {{body.strip()}}"
+            last_err = f"http={{resp.status}} {{body.strip()}}"
+        except Exception as exc:
+            last_err = str(exc)
+        time.sleep(1.0)
+    return False, last_err
+
+
+def check_widevine_cdm_valid():
+    pw = pwd.getpwnam(SPEC["user"])
+    cmd = ["/usr/bin/python3", "/usr/local/bin/btv-linuxtv-setup", "--check-only", "--home", pw.pw_dir]
+    if os.geteuid() == 0 and shutil.which("su-exec"):
+        cmd = ["su-exec", SPEC["user"], *cmd]
+    res = run_cmd(cmd, timeout=25)
+    out = (res.stdout + " " + res.stderr).strip()
+    ok = (res.returncode == 0) and ("CDM_VER=" in out) and ("INIT_4=0" in out)
+    return ok, f"rc={{res.returncode}} {{out}}"
+
+
+def check_streaming_addons_ready():
+    pw = pwd.getpwnam(SPEC["user"])
+    issues = []
+    if not (os.path.islink("/usr/bin/addons") and os.path.realpath("/usr/bin/addons") == "/usr/lib/kodi/addons"):
+        issues.append("/usr/bin/addons symlink invalid")
+    if not os.path.exists("/etc/btv/sources.json"):
+        issues.append("/etc/btv/sources.json missing")
+    else:
+        st = os.stat("/etc/btv/sources.json")
+        if st.st_uid != 0 or st.st_gid != 0:
+            issues.append(f"/etc/btv/sources.json owner={{st.st_uid}}:{{st.st_gid}}")
+    addons_root = os.path.join(pw.pw_dir, ".kodi", "addons")
+    required_addons = (
+        "resource.language.pt_br",
+        "slyguy.disney.plus",
+        "plugin.video.netflix",
+        "plugin.video.amazon-test",
+        "slyguy.max",
+        "slyguy.paramount.plus",
+        "plugin.video.youtube",
+        "slyguy.pluto.tv.provider",
+        "slyguy.samsung.tv.plus",
+        "slyguy.plex.live",
+    )
+    missing = [aid for aid in required_addons if not os.path.isdir(os.path.join(addons_root, aid))]
+    if missing:
+        issues.append("missing_addons=" + ",".join(missing))
+    ok = len(issues) == 0
+    return ok, ("addons_symlink=ok, sources.json=root:root, 10/10 streaming addons present" if ok else "; ".join(issues))
+
+
+def check_remote_keymap_and_ir():
+    pw = pwd.getpwnam(SPEC["user"])
+    km_path = os.path.join(pw.pw_dir, ".kodi", "userdata", "keymaps", "btv_remote.xml")
+    has_noop = os.path.exists(km_path) and ("<power>noop</power>" in read_text(km_path))
+    user_groups = {{g.gr_name for g in grp.getgrall() if (SPEC["user"] in g.gr_mem) or (g.gr_gid == pw.pw_gid)}}
+    missing_groups = [g for g in ("video", "audio", "input") if g not in user_groups]
+    ps_rows = get_ps_lines()
+    has_ir = any("btv-ir-mouse-daemon" in args for _, _, args in ps_rows)
+    st = run_cmd(["rc-service", "btv-ir-remote", "status"])
+    ok = has_noop and (not missing_groups) and has_ir and (st.returncode == 0)
+    return ok, f"keymap_noop={{has_noop}} missing_groups={{missing_groups}} ir_proc={{has_ir}} rc={{st.returncode}}"
+
+
+def check_extlinux_boot_menu():
+    path = "/extlinux/extlinux.conf"
+    if not os.path.exists(path):
+        return False, f"missing {{path}}"
+    raw = read_text(path)
+    req_cma = f"cma={{int(SPEC.get('cma_mb', 128))}}M"
+    has_desk = "LABEL AlpineBox_Desktop" in raw
+    has_ltv = "LABEL LinuxTV_Kodi" in raw
+    has_cma = req_cma in raw
+    ok = has_desk and has_ltv and has_cma
+    return ok, f"desktop_label={{has_desk}} linuxtv_label={{has_ltv}} {{req_cma}}={{has_cma}}"
+
+
 SUITES = {{
     "system": [
         ("passwd_bash", check_passwd_bash),
@@ -563,6 +698,16 @@ SUITES = {{
         ("protected_gpios_untouched", check_protected_gpios),
         ("pinmux_pruning_available", check_pinmux_pruning),
         ("electrical_readback", check_electrical_readback),
+    ],
+    "linuxtv": [
+        ("session_mode_linuxtv", check_session_mode_linuxtv),
+        ("cma_reserved", check_cma_reserved),
+        ("gpu_mali400_gbm", check_gpu_mali400_gbm),
+        ("kodi_jsonrpc_alive", check_kodi_jsonrpc_alive),
+        ("widevine_cdm_valid", check_widevine_cdm_valid),
+        ("streaming_addons_ready", check_streaming_addons_ready),
+        ("remote_keymap_and_ir", check_remote_keymap_and_ir),
+        ("extlinux_boot_menu", check_extlinux_boot_menu),
     ],
 }}
 
@@ -607,6 +752,7 @@ pub fn run_ssh_tests_with_options(
         hostname: ctx.config.device.hostname.clone(),
         web_hub_port: ctx.config.desktop.web_hub_port,
         audio_output: ctx.config.desktop.audio_output.alsa_card().to_string(),
+        cma_mb: ctx.board.boot.cma_mb,
         suite: suite.as_str().to_string(),
         protected_gpios: ctx
             .board

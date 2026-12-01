@@ -305,6 +305,48 @@ fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+pub fn pick_wsl_distro_from_list(raw_bytes: &[u8]) -> Option<String> {
+    let looks_utf16le = raw_bytes.starts_with(&[0xFF, 0xFE])
+        || (raw_bytes.len() >= 4 && raw_bytes.len().is_multiple_of(2) && raw_bytes[1] == 0);
+    let text = if looks_utf16le {
+        let (pairs, _) = raw_bytes.as_chunks::<2>();
+        let units: Vec<u16> = pairs.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(raw_bytes).into_owned()
+    };
+
+    for raw_line in text.lines() {
+        let trimmed = raw_line.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}' || c == '\0');
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if lower == "docker-desktop" || lower == "docker-desktop-data" {
+            continue;
+        }
+        return Some(trimmed.to_string());
+    }
+    None
+}
+
+fn detect_wsl_linux_distro() -> Option<String> {
+    let out = Command::new("wsl").args(["--list", "--quiet"]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    pick_wsl_distro_from_list(&out.stdout)
+}
+
+fn wsl_bash_command(distro: Option<&str>, script: &str) -> Command {
+    let mut cmd = Command::new("wsl");
+    if let Some(d) = distro {
+        cmd.args(["-d", d, "--"]);
+    }
+    cmd.args(["bash", "-lc", script]);
+    cmd
+}
+
 pub fn run_build(
     ctx: &AppContext,
     target: BuildTarget,
@@ -427,9 +469,12 @@ pub fn run_build(
                 extra,
                 sh_quote(out_rel),
             );
-            println!("[build] Executando no WSL2: {wsl_cmd}");
-            let status = Command::new("wsl")
-                .args(["bash", "-lc", &wsl_cmd])
+            let wsl_distro = detect_wsl_linux_distro();
+            println!(
+                "[build] Executando no WSL2 ({}): {wsl_cmd}",
+                wsl_distro.as_deref().unwrap_or("default")
+            );
+            let status = wsl_bash_command(wsl_distro.as_deref(), &wsl_cmd)
                 .status()
                 .context("Failed to execute build inside WSL2")?;
             if !status.success() {
@@ -569,15 +614,18 @@ pub fn run_flash(ctx: &AppContext, image_opt: Option<&Path>) -> Result<()> {
     }
 
     if cfg!(windows) {
-        let ld_out = Command::new("wsl")
-            .args(["bash", "-lc", "which rkdeveloptool && sudo rkdeveloptool ld || true"])
-            .output();
+        let wsl_distro = detect_wsl_linux_distro();
+        let ld_out = wsl_bash_command(
+            wsl_distro.as_deref(),
+            "which rkdeveloptool && sudo rkdeveloptool ld || true",
+        )
+        .output();
         if let Ok(out) = ld_out {
             let txt = String::from_utf8_lossy(&out.stdout);
             if txt.contains("Maskrom") || txt.contains("Loader") {
                 let img_wsl = to_wsl_path(image);
                 let cmd = format!("sudo rkdeveloptool wl 0x0 '{img_wsl}' && sudo rkdeveloptool rd");
-                let st = Command::new("wsl").args(["bash", "-lc", &cmd]).status()?;
+                let st = wsl_bash_command(wsl_distro.as_deref(), &cmd).status()?;
                 if st.success() {
                     println!("[flash] Gravacao via WSL2 concluida!");
                     return Ok(());

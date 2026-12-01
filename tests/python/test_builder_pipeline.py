@@ -131,6 +131,7 @@ class TestBuilderPipeline(unittest.TestCase):
             REPO_ROOT / "builder" / "check-image.sh",
             REPO_ROOT / "builder" / "Dockerfile",
             REPO_ROOT / ".github" / "workflows" / "ci.yml",
+            REPO_ROOT / ".github" / "workflows" / "build-image.yml",
             REPO_ROOT / ".github" / "workflows" / "release.yml",
             REPO_ROOT / "tests" / "python" / "test_builder_pipeline.py",
             REPO_ROOT / "docs" / "UPSTREAM-REFERENCES.md",

@@ -55,6 +55,9 @@ LOOP_PMOS=""
 
 cleanup() {
     set +e
+    umount -l "$MNT_WORK/dev" 2>/dev/null || true
+    umount -l "$MNT_WORK/proc" 2>/dev/null || true
+    umount -l "$MNT_WORK/sys" 2>/dev/null || true
     umount -l "$MNT_WORK" 2>/dev/null || true
     umount -l "$MNT_PMOS" 2>/dev/null || true
     [ -n "$LOOP_DEV" ] && losetup -d "$LOOP_DEV" 2>/dev/null || true
@@ -208,17 +211,24 @@ EOF_REPOS
     ALP_REQ=$(jq -r '.packages.alpine_required | join(" ")' "$PLAN_FILE")
     ALP_OPT=$(jq -r '.packages.alpine_optional | join(" ")' "$PLAN_FILE")
 
+    mkdir -p "$TARGET_ROOT/proc" "$TARGET_ROOT/sys" "$TARGET_ROOT/dev"
+    mount --bind /proc "$TARGET_ROOT/proc" 2>/dev/null || true
+    mount --bind /sys "$TARGET_ROOT/sys" 2>/dev/null || true
+    mount --bind /dev "$TARGET_ROOT/dev" 2>/dev/null || true
+
     echo "[build] Instalando pacotes Alpine armv7 via chroot ($ALPINE_BRANCH)..."
     chroot "$TARGET_ROOT" /sbin/apk update
+    chroot "$TARGET_ROOT" /sbin/apk add --no-cache alpine-base openrc sudo
     if [ -n "$ALP_REQ" ]; then
         chroot "$TARGET_ROOT" /sbin/apk add --no-cache $ALP_REQ
     fi
-    if [ ! -x "$TARGET_ROOT/usr/bin/sudo" ]; then
-        chroot "$TARGET_ROOT" /sbin/apk add --no-cache sudo || true
+    if [ -n "$ALP_OPT" ]; then
+        if ! chroot "$TARGET_ROOT" /sbin/apk add --no-cache $ALP_OPT >/dev/null 2>&1; then
+            for opt in $ALP_OPT; do
+                chroot "$TARGET_ROOT" /sbin/apk add --no-cache "$opt" >/dev/null 2>&1 || echo "[build] aviso opcional indisponivel em armv7: $opt"
+            done
+        fi
     fi
-    for opt in $ALP_OPT; do
-        chroot "$TARGET_ROOT" /sbin/apk add --no-cache "$opt" >/dev/null 2>&1 || echo "[build] aviso opcional indisponivel em armv7: $opt"
-    done
 
     if ! grep -q "^${BTV_USER}:" "$TARGET_ROOT/etc/passwd" 2>/dev/null; then
         chroot "$TARGET_ROOT" /usr/sbin/adduser -D -u 10000 -s /bin/sh "$BTV_USER"
@@ -226,12 +236,20 @@ EOF_REPOS
             chroot "$TARGET_ROOT" /usr/sbin/addgroup "$BTV_USER" "$grp" >/dev/null 2>&1 || true
         done
     fi
+    BTV_PASS=$(jq -r '.config.device.ssh_password // "1"' "$PLAN_FILE")
+    if [ -n "$BTV_PASS" ] && [ "$BTV_PASS" != "null" ] && [ -x "$TARGET_ROOT/usr/sbin/chpasswd" ]; then
+        printf 'root:%s\n%s:%s\n' "$BTV_PASS" "$BTV_USER" "$BTV_PASS" | chroot "$TARGET_ROOT" /usr/sbin/chpasswd || true
+    fi
     if [ -x "$TARGET_ROOT/bin/bash" ]; then
         sed -i "s|^\(${BTV_USER}:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:\).*|\1/bin/bash|" "$TARGET_ROOT/etc/passwd" 2>/dev/null || true
     fi
     if [ -d "$TARGET_ROOT/usr/lib/kodi/addons" ] && [ ! -e "$TARGET_ROOT/usr/bin/addons" ]; then
         ln -sfn /usr/lib/kodi/addons "$TARGET_ROOT/usr/bin/addons"
     fi
+
+    umount -l "$TARGET_ROOT/dev" 2>/dev/null || true
+    umount -l "$TARGET_ROOT/proc" 2>/dev/null || true
+    umount -l "$TARGET_ROOT/sys" 2>/dev/null || true
 
     if [ "$CLEAN_QEMU" -eq 1 ]; then
         rm -f "$TARGET_ROOT/usr/bin/qemu-arm-static"
@@ -247,8 +265,42 @@ inject_ssot_stage() {
     echo "$BTV_USER ALL=(ALL) NOPASSWD: ALL" > "$TARGET_ROOT/etc/sudoers.d/$BTV_USER"
     chmod 440 "$TARGET_ROOT/etc/sudoers.d/$BTV_USER"
 
+    mkdir -p "$TARGET_ROOT/usr/share/backgrounds"
+    if [ ! -s "$TARGET_ROOT/usr/share/backgrounds/nura_cyber_hd.ppm" ] && command -v python3 >/dev/null 2>&1; then
+        python3 - "$TARGET_ROOT/usr/share/backgrounds/nura_cyber_hd.ppm" << 'EOF_WALL' 2>/dev/null || true
+import sys
+out = sys.argv[1]
+w, h = 640, 360
+with open(out, "wb") as f:
+    f.write(b"P6\n640 360\n255\n")
+    buf = bytearray(w * h * 3)
+    idx = 0
+    for y in range(h):
+        for x in range(w):
+            r = int(10 + (y / h) * 14)
+            g = int(16 + (x / w) * 28 + (y / h) * 18)
+            b = int(32 + (x / w) * 55 + (y / h) * 35)
+            if x % 40 == 0 or y % 40 == 0:
+                r = min(255, r + 8)
+                g = min(255, g + 14)
+                b = min(255, b + 22)
+            buf[idx] = r
+            buf[idx + 1] = g
+            buf[idx + 2] = b
+            idx += 3
+    f.write(buf)
+EOF_WALL
+    fi
+    chmod 644 "$TARGET_ROOT/usr/share/backgrounds/nura_cyber_hd.ppm" 2>/dev/null || true
+
     if [ -f "$TARGET_ROOT/etc/inittab" ]; then
-        sed -i 's|^tty1::respawn:.*|tty1::respawn:/sbin/getty -n -l /usr/local/bin/btv-autologin 38400 tty1 linux|g' "$TARGET_ROOT/etc/inittab"
+        if grep -q '^tty1::respawn:' "$TARGET_ROOT/etc/inittab"; then
+            sed -i 's|^tty1::respawn:.*|tty1::respawn:/sbin/getty -n -l /usr/local/bin/btv-autologin 38400 tty1 linux|g' "$TARGET_ROOT/etc/inittab"
+        else
+            printf '\ntty1::respawn:/sbin/getty -n -l /usr/local/bin/btv-autologin 38400 tty1 linux\n' >> "$TARGET_ROOT/etc/inittab"
+        fi
+    else
+        printf '::sysinit:/sbin/openrc sysinit\n::sysinit:/sbin/openrc boot\n::wait:/sbin/openrc default\ntty1::respawn:/sbin/getty -n -l /usr/local/bin/btv-autologin 38400 tty1 linux\n' > "$TARGET_ROOT/etc/inittab"
     fi
 
     rm -f "$TARGET_ROOT/etc/runlevels/boot/hwclock" \
@@ -299,7 +351,7 @@ fi
 
 unpack_base_image "$BASE_IMG" "$OUT_IMG"
 if [ "$TARGET" = "fusion" ]; then
-    truncate -s 2300M "$OUT_IMG"
+    truncate -s 3200M "$OUT_IMG"
     parted -s "$OUT_IMG" resizepart 1 100% 2>/dev/null || true
 fi
 

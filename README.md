@@ -69,6 +69,7 @@ AlpineBox/
    ```sh
    btv logs                           # Coleta dmesg, OpenRC, DRM e /tmp/btv-browser.log
    btv test                           # Suite automatizada E2E via SSH (system, desktop, services, leds)
+   btv test --suite linuxtv           # Valida CMA, GPU Mali-400, JSON-RPC :8085, Widevine e 10 add-ons LinuxTV
    btv leds status                    # Mostra backend (sysfs / gpio-ioctl) e tabela-verdade [[led_states]]
    btv leds inspect                   # Poda pinmux-pins + debugfs para listar apenas pinos realmente livres
    btv leds electrical-probe          # Sondagem elétrica não destrutiva para priorizar candidatos LED

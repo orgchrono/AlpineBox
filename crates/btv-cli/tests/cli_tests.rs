@@ -3,7 +3,7 @@ use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-use btv_cli::builder_cmd::resolve_github_release_asset;
+use btv_cli::builder_cmd::{pick_wsl_distro_from_list, resolve_github_release_asset};
 use btv_cli::context::AppContext;
 use btv_cli::dtb::extract_dtbs_from_image;
 use btv_cli::init_cmd::{run_init, InitOptions};
@@ -240,7 +240,7 @@ fn verifies_sha256_when_configured() {
 
 #[test]
 fn builds_ssh_test_runner_script_with_embedded_spec() {
-    let spec = r#"{"user":"box","hostname":"box","web_hub_port":8080,"audio_output":"HDMI","suite":"all","protected_gpios":["gpiochip2:11"],"expected_led_states":["green","lime"],"expected_default_services":["sshd","chronyd"]}"#;
+    let spec = r#"{"user":"box","hostname":"box","web_hub_port":8080,"audio_output":"HDMI","cma_mb":128,"suite":"all","protected_gpios":["gpiochip2:11"],"expected_led_states":["green","lime"],"expected_default_services":["sshd","chronyd"]}"#;
     let script = build_test_runner_script(spec);
     assert!(script.contains("BTV_TEST_REPORT_JSON:"));
     assert!(script.contains(&hex::encode(spec.as_bytes())));
@@ -249,6 +249,11 @@ fn builds_ssh_test_runner_script_with_embedded_spec() {
     assert!(script.contains("check_asound_default"));
     assert!(script.contains("check_chronyd_running"));
     assert!(script.contains("check_default_services_healthy"));
+    assert!(script.contains("\"linuxtv\""));
+    assert!(script.contains("check_gpu_mali400_gbm"));
+    assert!(script.contains("check_kodi_jsonrpc_alive"));
+    assert!(script.contains("check_widevine_cdm_valid"));
+    assert!(script.contains("check_cma_reserved"));
 }
 
 #[test]
@@ -697,5 +702,20 @@ fn renders_sources_json_in_stage_and_lists_all_pillars() {
     run_sources_list(&ctx).unwrap();
 
     let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn picks_non_docker_wsl_distro_from_utf16_and_utf8() {
+    let utf16_txt = "\u{feff}docker-desktop\r\ndocker-desktop-data\r\nUbuntu\r\n";
+    let mut raw_utf16 = Vec::with_capacity(utf16_txt.len() * 2);
+    for u in utf16_txt.encode_utf16() {
+        raw_utf16.extend_from_slice(&u.to_le_bytes());
+    }
+    assert_eq!(pick_wsl_distro_from_list(&raw_utf16).as_deref(), Some("Ubuntu"));
+    assert_eq!(
+        pick_wsl_distro_from_list(b"docker-desktop\nDebian\n").as_deref(),
+        Some("Debian")
+    );
+    assert_eq!(pick_wsl_distro_from_list(b"docker-desktop\r\ndocker-desktop-data\r\n"), None);
 }
 
