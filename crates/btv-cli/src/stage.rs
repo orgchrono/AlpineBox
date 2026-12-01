@@ -198,7 +198,7 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
     fs::write(out_dir.join("build-plan.json"), plan_json + "\n")?;
     fs::write(
         out_dir.join("extlinux.conf.sample"),
-        ctx.plan.render_extlinux_conf("${ROOT_UUID}", Some("${BOOT_UUID}")),
+        ctx.plan.render_extlinux_conf("${ROOT_UUID}", None),
     )?;
 
     Ok(())

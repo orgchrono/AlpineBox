@@ -327,11 +327,12 @@ ctl.!default {{\n\
             );
         }
         let cmdline = format!(
-            "net.ifnames=0 biosdevname=0 earlycon={} console={} console=tty1 root=UUID={} rootfstype=ext4 rootwait rw init=/sbin/init {} fbcon=map:0 loglevel=4{}",
+            "net.ifnames=0 biosdevname=0 earlycon={} console={} console=tty1 root=UUID={} rootfstype=ext4 rootwait rw init=/sbin/init {} cma={}M fbcon=map:0 loglevel=4{}",
             self.board.boot.uart_earlycon,
             self.board.boot.uart_console,
             root_uuid,
             self.board.boot.hdmi_mode,
+            self.board.boot.cma_mb,
             extra_uuids
         );
         format!(

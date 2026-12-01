@@ -21,6 +21,7 @@ dtb = "rk322x-box.dtb"
 fallback_dtb = "rk3229-xms6.dtb"
 boot_mode = "extlinux"
 hdmi_mode = "video=HDMI-A-1:e"
+cma_mb = 128
 xorg_driver = "fbdev"
 uart_earlycon = "uart8250,mmio32,0x11030000"
 uart_console = "ttyS2,115200n8"

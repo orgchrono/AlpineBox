@@ -153,6 +153,8 @@ fn build_apply_ota_script(ctx: &AppContext, opts: &OtaOptions) -> String {
     let skip_pkgs = if opts.skip_packages { 1 } else { 0 };
     let do_backup = if opts.backup { 1 } else { 0 };
     let force_x = if opts.force_x_restart { 1 } else { 0 };
+    let has_linuxtv = if ctx.config.profiles.iter().any(|p| p == "linuxtv") { 1 } else { 0 };
+    let cma_mb = ctx.board.boot.cma_mb;
 
     format!(
         r#"#!/bin/sh
@@ -168,6 +170,8 @@ HOST_UTC="{host_utc}"
 SKIP_PKGS="{skip_pkgs}"
 DO_BACKUP="{do_backup}"
 FORCE_X_RESTART="{force_x}"
+HAS_LINUXTV="{has_linuxtv}"
+BTV_CMA_MB="{cma_mb}"
 
 cleanup_ota() {{
     rm -rf "$LOCK_DIR" /tmp/btv_ota 2>/dev/null || true
@@ -199,7 +203,7 @@ if [ "$DO_BACKUP" -eq 1 ]; then
     mkdir -p /var/backups/btv
     BACKUP_PATH="/var/backups/btv/pre_$(date -u +%Y%m%d_%H%M%S 2>/dev/null || echo 0).tar.gz"
     ITEMS=""
-    for p in etc/btv etc/X11 etc/chrony etc/NetworkManager/conf.d etc/asound.conf etc/sysctl.conf etc/init.d/btv-performance etc/init.d/btv-ir-remote etc/init.d/btv-leds-early etc/init.d/btv-boot-ready \
+    for p in etc/btv etc/X11 etc/chrony etc/NetworkManager/conf.d etc/asound.conf etc/sysctl.conf extlinux/extlinux.conf boot/extlinux/extlinux.conf etc/init.d/btv-performance etc/init.d/btv-ir-remote etc/init.d/btv-leds-early etc/init.d/btv-boot-ready \
              usr/local/bin/btv-autologin usr/local/bin/btv-start-desktop usr/local/bin/btv-open-url \
              usr/local/bin/btv-hdmi-init usr/local/bin/btv-led-ctl usr/local/bin/btv-web-hub \
              usr/local/bin/btv-ir-mouse-daemon usr/local/bin/btv-theme-switcher \
@@ -529,6 +533,25 @@ elif pidof Xorg >/dev/null 2>&1 || pidof X >/dev/null 2>&1; then
         if command -v blueman-applet >/dev/null 2>&1 && ls /sys/class/bluetooth/hci* >/dev/null 2>&1; then
             XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$BTV_USER" nohup blueman-applet </dev/null >/tmp/btv-blueman-applet.log 2>&1 &
         fi
+    fi
+fi
+
+if [ -x /usr/local/bin/btv-linuxtv-init ] && command -v python3 >/dev/null 2>&1; then
+    if [ "$HAS_LINUXTV" -eq 1 ]; then
+        /usr/bin/python3 /usr/local/bin/btv-linuxtv-init --sync-extlinux --cma-mb "$BTV_CMA_MB" --include-linuxtv || true
+    else
+        /usr/bin/python3 /usr/local/bin/btv-linuxtv-init --sync-extlinux --cma-mb "$BTV_CMA_MB" || true
+    fi
+fi
+
+if [ "$HAS_LINUXTV" -eq 1 ]; then
+    if [ -d /usr/lib/kodi/addons ] && [ ! -e /usr/bin/addons ]; then
+        ln -sfn /usr/lib/kodi/addons /usr/bin/addons 2>/dev/null || true
+    fi
+    if [ "$SKIP_PKGS" -eq 0 ] && [ -x /usr/local/bin/btv-linuxtv-setup ] && command -v python3 >/dev/null 2>&1; then
+        /usr/bin/python3 /usr/local/bin/btv-linuxtv-setup --ensure-only --home "/home/$BTV_USER" || echo "  [aviso] btv-linuxtv-setup --ensure-only falhou (verifique rede/Widevine)"
+    elif [ -x /usr/local/bin/btv-linuxtv-init ] && command -v python3 >/dev/null 2>&1; then
+        /usr/bin/python3 /usr/local/bin/btv-linuxtv-init --home "/home/$BTV_USER" >/dev/null 2>&1 || true
     fi
 fi
 

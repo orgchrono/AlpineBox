@@ -328,6 +328,107 @@ class TestLinuxTV(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_sync_extlinux_boot_menu_modern_legacy_and_malformed(self) -> None:
+        mod = load_module("btv_linuxtv_init_ext", INIT_SCRIPT)
+        with tempfile.TemporaryDirectory() as tmp:
+            p_modern = Path(tmp) / "modern_extlinux.conf"
+            p_legacy = Path(tmp) / "legacy_extlinux.conf"
+            p_bad = Path(tmp) / "bad_extlinux.conf"
+            default_mode = Path(tmp) / "default-mode"
+
+            p_modern.write_text(
+                "MENU TITLE AlpineBox / LinuxTV Boot Menu\n"
+                "PROMPT 1\n"
+                "TIMEOUT 50\n"
+                "DEFAULT AlpineBox_Desktop\n\n"
+                "LABEL AlpineBox_Desktop\n"
+                "\tMENU LABEL AlpineBox Desktop (E16 + Hub)\n"
+                "\tkernel /vmlinuz\n"
+                "\tfdt /rk322x-box-btv.dtb\n"
+                "\tinitrd /initramfs\n"
+                "\tappend root=UUID=abc-123 rw video=HDMI-A-1:1280x720@60e fbcon=map:0 btv.mode=desktop\n\n"
+                "LABEL LinuxTV_Kodi\n"
+                "\tMENU LABEL LinuxTV (Kodi GBM + Mali-400)\n"
+                "\tkernel /vmlinuz\n"
+                "\tfdt /rk322x-box-btv.dtb\n"
+                "\tinitrd /initramfs\n"
+                "\tappend root=UUID=abc-123 rw video=HDMI-A-1:1280x720@60e fbcon=map:0 btv.mode=linuxtv\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            res = mod.sync_extlinux_boot_menu([p_modern], cma_mb=128, include_linuxtv=True)
+            self.assertEqual(res[str(p_modern)], "updated")
+            txt = p_modern.read_text(encoding="utf-8")
+            self.assertIn("fdt /rk322x-box-btv.dtb", txt)
+            self.assertIn("video=HDMI-A-1:1280x720@60e cma=128M fbcon=map:0 btv.mode=desktop", txt)
+            self.assertIn("video=HDMI-A-1:1280x720@60e cma=128M fbcon=map:0 btv.mode=linuxtv", txt)
+            self.assertEqual(mod.sync_extlinux_boot_menu([p_modern], cma_mb=128)[str(p_modern)], "unchanged")
+            self.assertEqual(mod.sync_extlinux_boot_menu([p_modern], cma_mb=64)[str(p_modern)], "updated")
+            self.assertIn("cma=64M", p_modern.read_text(encoding="utf-8"))
+            self.assertNotIn("cma=128M", p_modern.read_text(encoding="utf-8"))
+
+            default_mode.write_text("linuxtv\n", encoding="utf-8", newline="\n")
+            p_legacy.write_text(
+                "timeout 1\n"
+                "default AlpineBox\n\n"
+                "label AlpineBox\n"
+                "\tkernel /vmlinuz\n"
+                "\tfdt /rk322x-box.dtb\n"
+                "\tinitrd /initramfs\n"
+                "\tappend root=UUID=leg-999 rw video=HDMI-A-1:e fbcon=map:0\n\n"
+                "label AlpineBox_Fallback\n"
+                "\tkernel /vmlinuz\n"
+                "\tfdt /rk3229-xms6.dtb\n"
+                "\tinitrd /initramfs\n"
+                "\tappend root=UUID=leg-999 rw video=HDMI-A-1:e fbcon=map:0\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            res_leg = mod.sync_extlinux_boot_menu(
+                [p_legacy], cma_mb=128, include_linuxtv=True, default_mode_file=default_mode
+            )
+            self.assertEqual(res_leg[str(p_legacy)], "updated")
+            leg_txt = p_legacy.read_text(encoding="utf-8")
+            self.assertIn("DEFAULT LinuxTV_Kodi\n", leg_txt)
+            self.assertIn("LABEL AlpineBox_Desktop\n", leg_txt)
+            self.assertIn("LABEL LinuxTV_Kodi\n", leg_txt)
+            self.assertIn("LABEL AlpineBox_Recovery\n", leg_txt)
+            self.assertIn("\tfdt /rk3229-xms6.dtb\n", leg_txt)
+            self.assertIn("root=UUID=leg-999 rw video=HDMI-A-1:e cma=128M fbcon=map:0 btv.mode=linuxtv", leg_txt)
+
+            bad_orig = "# broken empty file\nhello world\n"
+            p_bad.write_text(bad_orig, encoding="utf-8", newline="\n")
+            res_bad = mod.sync_extlinux_boot_menu([p_bad], cma_mb=128)
+            self.assertEqual(res_bad[str(p_bad)], "skipped_unparseable")
+            self.assertEqual(p_bad.read_text(encoding="utf-8"), bad_orig)
+
+    def test_linuxtv_setup_ensure_only_fast_path(self) -> None:
+        from unittest import mock
+
+        setup_mod = load_module("btv_linuxtv_setup_fast", SETUP_SCRIPT)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home_dir = root / "home" / "box"
+            cdm_so = home_dir / ".kodi" / "cdm" / "libwidevinecdm.so"
+            cdm_so.parent.mkdir(parents=True)
+            cdm_so.write_bytes(b"ELF")
+            shim_so = root / "libbtv-wvcompat.so"
+            shim_so.write_bytes(b"ELF")
+            addons_dir = home_dir / ".kodi" / "addons"
+            for aid in (*setup_mod.DEFAULT_ADDONS, *setup_mod.REQUIRED_SYSTEM_SHIMS):
+                (addons_dir / aid).mkdir(parents=True)
+
+            with mock.patch.object(setup_mod, "WV_COMPAT_SO", shim_so), \
+                 mock.patch.object(setup_mod, "ensure_xbmcbinaddons_symlink", return_value="ok"), \
+                 mock.patch.object(setup_mod, "verify_widevine_dlopen", return_value="CDM_VER=4.10.2662.3|INIT_4=0") as v_mock, \
+                 mock.patch.object(setup_mod, "fetch_bytes", side_effect=AssertionError("no network in --ensure-only")), \
+                 mock.patch.object(setup_mod.subprocess, "run") as run_mock:
+                rc = setup_mod.main(["--ensure-only", "--home", str(home_dir)])
+            self.assertEqual(rc, 0)
+            v_mock.assert_called_once_with(cdm_so)
+            for call in run_mock.call_args_list:
+                self.assertIn("btv-linuxtv-init", str(call))
+
 
 if __name__ == "__main__":
     unittest.main()

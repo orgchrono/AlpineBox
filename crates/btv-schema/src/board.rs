@@ -152,12 +152,18 @@ pub struct StorageSpec {
     pub lba_boot_part: u64,
 }
 
+fn default_cma_mb() -> u32 {
+    128
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct BootSpec {
     pub dtb: String,
     pub fallback_dtb: String,
     pub boot_mode: String,
     pub hdmi_mode: String,
+    #[serde(default = "default_cma_mb")]
+    pub cma_mb: u32,
     pub xorg_driver: XorgDriver,
     pub uart_earlycon: String,
     pub uart_console: String,

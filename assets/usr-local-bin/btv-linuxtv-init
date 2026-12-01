@@ -7,6 +7,7 @@ import argparse
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import re
 import sqlite3
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
@@ -307,15 +308,185 @@ def init_userdata(home_dir: Path, force: bool = False) -> dict[str, str]:
     return status
 
 
+def _set_cma_in_append(line: str, cma_mb: int) -> str:
+    """Garante exatamente cma=<cma_mb>M em uma linha append do extlinux.conf."""
+    m = re.match(r"^(\s*append\s+)(.*)$", line, re.IGNORECASE)
+    if not m:
+        return line
+    prefix, rest = m.group(1), m.group(2).strip()
+    tokens = [tok for tok in rest.split() if tok]
+    cma_tok = f"cma={int(cma_mb)}M"
+    replaced = False
+    out_tokens: list[str] = []
+    for tok in tokens:
+        if re.match(r"^cma=\d+[MGmg]?$", tok):
+            if not replaced:
+                out_tokens.append(cma_tok)
+                replaced = True
+        else:
+            out_tokens.append(tok)
+    if not replaced:
+        insert_idx = None
+        for idx, tok in enumerate(out_tokens):
+            if tok.startswith("fbcon=") or tok.startswith("btv.mode="):
+                insert_idx = idx
+                break
+        if insert_idx is None:
+            out_tokens.append(cma_tok)
+        else:
+            out_tokens.insert(insert_idx, cma_tok)
+    return prefix + " ".join(out_tokens)
+
+
+def _strip_btv_mode_in_append(line: str) -> str:
+    """Remove btv.mode=... antigo de uma linha append mantendo os demais tokens."""
+    m = re.match(r"^(\s*append\s+)(.*)$", line, re.IGNORECASE)
+    if not m:
+        return line
+    prefix, rest = m.group(1), m.group(2).strip()
+    tokens = [tok for tok in rest.split() if tok and not tok.startswith("btv.mode=")]
+    return prefix + " ".join(tokens)
+
+
+def sync_extlinux_boot_menu(
+    paths: list[Path] | None = None,
+    cma_mb: int = 128,
+    include_linuxtv: bool = True,
+    default_mode_file: Path = Path("/etc/btv/default-mode"),
+) -> dict[str, str]:
+    """Sincroniza cma=<cma_mb>M e menu de boot 3-entradas de forma idempotente e segura."""
+    if paths is None:
+        paths = [Path("/extlinux/extlinux.conf"), Path("/boot/extlinux/extlinux.conf")]
+
+    results: dict[str, str] = {}
+    for cfg_path in paths:
+        key = str(cfg_path)
+        if not cfg_path.is_file():
+            results[key] = "absent"
+            continue
+
+        raw_orig = cfg_path.read_text(encoding="utf-8", errors="replace")
+        raw = raw_orig.replace("\r\n", "\n")
+        lines = raw.splitlines()
+        has_kernel = any(re.match(r"^\s*kernel\s+\S+", ln, re.IGNORECASE) for ln in lines)
+        has_append = any(re.match(r"^\s*append\s+\S+", ln, re.IGNORECASE) for ln in lines)
+        if not has_kernel or not has_append:
+            results[key] = "skipped_unparseable"
+            continue
+
+        has_linuxtv_label = any(re.match(r"^\s*label\s+LinuxTV_Kodi\b", ln, re.IGNORECASE) for ln in lines)
+        if has_linuxtv_label or not include_linuxtv:
+            updated_lines = [
+                _set_cma_in_append(ln, cma_mb) if re.match(r"^\s*append\s+", ln, re.IGNORECASE) else ln
+                for ln in lines
+            ]
+            new_raw = "\n".join(updated_lines) + ("\n" if raw.endswith("\n") or updated_lines else "")
+        else:
+            # Converte extlinux legado preservando kernel/fdt/initrd e root=UUID originais
+            entries: list[dict[str, str]] = []
+            cur: dict[str, str] = {}
+            for ln in lines:
+                stripped = ln.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                if re.match(r"^label\s+", stripped, re.IGNORECASE):
+                    if cur:
+                        entries.append(cur)
+                    cur = {"label": stripped.split(None, 1)[1].strip()}
+                else:
+                    parts = stripped.split(None, 1)
+                    if len(parts) == 2:
+                        k_low = parts[0].lower()
+                        if k_low in ("kernel", "fdt", "initrd", "append"):
+                            if not cur and not entries:
+                                cur = {"label": "default"}
+                            if cur:
+                                cur[k_low] = parts[1].strip()
+            if cur:
+                entries.append(cur)
+
+            primary = next((e for e in entries if e.get("kernel") and e.get("append")), entries[0] if entries else {})
+            kernel_val = primary.get("kernel", "/vmlinuz")
+            primary_fdt = primary.get("fdt", "")
+            fallback_fdt = next(
+                (e.get("fdt", "") for e in entries[1:] if e.get("fdt")),
+                primary_fdt,
+            )
+            initrd_val = primary.get("initrd", "/initramfs")
+            base_append_full = _set_cma_in_append(_strip_btv_mode_in_append("append " + primary.get("append", "")), cma_mb)
+            base_append = base_append_full[len("append "):]
+
+            default_label = "AlpineBox_Desktop"
+            if default_mode_file.is_file():
+                try:
+                    if default_mode_file.read_text(encoding="utf-8", errors="ignore").strip() == "linuxtv":
+                        default_label = "LinuxTV_Kodi"
+                except OSError:
+                    pass
+
+            def _fmt_entry(label: str, menu_label: str, fdt_val: str, mode_val: str) -> list[str]:
+                blk = [
+                    f"LABEL {label}",
+                    f"\tMENU LABEL {menu_label}",
+                    f"\tkernel {kernel_val}",
+                ]
+                if fdt_val:
+                    blk.append(f"\tfdt {fdt_val}")
+                if initrd_val:
+                    blk.append(f"\tinitrd {initrd_val}")
+                blk.append(f"\tappend {base_append} btv.mode={mode_val}")
+                return blk
+
+            out_lines = [
+                "MENU TITLE AlpineBox / LinuxTV Boot Menu",
+                "PROMPT 1",
+                "TIMEOUT 50",
+                f"DEFAULT {default_label}",
+                "",
+                *_fmt_entry("AlpineBox_Desktop", "AlpineBox Desktop (E16 + Hub)", primary_fdt, "desktop"),
+                "",
+                *_fmt_entry("LinuxTV_Kodi", "LinuxTV (Kodi GBM + Mali-400)", primary_fdt, "linuxtv"),
+                "",
+                *_fmt_entry("AlpineBox_Recovery", "AlpineBox Recovery (Fallback DTB)", fallback_fdt, "desktop"),
+            ]
+            new_raw = "\n".join(out_lines) + "\n"
+
+        if new_raw != raw_orig:
+            tmp_path = cfg_path.with_name(f".{cfg_path.name}.tmp.{os.getpid()}")
+            tmp_path.write_text(new_raw, encoding="utf-8", newline="\n")
+            try:
+                st = cfg_path.stat()
+                os.chmod(tmp_path, st.st_mode & 0o777)
+            except OSError:
+                pass
+            os.replace(tmp_path, cfg_path)
+            results[key] = "updated"
+        else:
+            results[key] = "unchanged"
+
+    return results
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Inicializa configuracao Kodi GBM LinuxTV")
-    parser.add_argument("--home", type=Path, default=resolve_default_home(), help="Diretorio HOME do usuario")
+    parser.add_argument("--home", type=Path, default=None, help="Diretorio HOME do usuario")
     parser.add_argument("--force", action="store_true", help="Sobrescreve XMLs existentes")
+    parser.add_argument("--sync-extlinux", action="store_true", help="Sincroniza extlinux.conf com CMA e LinuxTV")
+    parser.add_argument("--cma-mb", type=int, default=128, help="Reserva CMA do kernel em MB")
+    parser.add_argument("--include-linuxtv", action="store_true", help="Garante entrada LinuxTV_Kodi ao atualizar extlinux.conf legado")
     args = parser.parse_args()
 
-    result = init_userdata(args.home, force=args.force)
+    if args.sync_extlinux:
+        ext_res = sync_extlinux_boot_menu(cma_mb=args.cma_mb, include_linuxtv=args.include_linuxtv)
+        ext_summary = ", ".join(f"{path}={state}" for path, state in ext_res.items())
+        print(f"OK: extlinux sync ({ext_summary})")
+        if args.home is None:
+            return 0
+
+    home_dir = args.home if args.home is not None else resolve_default_home()
+    result = init_userdata(home_dir, force=args.force)
     summary = ", ".join(f"{name}={state}" for name, state in result.items())
-    print(f"OK: LinuxTV userdata em {args.home / '.kodi' / 'userdata'} ({summary})")
+    print(f"OK: LinuxTV userdata em {home_dir / '.kodi' / 'userdata'} ({summary})")
     return 0
 
 

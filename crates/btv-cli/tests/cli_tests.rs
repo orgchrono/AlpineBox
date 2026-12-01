@@ -541,12 +541,16 @@ fn ota_tarball_contains_linuxtv_artifacts_and_boot_menu() {
     let mut arch = Archive::new(dec);
     let mut paths = Vec::new();
     let mut profiles_json = String::new();
+    let mut apply_ota_sh = String::new();
     for entry in arch.entries().unwrap() {
         let mut entry = entry.unwrap();
         let path = entry.path().unwrap().to_string_lossy().into_owned();
         if path == "rootfs/etc/btv/profiles.json" {
             use std::io::Read;
             entry.read_to_string(&mut profiles_json).unwrap();
+        } else if path == "apply_ota.sh" {
+            use std::io::Read;
+            entry.read_to_string(&mut apply_ota_sh).unwrap();
         }
         paths.push(path);
     }
@@ -559,6 +563,10 @@ fn ota_tarball_contains_linuxtv_artifacts_and_boot_menu() {
     assert!(paths.iter().any(|p| p.ends_with("/nura_linuxtv.svg")));
     assert!(profiles_json.contains("\"linuxtv\""));
     assert!(profiles_json.contains("\"kodi-gbm\""));
+    assert!(apply_ota_sh.contains("HAS_LINUXTV=\"1\""));
+    assert!(apply_ota_sh.contains("BTV_CMA_MB=\"128\""));
+    assert!(apply_ota_sh.contains("--sync-extlinux"));
+    assert!(apply_ota_sh.contains("btv-linuxtv-setup --ensure-only"));
 }
 
 

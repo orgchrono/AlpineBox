@@ -111,6 +111,14 @@ pub fn validate_all(
         return Err(SchemaError::Validation("board.ram_mb must be > 0".into()));
     }
 
+    let max_cma = (board.ram_mb / 4).max(16);
+    if board.boot.cma_mb < 16 || board.boot.cma_mb > max_cma {
+        return Err(SchemaError::Validation(format!(
+            "board.boot.cma_mb {} must be between 16 and {} (25% of {}MB RAM)",
+            board.boot.cma_mb, max_cma, board.ram_mb
+        )));
+    }
+
     let zram_mb = config
         .memory
         .zram_mb

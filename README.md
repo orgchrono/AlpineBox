@@ -109,3 +109,50 @@ AlpineBox/
 
 - **Nova placa RK322x**: crie um arquivo em `boards/<minha-placa>.toml` (copie `boards/btv-e9-xt-mx5.toml`), aponte `board = "<minha-placa>"` no `btv.toml` e valide com `btv validate`.
 - **Novo perfil de serviços**: crie um arquivo em `profiles/<meu-perfil>.toml`, adicione em `profiles = [...]` no `btv.toml` e aplique com `btv ota`.
+
+---
+
+## Guia Rápido: Do Zero ao Funcionando (Desktop + LinuxTV)
+
+> **Estado atual e limites honestos:** o projeto ainda exige toolchain Rust para compilar o `btv`, além de uma imagem base Armbian + rootfs/imagem postmarketOS (`~/pmb_work` / `~/pmb_export`) caso vá gerar uma `.img` nova pelo `btv build`. Em contrapartida, em uma Box que já tenha Alpine rodando com SSH, **um único `btv deploy` cuida de toda a pipeline automaticamente**.
+
+### 1. Configuração inicial e segurança
+
+```sh
+cp btv.example.toml btv.toml
+```
+
+> [!WARNING]
+> **Altere as credenciais padrão antes de usar na rede doméstica:** [`btv.example.toml`](btv.example.toml) vem com `ssh_password = "1"` e configura `sudo NOPASSWD` para facilitar testes de bancada. Defina sua chave em `ssh_pubkey_path` (ex.: `~/.ssh/id_ed25519.pub`), remova `ssh_password = "1"` do `btv.toml` e altere a senha na Box (`passwd box` / `passwd root`).
+
+### 2. O que `btv deploy` provisiona automaticamente
+
+Com `profiles = ["base-desktop", "hub-sala", "linuxtv"]` (padrão do [`btv.example.toml`](btv.example.toml)), o comando:
+
+```sh
+cargo run --release -p btv-cli -- deploy --host <IP_DA_BOX>
+```
+
+executa de forma determinística e com rollback:
+
+- **Desktop AlpineBox (E16 + Web Hub)**: autologin não-root (`box`), `dbus-run-session`, controle IR (`btv-ir-mouse-daemon`), controlador seguro de LEDs (`btv-led-ctl`), portal local na porta `8080`, menus nativos GTK (`btv-settings-gui`) e fallback de navegador.
+- **Boot menu unificado (`extlinux.conf`) + `cma=128M`**: preserva DTB/UUID originais, grava as entradas `AlpineBox_Desktop`, `LinuxTV_Kodi` e `AlpineBox_Recovery` e configura a reserva CMA do kernel configurada no SSOT (`board.boot.cma_mb = 128`) para evitar gargalos no decodificador VPU H.264/DRMPRIME em 720p.
+- **LinuxTV (Kodi GBM + Mali-400 + Widevine)**: executa `btv-linuxtv-setup --ensure-only` automaticamente durante o deploy para mapear `/usr/bin/addons -> /usr/lib/kodi/addons`, compilar `libbtv-wvcompat.so` (isolado ao processo do Kodi via `LD_PRELOAD`), baixar `libwidevinecdm.so` ARMv7, configurar interface em PT-BR e instalar os 9 add-ons padrão (**Disney+, Netflix, Amazon VOD, HBO Max, Paramount+, YouTube, Pluto TV, Samsung TV Plus e Plex Live**).
+
+> **Observação para primeiro boot com `cma=128M`:** após um `deploy` que altere o `extlinux.conf`, reinicie a Box uma vez (`ssh box@<IP> sudo reboot`) para o kernel assumir `cma=128M`. Use `--skip-packages` nos deploys seguintes apenas quando editar scripts/configs sem precisar rodar a checagem de pacotes.
+
+### 3. Como usar o LinuxTV e entrar nos streamings
+
+- **Alternar entre Desktop e LinuxTV**:
+  - Pelo atalho **LinuxTV** na área de trabalho, pelo Web Hub (`http://box.local:8080`), pelo menu de boot (`extlinux.conf`) ou via CLI na Box:
+    ```sh
+    sudo btv-mode-switch linuxtv          # Abre Kodi GBM em tty1
+    sudo btv-mode-switch --default linuxtv # Define LinuxTV como padrão ao ligar
+    ```
+  - Para voltar ao Desktop E16 dentro do Kodi, selecione o ícone de energia → **Sair** (`Quit()` nos Favoritos).
+- **Login nos serviços pagos** (dentro do Kodi → **Add-ons**):
+  - **Disney+ / HBO Max / Paramount+ / Prime Video**: abra o add-on e entre em **Login** / **Configurações** para autenticar via código/conta.
+  - **Netflix**: gere o arquivo `NFAuthentication.key` no PC, copie para `/home/box/` (ou compartilhamento USB/SMB) e aponte o arquivo no seletor do add-on.
+- **Expectativas realistas no RK3229 (1 GB RAM)**:
+  - **DRM Widevine L3**: os serviços pagos operam com chave L3 (resolução limitada a SD / até 720p conforme a política de cada plataforma; `inputstream.adaptive` já vem limitado a `720p`).
+  - **Tempo de arranque**: na inicialização fria do Kodi, os serviços Python em segundo plano (Netflix, Amazon VOD, YouTube e SlyGuy) levam cerca de ~2,5 minutos para concluir a carga no processador quad-core de 1,2 GHz; a primeira abertura de um add-on SlyGuy leva ~16s e as navegações em cache ~4s.

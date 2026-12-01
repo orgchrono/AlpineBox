@@ -92,6 +92,16 @@ fn rejects_protected_gpio_and_invalid_chip_and_excessive_zram() {
     cfg.memory.zram_mb = Some(900); // > 75% of 1024
     let err = validate_all(&cfg, &board, &profiles).unwrap_err();
     assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("zram_mb")));
+
+    // Reject out-of-range CMA reservations
+    cfg = load_toml(&root.join("btv.example.toml")).unwrap();
+    board.boot.cma_mb = 512; // > 25% of 1024
+    let err = validate_all(&cfg, &board, &profiles).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("cma_mb")));
+
+    board.boot.cma_mb = 8; // < 16 MB minimum
+    let err = validate_all(&cfg, &board, &profiles).unwrap_err();
+    assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("cma_mb")));
 }
 
 #[test]
@@ -181,6 +191,7 @@ fn renders_runtime_configs_overlay_and_schemas() {
     assert!(extlinux.contains("btv.mode=linuxtv"));
     assert!(extlinux.contains("fdt /rk322x-box.dtb"));
     assert!(extlinux.contains("video=HDMI-A-1:e"));
+    assert!(extlinux.contains("cma=128M"));
 
     let plan_json = plan.to_build_plan_json().unwrap();
     assert!(plan_json.contains("\"btv-e9-xt-mx5\""));

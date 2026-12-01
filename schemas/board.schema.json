@@ -157,6 +157,12 @@
         "boot_mode": {
           "type": "string"
         },
+        "cma_mb": {
+          "default": 128,
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
         "dtb": {
           "type": "string"
         },

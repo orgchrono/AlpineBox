@@ -56,6 +56,7 @@ BOARD_ID=$(jq -r '.board.id' "$PLAN_FILE")
 BOARD_DTB=$(jq -r '.board.boot.dtb' "$PLAN_FILE")
 FALLBACK_DTB=$(jq -r '.board.boot.fallback_dtb' "$PLAN_FILE")
 HDMI_MODE=$(jq -r '.board.boot.hdmi_mode' "$PLAN_FILE")
+CMA_MB=$(jq -r '.board.boot.cma_mb // 128' "$PLAN_FILE")
 UART_EARLYCON=$(jq -r '.board.boot.uart_earlycon' "$PLAN_FILE")
 UART_CONSOLE=$(jq -r '.board.boot.uart_console' "$PLAN_FILE")
 LED_PROF=$(jq -r '.board.led_profile_name // "led-conf7"' "$PLAN_FILE")
@@ -247,24 +248,39 @@ if [ -n "$DTB_SRC" ]; then
     cp -f "$DTB_SRC" "$MNT_WORK/boot/$BOARD_DTB"
 fi
 
-CMDLINE="net.ifnames=0 biosdevname=0 earlycon=$UART_EARLYCON console=$UART_CONSOLE console=tty1 root=UUID=$ROOT_UUID rootfstype=ext4 rootwait rw init=/sbin/init $HDMI_MODE fbcon=map:0 loglevel=4"
+CMDLINE="net.ifnames=0 biosdevname=0 earlycon=$UART_EARLYCON console=$UART_CONSOLE console=tty1 root=UUID=$ROOT_UUID rootfstype=ext4 rootwait rw init=/sbin/init $HDMI_MODE cma=${CMA_MB}M fbcon=map:0 loglevel=4"
 mkdir -p "$MNT_WORK/extlinux" "$MNT_WORK/boot/extlinux"
-cat << EOF_EXT > "$MNT_WORK/extlinux/extlinux.conf"
-timeout 1
-default AlpineBox
+if [ -f "$STAGE_DIR/extlinux.conf.sample" ]; then
+	sed "s|\${ROOT_UUID}|$ROOT_UUID|g" "$STAGE_DIR/extlinux.conf.sample" > "$MNT_WORK/extlinux/extlinux.conf"
+else
+	cat << EOF_EXT > "$MNT_WORK/extlinux/extlinux.conf"
+MENU TITLE AlpineBox / LinuxTV Boot Menu
+PROMPT 1
+TIMEOUT 50
+DEFAULT AlpineBox_Desktop
 
-label AlpineBox
+LABEL AlpineBox_Desktop
+	MENU LABEL AlpineBox Desktop (E16 + Hub)
 	kernel /vmlinuz
 	fdt /$BOARD_DTB
 	initrd /initramfs
-	append $CMDLINE
+	append $CMDLINE btv.mode=desktop
 
-label AlpineBox_Fallback
+LABEL LinuxTV_Kodi
+	MENU LABEL LinuxTV (Kodi GBM + Mali-400)
+	kernel /vmlinuz
+	fdt /$BOARD_DTB
+	initrd /initramfs
+	append $CMDLINE btv.mode=linuxtv
+
+LABEL AlpineBox_Recovery
+	MENU LABEL AlpineBox Recovery (Fallback DTB)
 	kernel /vmlinuz
 	fdt /$FALLBACK_DTB
 	initrd /initramfs
-	append $CMDLINE
+	append $CMDLINE btv.mode=desktop
 EOF_EXT
+fi
 cp -f "$MNT_WORK/extlinux/extlinux.conf" "$MNT_WORK/boot/extlinux/extlinux.conf"
 
 cat << EOF_FSTAB > "$MNT_WORK/etc/fstab"

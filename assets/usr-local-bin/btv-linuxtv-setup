@@ -452,11 +452,26 @@ def ensure_xbmcbinaddons_symlink(
     return "linked"
 
 
+REQUIRED_SYSTEM_SHIMS = (
+    "script.module.pycryptodome",
+    "script.module.pil",
+)
+
+
+def _has_all_required_addons(home_dir: Path) -> bool:
+    """Verifica se todos os add-ons padrao e shims de sistema estao presentes localmente."""
+    addons_dir = home_dir / ".kodi" / "addons"
+    if not addons_dir.is_dir():
+        return False
+    return all((addons_dir / aid).is_dir() for aid in (*DEFAULT_ADDONS, *REQUIRED_SYSTEM_SHIMS))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Provisiona Widevine ARMv7 e suite streaming LinuxTV")
     parser.add_argument("--home", type=Path, default=resolve_default_home(), help="Diretorio HOME do usuario")
     parser.add_argument("--skip-widevine", action="store_true", help="Nao compilar shim nem baixar Widevine CDM")
     parser.add_argument("--skip-addons", action="store_true", help="Nao baixar add-ons de streaming")
+    parser.add_argument("--ensure-only", action="store_true", help="Provisiona somente o que estiver ausente sem revalidar catalogos remotos")
     parser.add_argument("--check-only", action="store_true", help="Somente valida Widevine CDM existente")
     parser.add_argument("--force", action="store_true", help="Reinstala Widevine e add-ons")
     args = parser.parse_args(argv)
@@ -474,17 +489,30 @@ def main(argv: list[str] | None = None) -> int:
         print(f"OK: add-ons binarios mapeados (/usr/bin/addons -> /usr/lib/kodi/addons: {link_state})")
 
     if not args.skip_widevine:
-        so_shim = ensure_wvcompat_shim(force=args.force)
-        print(f"OK: Widevine shim pronto em {so_shim}")
-        ver, probe = install_widevine_cdm(home_dir, force=args.force)
-        print(f"OK: Widevine CDM {ver} validado ({probe})")
+        so_path = home_dir / ".kodi" / "cdm" / "libwidevinecdm.so"
+        wv_ready = False
+        if args.ensure_only and not args.force and WV_COMPAT_SO.is_file() and so_path.is_file():
+            try:
+                probe = verify_widevine_dlopen(so_path)
+                print(f"OK: Widevine CDM ja provisionado ({probe})")
+                wv_ready = True
+            except Exception:
+                wv_ready = False
+        if not wv_ready:
+            so_shim = ensure_wvcompat_shim(force=args.force)
+            print(f"OK: Widevine shim pronto em {so_shim}")
+            ver, probe = install_widevine_cdm(home_dir, force=args.force)
+            print(f"OK: Widevine CDM {ver} validado ({probe})")
 
     if not args.skip_addons:
-        inst, kept = install_streaming_suite(home_dir, force=args.force)
-        print(f"OK: add-ons instalados={len(inst)} ({', '.join(inst) or 'nenhum'}), mantidos={len(kept)}")
-        addons_dir = home_dir / ".kodi" / "addons"
-        if addons_dir.is_dir():
-            compileall.compile_dir(str(addons_dir), quiet=2, force=False)
+        if args.ensure_only and not args.force and _has_all_required_addons(home_dir):
+            print(f"OK: add-ons ja provisionados ({len(DEFAULT_ADDONS)} presentes)")
+        else:
+            inst, kept = install_streaming_suite(home_dir, force=args.force)
+            print(f"OK: add-ons instalados={len(inst)} ({', '.join(inst) or 'nenhum'}), mantidos={len(kept)}")
+            addons_dir = home_dir / ".kodi" / "addons"
+            if addons_dir.is_dir():
+                compileall.compile_dir(str(addons_dir), quiet=2, force=False)
 
     init_bin = Path("/usr/local/bin/btv-linuxtv-init")
     if init_bin.is_file():

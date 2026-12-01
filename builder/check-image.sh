@@ -48,6 +48,11 @@ if [ -f "$EXT_FILE" ] && grep -q "video=HDMI-A-1:" "$EXT_FILE"; then
 else
     fail "extlinux.conf ausente ou sem video=HDMI-A-1:"
 fi
+if [ -f "$EXT_FILE" ] && grep -q "cma=" "$EXT_FILE" && grep -q "LABEL LinuxTV_Kodi" "$EXT_FILE"; then
+    pass "extlinux.conf + cma + LinuxTV boot menu"
+else
+    fail "extlinux.conf sem cma= ou LABEL LinuxTV_Kodi"
+fi
 
 DTB_REL=$(awk '/^[[:space:]]*fdt[[:space:]]+/{print $2; exit}' "$EXT_FILE" 2>/dev/null | sed 's|^/||')
 if [ -n "$DTB_REL" ] && [ -f "$MNT_CHK/$DTB_REL" ]; then
