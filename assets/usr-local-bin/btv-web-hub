@@ -879,6 +879,8 @@ form{{display:inline}}
     <a class="btn btn-sec" href="/leds">Configurar LEDs</a>
     <a class="btn btn-sec" href="/clock">Relogio Nixie</a>
     <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="theme_next"><button class="btn" type="submit">Trocar Tema E16</button></form>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="mode_linuxtv"><button class="btn btn-sec" type="submit">Modo LinuxTV</button></form>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="mode_desktop"><button class="btn" type="submit">Modo Desktop</button></form>
   </div>
 </div>
 
@@ -1880,6 +1882,10 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
             run_gui_as_user(["/usr/local/bin/btv-theme-switcher", "--next"])
         elif op == "photoframe":
             run_gui_as_user(["feh", "-F", "-Z", "-D", "8", "/usr/share/backgrounds"])
+        elif op == "mode_linuxtv":
+            subprocess.Popen(["/usr/local/bin/btv-mode-switch", "linuxtv"])
+        elif op == "mode_desktop":
+            subprocess.Popen(["/usr/local/bin/btv-mode-switch", "desktop"])
         elif op in ("nmtui", "alsamixer", "bluetoothctl"):
             run_gui_as_user(["xterm", "-fa", "DejaVu Sans Mono", "-fs", "11", "-e", op])
         elif op == "install":

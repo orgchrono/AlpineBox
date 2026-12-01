@@ -522,3 +522,41 @@ fn merges_net_window_calibration_preserving_power_states() {
     let _ = fs::remove_dir_all(&tmp_dir);
 }
 
+#[test]
+fn ota_tarball_contains_linuxtv_artifacts_and_boot_menu() {
+    let root = repo_root();
+    let ctx = AppContext::load(Some(&root), Some(&root.join("btv.example.toml"))).unwrap();
+    let opts = OtaOptions {
+        skip_packages: false,
+        backup: true,
+        force_x_restart: false,
+    };
+    let (payload, mf) = build_ota_tar_gz_with_manifest(&ctx, &opts).unwrap();
+    assert!(mf.files.contains_key("/usr/local/bin/btv-mode-switch"));
+    assert!(mf.files.contains_key("/usr/local/bin/btv-start-linuxtv"));
+    assert!(mf.files.contains_key("/usr/local/bin/btv-linuxtv-init"));
+
+    let dec = GzDecoder::new(Cursor::new(payload));
+    let mut arch = Archive::new(dec);
+    let mut paths = Vec::new();
+    let mut profiles_json = String::new();
+    for entry in arch.entries().unwrap() {
+        let mut entry = entry.unwrap();
+        let path = entry.path().unwrap().to_string_lossy().into_owned();
+        if path == "rootfs/etc/btv/profiles.json" {
+            use std::io::Read;
+            entry.read_to_string(&mut profiles_json).unwrap();
+        }
+        paths.push(path);
+    }
+
+    assert!(paths.iter().any(|p| p == "rootfs/usr/local/bin/btv-mode-switch"));
+    assert!(paths.iter().any(|p| p == "rootfs/usr/local/bin/btv-start-linuxtv"));
+    assert!(paths.iter().any(|p| p == "rootfs/usr/local/bin/btv-linuxtv-init"));
+    assert!(paths.iter().any(|p| p.ends_with("/12-nura-linuxtv.desktop")));
+    assert!(paths.iter().any(|p| p.ends_with("/nura_linuxtv.svg")));
+    assert!(profiles_json.contains("\"linuxtv\""));
+    assert!(profiles_json.contains("\"kodi-gbm\""));
+}
+
+

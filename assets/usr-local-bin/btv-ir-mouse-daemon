@@ -71,7 +71,16 @@ try:
 except ValueError:
     TRIPLE_TAP_WINDOW_SEC = 2.5
 POWER_STATE_FILE = "/run/btv_power_state"
+SESSION_MODE_FILE = "/run/btv-session-mode"
 POWER_SCANCODES = set()
+
+
+def is_linuxtv_mode(mode_file: str = SESSION_MODE_FILE) -> bool:
+    try:
+        with open(mode_file, "r", encoding="utf-8") as fh:
+            return fh.read().strip().lower() == "linuxtv"
+    except OSError:
+        return False
 for tok in CFG["BTV_POWER_SCANCODES"].split(","):
     tok = tok.strip()
     if tok:
@@ -298,6 +307,8 @@ def main():
                             handle_power_button()
                             continue
                         if in_standby:
+                            continue
+                        if is_linuxtv_mode():
                             continue
                         cur_step = STEP * (2 if val == 2 else 1)
                         if code == KEY_MENU and val == 1:

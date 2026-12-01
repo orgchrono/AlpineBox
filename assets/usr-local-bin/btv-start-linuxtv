@@ -1,0 +1,85 @@
+#!/bin/sh
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+[ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
+
+BTV_USER="${BTV_USER:-box}"
+export HOME="${HOME:-/home/$BTV_USER}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/btv-runtime-$(id -u)}"
+mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
+chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+
+set_session_mode() {
+    mode="$1"
+    if [ "$(id -u)" -eq 0 ]; then
+        mkdir -p /run 2>/dev/null || true
+        printf '%s\n' "$mode" > /run/btv-session-mode 2>/dev/null || true
+    else
+        sudo -n sh -c "mkdir -p /run && printf '%s\n' '$mode' > /run/btv-session-mode" 2>/dev/null || true
+    fi
+}
+
+unset LIBGL_ALWAYS_SOFTWARE
+unset DISPLAY
+unset WAYLAND_DISPLAY
+unset XAUTHORITY
+unset KODI_HOME
+
+LOG_FILE="/tmp/btv-linuxtv.log"
+
+if [ "$(id -u)" -eq 0 ]; then
+    /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
+else
+    sudo -n /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
+fi
+
+set_session_mode "linuxtv"
+
+# Aguarda o Xorg liberar DRM master (/dev/dri/card0) antes de subir o Kodi GBM
+i=0
+while [ "$i" -lt 10 ]; do
+    pgrep -x Xorg >/dev/null 2>&1 || break
+    sleep 0.5
+    i=$((i + 1))
+done
+
+if command -v pulseaudio >/dev/null 2>&1; then
+    pulseaudio --kill >/dev/null 2>&1 || true
+fi
+
+/usr/local/bin/btv-linuxtv-init --home "$HOME" >"$LOG_FILE" 2>&1 || true
+
+KODI_BIN=""
+KODI_EXTRA=""
+if [ -x /usr/bin/kodi-gbm ]; then
+    KODI_BIN="/usr/bin/kodi-gbm"
+elif [ -x /usr/lib/kodi/kodi-gbm ]; then
+    KODI_BIN="/usr/lib/kodi/kodi-gbm"
+elif command -v kodi-gbm >/dev/null 2>&1; then
+    KODI_BIN="$(command -v kodi-gbm)"
+elif [ -x /usr/bin/kodi ]; then
+    KODI_BIN="/usr/bin/kodi"
+    KODI_EXTRA="--windowing=gbm"
+fi
+
+if [ -z "$KODI_BIN" ]; then
+    printf '%s\n' "ERR: kodi-gbm nao encontrado; retornando ao modo desktop" >>"$LOG_FILE"
+    set_session_mode "desktop"
+    sleep 2
+    exec /usr/local/bin/btv-start-desktop
+fi
+
+printf '%s\n' "INFO: iniciando $KODI_BIN $KODI_EXTRA (HOME=$HOME)" >>"$LOG_FILE"
+if [ -n "$KODI_EXTRA" ]; then
+    "$KODI_BIN" "$KODI_EXTRA" "$@" >>"$LOG_FILE" 2>&1
+else
+    "$KODI_BIN" "$@" >>"$LOG_FILE" 2>&1
+fi
+RC=$?
+
+# Ao encerrar o Kodi (ex.: Quit -> Voltar ao Desktop), restaura modo desktop e inicia E16 diretamente na tty1
+set_session_mode "desktop"
+printf '%s\n' "INFO: LinuxTV encerrado (rc=$RC); retornando ao modo desktop" >>"$LOG_FILE"
+if [ "$RC" -ne 0 ] && [ "$RC" -ne 143 ]; then
+    sleep 1
+fi
+exec /usr/local/bin/btv-start-desktop

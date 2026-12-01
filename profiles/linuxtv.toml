@@ -1,0 +1,34 @@
+id = "linuxtv"
+name = "LinuxTV (Kodi GBM + Mali-400 + VPU)"
+description = "Interface TV 10-foot em Tela Cheia com aceleracao nativa Mali-400 (Lima) e VPU RK3229 via DRM/GBM"
+
+[packages]
+alpine_required = [
+  "kodi-gbm",
+  "gcompat",
+  "mesa-gbm"
+]
+alpine_optional = [
+  "kodi-inputstream-adaptive",
+  "kodi-inputstream-ffmpegdirect",
+  "kodi-inputstream-rtmp",
+  "kodi-pvr-iptvsimple",
+  "kodi-polkit",
+  "libcec"
+]
+debian_required = [
+  "kodi"
+]
+debian_optional = [
+  "kodi-inputstream-adaptive",
+  "kodi-inputstream-ffmpegdirect",
+  "kodi-inputstream-rtmp",
+  "kodi-pvr-iptvsimple"
+]
+
+[openrc]
+sysinit = []
+boot = []
+default = []
+
+hub_links = []

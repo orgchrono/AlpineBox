@@ -3,7 +3,7 @@
 # ==============================================================================
 
 board = "btv-e9-xt-mx5"
-profiles = ["base-desktop", "hub-sala"]
+profiles = ["base-desktop", "hub-sala", "linuxtv"]
 
 [device]
 hostname = "box"

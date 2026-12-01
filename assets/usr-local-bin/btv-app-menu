@@ -21,6 +21,7 @@ MENU_CATEGORIES = [
     (
         "Midia e TV",
         [
+            ("LinuxTV (Kodi GBM Tela Cheia)", ["/usr/local/bin/btv-mode-switch", "linuxtv"]),
             ("Player Media / IPTV (MPV)", ["mpv", "--player-operation-mode=pseudo-gui"]),
             (
                 "Jukebox / Musica (MPD)",

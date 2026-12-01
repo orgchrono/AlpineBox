@@ -335,8 +335,36 @@ ctl.!default {{\n\
             extra_uuids
         );
         format!(
-            "timeout 1\ndefault AlpineBox\n\nlabel AlpineBox\n\tkernel /vmlinuz\n\tfdt /{}\n\tinitrd /initramfs\n\tappend {}\n\nlabel AlpineBox_Fallback\n\tkernel /vmlinuz\n\tfdt /{}\n\tinitrd /initramfs\n\tappend {}\n",
-            self.board.boot.dtb, cmdline, self.board.boot.fallback_dtb, cmdline
+            concat!(
+                "MENU TITLE AlpineBox / LinuxTV Boot Menu\n",
+                "PROMPT 1\n",
+                "TIMEOUT 50\n",
+                "DEFAULT AlpineBox_Desktop\n\n",
+                "LABEL AlpineBox_Desktop\n",
+                "\tMENU LABEL AlpineBox Desktop (E16 + Hub)\n",
+                "\tkernel /vmlinuz\n",
+                "\tfdt /{}\n",
+                "\tinitrd /initramfs\n",
+                "\tappend {} btv.mode=desktop\n\n",
+                "LABEL LinuxTV_Kodi\n",
+                "\tMENU LABEL LinuxTV (Kodi GBM + Mali-400)\n",
+                "\tkernel /vmlinuz\n",
+                "\tfdt /{}\n",
+                "\tinitrd /initramfs\n",
+                "\tappend {} btv.mode=linuxtv\n\n",
+                "LABEL AlpineBox_Recovery\n",
+                "\tMENU LABEL AlpineBox Recovery (Fallback DTB)\n",
+                "\tkernel /vmlinuz\n",
+                "\tfdt /{}\n",
+                "\tinitrd /initramfs\n",
+                "\tappend {} btv.mode=desktop\n",
+            ),
+            self.board.boot.dtb,
+            cmdline,
+            self.board.boot.dtb,
+            cmdline,
+            self.board.boot.fallback_dtb,
+            cmdline
         )
     }
 

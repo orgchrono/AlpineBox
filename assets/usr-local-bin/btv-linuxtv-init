@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Bootstrap idempotente dos arquivos userdata do Kodi (LinuxTV) para RK3229."""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+ADVANCED_SETTINGS_XML = """<advancedsettings version="1.0">
+  <cache>
+    <buffermode>1</buffermode>
+    <memorysize>20971520</memorysize>
+    <readfactor>4.0</readfactor>
+  </cache>
+  <network>
+    <curlclienttimeout>15</curlclienttimeout>
+    <curllowspeedtime>10</curllowspeedtime>
+  </network>
+  <gui>
+    <algorithmdirtyregions>3</algorithmdirtyregions>
+    <nofliptimeout>0</nofliptimeout>
+  </gui>
+  <splash>true</splash>
+</advancedsettings>
+"""
+
+FAVOURITES_XML = """<favourites>
+  <favourite name="Voltar ao Desktop AlpineBox (E16)">Quit</favourite>
+</favourites>
+"""
+
+
+def build_sources_xml(home_dir: Path) -> str:
+    """Gera sources.xml com pastas locais e pontos de montagem USB."""
+    videos = escape(str(home_dir / "Videos"))
+    music = escape(str(home_dir / "Music"))
+    home = escape(str(home_dir))
+    return f"""<sources>
+  <programs>
+    <default pathversion="1"></default>
+  </programs>
+  <video>
+    <default pathversion="1"></default>
+    <source>
+      <name>Videos Locais</name>
+      <path pathversion="1">{videos}</path>
+      <allowsharing>true</allowsharing>
+    </source>
+    <source>
+      <name>USB e Midia Externa (/mnt)</name>
+      <path pathversion="1">/mnt</path>
+      <allowsharing>true</allowsharing>
+    </source>
+  </video>
+  <music>
+    <default pathversion="1"></default>
+    <source>
+      <name>Musicas</name>
+      <path pathversion="1">{music}</path>
+      <allowsharing>true</allowsharing>
+    </source>
+  </music>
+  <pictures>
+    <default pathversion="1"></default>
+  </pictures>
+  <files>
+    <default pathversion="1"></default>
+    <source>
+      <name>Pasta do Usuario</name>
+      <path pathversion="1">{home}</path>
+      <allowsharing>true</allowsharing>
+    </source>
+    <source>
+      <name>Midia Montada (/mnt)</name>
+      <path pathversion="1">/mnt</path>
+      <allowsharing>true</allowsharing>
+    </source>
+  </files>
+</sources>
+"""
+
+
+def resolve_default_home() -> Path:
+    """Resolve diretorio HOME padrao a partir de BTV_USER ou ambiente."""
+    btv_user = os.environ.get("BTV_USER", "").strip()
+    if btv_user:
+        return Path("/home") / btv_user
+    env_home = os.environ.get("HOME", "").strip()
+    if env_home:
+        return Path(env_home)
+    return Path("/home/box")
+
+
+def _is_root() -> bool:
+    return getattr(os, "geteuid", lambda: -1)() == 0
+
+
+def _chown_tree(root: Path, uid: int, gid: int) -> None:
+    chown_fn = getattr(os, "chown", None)
+    if not _is_root() or chown_fn is None:
+        return
+    try:
+        chown_fn(root, uid, gid)
+    except OSError:
+        return
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in dirnames + filenames:
+            try:
+                chown_fn(os.path.join(dirpath, name), uid, gid)
+            except OSError:
+                pass
+
+
+def init_userdata(home_dir: Path, force: bool = False) -> dict[str, str]:
+    """Cria arquivos XML padrao do Kodi em <home_dir>/.kodi/userdata sem sobrescrever sem --force."""
+    userdata = home_dir / ".kodi" / "userdata"
+    videos_dir = home_dir / "Videos"
+    music_dir = home_dir / "Music"
+    for directory in (userdata, videos_dir, music_dir):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    files: dict[str, str] = {
+        "advancedsettings.xml": ADVANCED_SETTINGS_XML,
+        "favourites.xml": FAVOURITES_XML,
+        "sources.xml": build_sources_xml(home_dir),
+    }
+
+    # Nao pre-escrever guisettings.xml enxuto (Kodi v21 gera o schema completo na 1a execucao);
+    # remove eventual stub antigo incompleto para evitar segfault no CSettings::Load.
+    gui_target = userdata / "guisettings.xml"
+    if gui_target.is_file() and gui_target.stat().st_size < 2048:
+        try:
+            if "videoplayer.useprime\"" in gui_target.read_text(encoding="utf-8", errors="ignore"):
+                gui_target.unlink()
+        except OSError:
+            pass
+
+    status: dict[str, str] = {}
+    for filename, content in files.items():
+        target = userdata / filename
+        if target.exists() and not force:
+            status[filename] = "kept"
+            continue
+        target.write_text(content, encoding="utf-8", newline="\n")
+        status[filename] = "written"
+
+    if _is_root() and home_dir.exists():
+        st = home_dir.stat()
+        for tree in (home_dir / ".kodi", videos_dir, music_dir):
+            _chown_tree(tree, st.st_uid, st.st_gid)
+
+    return status
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Inicializa configuracao Kodi GBM LinuxTV")
+    parser.add_argument("--home", type=Path, default=resolve_default_home(), help="Diretorio HOME do usuario")
+    parser.add_argument("--force", action="store_true", help="Sobrescreve XMLs existentes")
+    args = parser.parse_args()
+
+    result = init_userdata(args.home, force=args.force)
+    summary = ", ".join(f"{name}={state}" for name, state in result.items())
+    print(f"OK: LinuxTV userdata em {args.home / '.kodi' / 'userdata'} ({summary})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

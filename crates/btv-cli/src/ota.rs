@@ -204,7 +204,8 @@ if [ "$DO_BACKUP" -eq 1 ]; then
              usr/local/bin/btv-hdmi-init usr/local/bin/btv-led-ctl usr/local/bin/btv-web-hub \
              usr/local/bin/btv-ir-mouse-daemon usr/local/bin/btv-theme-switcher \
              usr/local/bin/btv-streaming-validator usr/local/bin/btv-expand-rootfs usr/local/bin/btv-appliance-ctl \
-             usr/local/bin/btv-settings-gui usr/local/bin/btv-app-menu; do
+             usr/local/bin/btv-settings-gui usr/local/bin/btv-app-menu \
+             usr/local/bin/btv-mode-switch usr/local/bin/btv-start-linuxtv usr/local/bin/btv-linuxtv-init; do
         [ -e "/$p" ] && ITEMS="$ITEMS $p"
     done
     if [ -n "$ITEMS" ]; then

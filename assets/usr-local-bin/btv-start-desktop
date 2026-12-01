@@ -10,10 +10,48 @@ chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 
 if [ "$(id -u)" -eq 0 ]; then
     /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
-    rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
+    rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 /tmp/btv-volumeicon.log /tmp/btv-nm-applet.log /tmp/btv-pcmanfm.log 2>/dev/null || true
 else
     sudo -n /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
-    sudo -n rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
+    sudo -n rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 /tmp/btv-volumeicon.log /tmp/btv-nm-applet.log /tmp/btv-pcmanfm.log 2>/dev/null || rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
+fi
+
+resolve_btv_mode() {
+    if [ -r /run/btv-session-mode ]; then
+        m="$(tr -d ' \t\r\n' < /run/btv-session-mode)"
+        case "$m" in
+            desktop|linuxtv) printf '%s\n' "$m"; return 0 ;;
+        esac
+    fi
+    if [ -r /proc/cmdline ]; then
+        for tok in $(cat /proc/cmdline); do
+            case "$tok" in
+                btv.mode=desktop|btv.mode=linuxtv)
+                    printf '%s\n' "${tok#btv.mode=}"
+                    return 0
+                    ;;
+            esac
+        done
+    fi
+    if [ -r /etc/btv/default-mode ]; then
+        m="$(tr -d ' \t\r\n' < /etc/btv/default-mode)"
+        case "$m" in
+            desktop|linuxtv) printf '%s\n' "$m"; return 0 ;;
+        esac
+    fi
+    printf 'desktop\n'
+}
+
+BTV_MODE="$(resolve_btv_mode)"
+if [ "$(id -u)" -eq 0 ]; then
+    mkdir -p /run 2>/dev/null || true
+    printf '%s\n' "$BTV_MODE" > /run/btv-session-mode 2>/dev/null || true
+else
+    sudo -n sh -c "mkdir -p /run && printf '%s\n' '$BTV_MODE' > /run/btv-session-mode" 2>/dev/null || true
+fi
+
+if [ "$BTV_MODE" = "linuxtv" ] && [ -x /usr/local/bin/btv-start-linuxtv ]; then
+    exec /usr/local/bin/btv-start-linuxtv
 fi
 
 XINITRC="$HOME/.xinitrc"

@@ -9,6 +9,7 @@
 "Hub Nura (Painel Web Remoto)" NULL exec "/usr/local/bin/btv-open-url http://localhost:8080"
 "Relogio Nixie-Digital" NULL exec "/usr/local/bin/btv-open-url http://localhost:8080/clock"
 "Navegador Web" NULL exec "/usr/local/bin/btv-open-url https://www.google.com.br"
+"LinuxTV (Kodi GBM Tela Cheia)" NULL exec "/usr/local/bin/btv-mode-switch linuxtv"
 "Player de Video / IPTV (MPV)" NULL exec "mpv --player-operation-mode=pseudo-gui"
 "Jukebox / Musica (MPD/MPC)" NULL exec "xterm -fa Monospace -fs 11 -e sh -c 'mpc status; echo \"\"; echo \"Comandos: mpc play | mpc pause | mpc volume 80\"; exec sh'"
 "Gerenciador de Arquivos (PCManFM)" NULL exec "sh -c 'd=\"/tmp/btv-fm-$(id -u)\"; mkdir -p \"$d\" && chmod 700 \"$d\"; exec env XDG_RUNTIME_DIR=\"$d\" pcmanfm'"

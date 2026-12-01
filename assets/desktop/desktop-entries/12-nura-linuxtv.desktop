@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=LinuxTV
+Comment=Alternar para interface TV Kodi GBM (Mali-400 + VPU)
+Exec=/usr/local/bin/btv-mode-switch linuxtv
+Icon=/usr/share/pixmaps/nura_linuxtv.svg
+Terminal=false
+Categories=AudioVideo;Video;TV;

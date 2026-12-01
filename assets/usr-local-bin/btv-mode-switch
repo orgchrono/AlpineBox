@@ -1,0 +1,209 @@
+#!/bin/sh
+set -eu
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+SESSION_FILE="/run/btv-session-mode"
+DEFAULT_FILE="/etc/btv/default-mode"
+
+usage() {
+    cat <<'EOF'
+Uso: btv-mode-switch <comando>
+  status                   Exibe modo ativo, modo padrao e PIDs Xorg/Kodi
+  desktop                  Alterna sessao ativa em tty1 para AlpineBox Desktop (E16)
+  linuxtv                  Alterna sessao ativa em tty1 para LinuxTV (Kodi GBM)
+  --default desktop|linuxtv  Define modo padrao no boot (/etc/btv/default-mode e extlinux)
+EOF
+}
+
+read_mode_file() {
+    path="$1"
+    if [ -r "$path" ]; then
+        tr -d ' \t\r\n' < "$path"
+    fi
+}
+
+cmdline_mode() {
+    if [ -r /proc/cmdline ]; then
+        for tok in $(cat /proc/cmdline); do
+            case "$tok" in
+                btv.mode=desktop|btv.mode=linuxtv)
+                    printf '%s\n' "${tok#btv.mode=}"
+                    return 0
+                    ;;
+            esac
+        done
+    fi
+}
+
+find_kodi_pids() {
+    {
+        pgrep -x kodi-gbm 2>/dev/null || true
+        pgrep -x kodi.bin 2>/dev/null || true
+        pgrep -x kodi 2>/dev/null || true
+    } | sort -u | tr '\n' ' ' | sed 's/ *$//'
+}
+
+find_xorg_pids() {
+    pgrep -x Xorg 2>/dev/null | sort -u | tr '\n' ' ' | sed 's/ *$//'
+}
+
+current_active_mode() {
+    kpid="$(find_kodi_pids)"
+    if [ -n "$kpid" ]; then
+        printf 'linuxtv\n'
+        return 0
+    fi
+    smode="$(read_mode_file "$SESSION_FILE")"
+    case "$smode" in
+        desktop|linuxtv)
+            printf '%s\n' "$smode"
+            return 0
+            ;;
+    esac
+    cmode="$(cmdline_mode)"
+    case "$cmode" in
+        desktop|linuxtv)
+            printf '%s\n' "$cmode"
+            return 0
+            ;;
+    esac
+    dmode="$(read_mode_file "$DEFAULT_FILE")"
+    case "$dmode" in
+        desktop|linuxtv)
+            printf '%s\n' "$dmode"
+            return 0
+            ;;
+    esac
+    printf 'desktop\n'
+}
+
+current_default_mode() {
+    dmode="$(read_mode_file "$DEFAULT_FILE")"
+    case "$dmode" in
+        desktop|linuxtv)
+            printf '%s\n' "$dmode"
+            return 0
+            ;;
+    esac
+    printf 'desktop\n'
+}
+
+ensure_root() {
+    if [ "$(id -u)" -ne 0 ]; then
+        exec sudo -n /usr/local/bin/btv-mode-switch "$@"
+    fi
+}
+
+update_extlinux_default() {
+    label="$1"
+    for cfg in /extlinux/extlinux.conf /boot/extlinux/extlinux.conf; do
+        [ -f "$cfg" ] || continue
+        if grep -q "^LABEL $label\$" "$cfg" || grep -q "^label $label\$" "$cfg"; then
+            tmp="${cfg}.tmp.$$"
+            sed -E "s/^(DEFAULT|default)[[:space:]]+.*/DEFAULT $label/" "$cfg" > "$tmp"
+            mv "$tmp" "$cfg"
+        fi
+    done
+}
+
+stop_pids_gracefully() {
+    pids="$1"
+    [ -n "$pids" ] || return 0
+    for pid in $pids; do
+        kill -TERM "$pid" 2>/dev/null || true
+    done
+    i=0
+    while [ "$i" -lt 10 ]; do
+        alive=""
+        for pid in $pids; do
+            if kill -0 "$pid" 2>/dev/null; then
+                alive="$alive $pid"
+            fi
+        done
+        [ -z "$alive" ] && return 0
+        sleep 0.5
+        i=$((i + 1))
+    done
+    for pid in $pids; do
+        kill -KILL "$pid" 2>/dev/null || true
+    done
+}
+
+find_tty1_shells() {
+    ps -eo pid=,tty=,comm= 2>/dev/null \
+        | awk -v me="$$" '$1 != me && $2 == "tty1" && ($3 == "bash" || $3 == "sh" || $3 == "ash" || $3 == "btv-autologin" || $3 == "su-exec") {print $1}' \
+        | tr '\n' ' ' | sed 's/ *$//'
+}
+
+cmd="${1:-status}"
+case "$cmd" in
+    -h|--help|help)
+        usage
+        exit 0
+        ;;
+    status)
+        active="$(current_active_mode)"
+        dflt="$(current_default_mode)"
+        kpid="$(find_kodi_pids)"
+        xpid="$(find_xorg_pids)"
+        printf 'active_mode=%s\ndefault_mode=%s\nkodi_pid=%s\nxorg_pid=%s\n' \
+            "$active" "$dflt" "${kpid:-none}" "${xpid:-none}"
+        exit 0
+        ;;
+    --default)
+        target="${2:-}"
+        case "$target" in
+            desktop) label="AlpineBox_Desktop" ;;
+            linuxtv) label="LinuxTV_Kodi" ;;
+            *)
+                echo "ERR: use --default desktop|linuxtv" >&2
+                exit 2
+                ;;
+        esac
+        ensure_root "$@"
+        mkdir -p /etc/btv
+        printf '%s\n' "$target" > "$DEFAULT_FILE"
+        update_extlinux_default "$label"
+        printf 'OK: modo padrao definido para %s (%s)\n' "$target" "$label"
+        exit 0
+        ;;
+    desktop|linuxtv)
+        target="$cmd"
+        ensure_root "$@"
+        trap '' HUP
+        mkdir -p /run
+        printf '%s\n' "$target" > "$SESSION_FILE"
+        if [ "$target" = "linuxtv" ]; then
+            xpid="$(find_xorg_pids)"
+            xinit_pids="$(pgrep -x xinit 2>/dev/null | tr '\n' ' ' || true)"
+            if [ -n "$xpid" ] || [ -n "$xinit_pids" ]; then
+                stop_pids_gracefully "$xpid $xinit_pids"
+                rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
+            fi
+            sleep 0.3
+            kpid="$(find_kodi_pids)"
+            if [ -z "$kpid" ]; then
+                t1_pids="$(find_tty1_shells)"
+                [ -n "$t1_pids" ] && stop_pids_gracefully "$t1_pids"
+            fi
+            printf 'OK: alternando tty1 para modo linuxtv\n'
+        else
+            kpid="$(find_kodi_pids)"
+            if [ -n "$kpid" ]; then
+                stop_pids_gracefully "$kpid"
+            fi
+            sleep 0.3
+            xpid="$(find_xorg_pids)"
+            if [ -z "$xpid" ]; then
+                t1_pids="$(find_tty1_shells)"
+                [ -n "$t1_pids" ] && stop_pids_gracefully "$t1_pids"
+            fi
+            printf 'OK: alternando tty1 para modo desktop\n'
+        fi
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
