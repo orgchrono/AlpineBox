@@ -200,8 +200,19 @@ EOF_REPOS
             elif [ -x /usr/bin/qemu-arm-static ]; then
                 cp -f /usr/bin/qemu-arm-static "$TARGET_ROOT/usr/bin/qemu-arm-static"
                 CLEAN_QEMU=1
+            elif [ -r /proc/sys/fs/binfmt_misc/qemu-arm ] && grep -qE '^flags:.*F' /proc/sys/fs/binfmt_misc/qemu-arm; then
+                echo "[build] Usando qemu-arm via binfmt_misc (flag F ativo no kernel)."
+            elif command -v qemu-arm >/dev/null 2>&1; then
+                QEMU_ARM_BIN="$(command -v qemu-arm)"
+                if ! ldd "$QEMU_ARM_BIN" >/dev/null 2>&1; then
+                    cp -f "$QEMU_ARM_BIN" "$TARGET_ROOT/usr/bin/qemu-arm"
+                    CLEAN_QEMU=2
+                else
+                    echo "[build] ERRO: '$QEMU_ARM_BIN' e dinamico e binfmt_misc qemu-arm sem flag F; instale 'qemu-user-static' ou execute 'btv build --runner docker'." >&2
+                    exit 1
+                fi
             else
-                echo "[build] ERRO: para cross-build Alpine armv7 em '$ARCH', instale 'qemu-user-static' ou execute 'btv build --runner docker'." >&2
+                echo "[build] ERRO: para cross-build Alpine armv7 em '$ARCH', instale 'qemu-user-static' ou 'qemu-user-binfmt', ou execute 'btv build --runner docker'." >&2
                 exit 1
             fi
             ;;
@@ -253,6 +264,8 @@ EOF_REPOS
 
     if [ "$CLEAN_QEMU" -eq 1 ]; then
         rm -f "$TARGET_ROOT/usr/bin/qemu-arm-static"
+    elif [ "$CLEAN_QEMU" -eq 2 ]; then
+        rm -f "$TARGET_ROOT/usr/bin/qemu-arm"
     fi
     rm -rf "$TARGET_ROOT/var/cache/apk/"* 2>/dev/null || true
 }
