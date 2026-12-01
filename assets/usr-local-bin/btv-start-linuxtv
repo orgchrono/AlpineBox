@@ -68,9 +68,15 @@ if [ -z "$KODI_BIN" ]; then
     exec /usr/local/bin/btv-start-desktop
 fi
 
-if [ -r /lib/libgcompat.so.0 ] && [ -r /lib/libgcc_s.so.1 ] && [ -r /usr/local/lib/libbtv-wvcompat.so ]; then
-    export LD_PRELOAD="/lib/libgcompat.so.0:/lib/libgcc_s.so.1:/usr/local/lib/libbtv-wvcompat.so"
-    printf '%s\n' "INFO: Widevine compat LD_PRELOAD ativo" >>"$LOG_FILE"
+LIBGCC_SO=""
+if [ -r /lib/libgcc_s.so.1 ]; then
+    LIBGCC_SO="/lib/libgcc_s.so.1"
+elif [ -r /usr/lib/libgcc_s.so.1 ]; then
+    LIBGCC_SO="/usr/lib/libgcc_s.so.1"
+fi
+if [ -r /lib/libgcompat.so.0 ] && [ -n "$LIBGCC_SO" ] && [ -r /usr/local/lib/libbtv-wvcompat.so ]; then
+    export LD_PRELOAD="/lib/libgcompat.so.0:$LIBGCC_SO:/usr/local/lib/libbtv-wvcompat.so"
+    printf '%s\n' "INFO: Widevine compat LD_PRELOAD ativo ($LIBGCC_SO)" >>"$LOG_FILE"
 fi
 
 printf '%s\n' "INFO: iniciando $KODI_BIN $KODI_EXTRA (HOME=$HOME)" >>"$LOG_FILE"

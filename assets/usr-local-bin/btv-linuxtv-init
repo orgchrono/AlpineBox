@@ -56,6 +56,30 @@ YOUTUBE_SETTINGS_XML = """<settings version="2">
 </settings>
 """
 
+REMOTE_KEYMAP_XML = """<keymap>
+  <global>
+    <keyboard>
+      <power>noop</power>
+      <sleep>noop</sleep>
+      <browser_back>Back</browser_back>
+      <browser_home>ActivateWindow(Home)</browser_home>
+      <menu>ContextMenu</menu>
+      <volume_up>VolumeUp</volume_up>
+      <volume_down>VolumeDown</volume_down>
+      <volume_mute>Mute</volume_mute>
+    </keyboard>
+    <remote>
+      <power>noop</power>
+      <back>Back</back>
+      <menu>ContextMenu</menu>
+      <volumeplus>VolumeUp</volumeplus>
+      <volumeminus>VolumeDown</volumeminus>
+      <mute>Mute</mute>
+    </remote>
+  </global>
+</keymap>
+"""
+
 SYSTEM_BINARY_ADDONS = (
     "inputstream.adaptive",
     "inputstream.ffmpegdirect",
@@ -262,11 +286,12 @@ def init_userdata(home_dir: Path, force: bool = False) -> dict[str, str]:
     """Cria e sincroniza userdata XML + addon_data + guisettings + Addons33.db do Kodi."""
     userdata = home_dir / ".kodi" / "userdata"
     cdm_dir = home_dir / ".kodi" / "cdm"
+    keymaps_dir = userdata / "keymaps"
     ia_dir = userdata / "addon_data" / "inputstream.adaptive"
     yt_dir = userdata / "addon_data" / "plugin.video.youtube"
     videos_dir = home_dir / "Videos"
     music_dir = home_dir / "Music"
-    for directory in (userdata, cdm_dir, ia_dir, yt_dir, videos_dir, music_dir):
+    for directory in (userdata, cdm_dir, keymaps_dir, ia_dir, yt_dir, videos_dir, music_dir):
         directory.mkdir(parents=True, exist_ok=True)
 
     # Atualiza favourites.xml legado se ainda contiver o comando invalido "Quit" sem parenteses
@@ -284,6 +309,7 @@ def init_userdata(home_dir: Path, force: bool = False) -> dict[str, str]:
         userdata / "advancedsettings.xml": ADVANCED_SETTINGS_XML,
         fav_target: FAVOURITES_XML,
         userdata / "sources.xml": build_sources_xml(home_dir),
+        keymaps_dir / "btv_remote.xml": REMOTE_KEYMAP_XML,
         ia_dir / "settings.xml": INPUTSTREAM_ADAPTIVE_SETTINGS_XML,
         yt_dir / "settings.xml": YOUTUBE_SETTINGS_XML,
     }

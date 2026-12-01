@@ -314,6 +314,13 @@ if ! grep -q "^$BTV_USER:" /etc/passwd 2>/dev/null; then
         adduser -D -s /bin/sh "$BTV_USER" 2>/dev/null || true
     fi
 fi
+if command -v addgroup >/dev/null 2>&1; then
+    for grp in wheel video audio input plugdev netdev; do
+        addgroup "$BTV_USER" "$grp" >/dev/null 2>&1 || true
+    done
+elif command -v usermod >/dev/null 2>&1; then
+    usermod -aG video,audio,input,plugdev,netdev "$BTV_USER" >/dev/null 2>&1 || true
+fi
 
 mkdir -p "/home/$BTV_USER"
 [ -d "$STAGE/home/$BTV_USER" ] && cp -rf "$STAGE/home/$BTV_USER/." "/home/$BTV_USER/" 2>/dev/null || true
@@ -487,6 +494,14 @@ done
 
 if [ "$NEED_X_RESTART" -eq 1 ]; then
     echo ">>> Reiniciando sessao X11 antiga para usuario '$BTV_USER' (UID $USER_UID)..."
+    mkdir -p /run && printf 'desktop\n' > /run/btv-session-mode 2>/dev/null || true
+    if pgrep -x kodi-gbm >/dev/null 2>&1 || pgrep -x kodi.bin >/dev/null 2>&1; then
+        pkill -TERM -x kodi-gbm 2>/dev/null || true
+        pkill -TERM -x kodi.bin 2>/dev/null || true
+        sleep 2
+        pkill -KILL -x kodi-gbm 2>/dev/null || true
+        pkill -KILL -x kodi.bin 2>/dev/null || true
+    fi
     killall -TERM e16 tint2 pcmanfm Xorg X btv-theme-switcher eesh 2>/dev/null || true
     sleep 1
     rm -f "/home/$BTV_USER/.Xauthority" /home/"$BTV_USER"/.serverauth.* /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true

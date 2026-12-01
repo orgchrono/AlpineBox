@@ -94,6 +94,33 @@ class TestBtvIrMouseDaemon(unittest.TestCase):
             self.assertIn(["/usr/local/bin/btv-led-ctl", "--shutdown"], po_calls)
             self.assertIn(["/sbin/poweroff"], po_calls)
 
+    def test_physical_button_short_press_exits_linuxtv_to_desktop(self):
+        mod = self._load_daemon_with_env({})
+
+        popens_ltv = []
+        calls_ltv = []
+        run_user_ltv = []
+        with mock.patch.object(mod, "is_linuxtv_mode", return_value=True), \
+             mock.patch.object(mod.subprocess, "Popen", side_effect=lambda cmd, **k: popens_ltv.append(list(cmd))), \
+             mock.patch.object(mod.subprocess, "call", side_effect=lambda cmd, **k: calls_ltv.append(list(cmd))), \
+             mock.patch.object(mod, "run_as_user", side_effect=lambda cmd: run_user_ltv.append(list(cmd))):
+            mod.restart_desktop_session()
+        self.assertIn(["/usr/local/bin/btv-mode-switch", "desktop"], popens_ltv)
+        self.assertNotIn(["killall", "tint2"], calls_ltv)
+        self.assertEqual(run_user_ltv, [])
+
+        popens_desk = []
+        calls_desk = []
+        run_user_desk = []
+        with mock.patch.object(mod, "is_linuxtv_mode", return_value=False), \
+             mock.patch.object(mod.subprocess, "Popen", side_effect=lambda cmd, **k: popens_desk.append(list(cmd))), \
+             mock.patch.object(mod.subprocess, "call", side_effect=lambda cmd, **k: calls_desk.append(list(cmd))), \
+             mock.patch.object(mod, "run_as_user", side_effect=lambda cmd: run_user_desk.append(list(cmd))):
+            mod.restart_desktop_session()
+        self.assertNotIn(["/usr/local/bin/btv-mode-switch", "desktop"], popens_desk)
+        self.assertIn(["killall", "tint2"], calls_desk)
+        self.assertEqual(run_user_desk, [["tint2"]])
+
 
 if __name__ == "__main__":
     unittest.main()

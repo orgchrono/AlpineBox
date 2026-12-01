@@ -571,6 +571,8 @@ fn ota_tarball_contains_linuxtv_artifacts_and_boot_menu() {
     assert!(apply_ota_sh.contains("--sync-extlinux"));
     assert!(apply_ota_sh.contains("btv-linuxtv-setup --ensure-only"));
     assert!(apply_ota_sh.contains("printf 'desktop\\n' > /run/btv-session-mode"));
+    assert!(apply_ota_sh.contains("for grp in wheel video audio input plugdev netdev"));
+    assert!(apply_ota_sh.contains("pkill -TERM -x kodi-gbm"));
     for item in [
         "extlinux/extlinux.conf",
         "boot/extlinux/extlinux.conf",

@@ -77,6 +77,7 @@ class TestLinuxTV(unittest.TestCase):
                     "advancedsettings.xml",
                     "favourites.xml",
                     "sources.xml",
+                    "keymaps/btv_remote.xml",
                     "inputstream.adaptive/settings.xml",
                     "plugin.video.youtube/settings.xml",
                     "guisettings",
@@ -86,6 +87,7 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(first["advancedsettings.xml"], "written")
             self.assertEqual(first["favourites.xml"], "written")
             self.assertEqual(first["sources.xml"], "written")
+            self.assertEqual(first["keymaps/btv_remote.xml"], "written")
             self.assertEqual(first["inputstream.adaptive/settings.xml"], "written")
             self.assertEqual(first["plugin.video.youtube/settings.xml"], "written")
             self.assertEqual(first["guisettings"], "removed_stub")
@@ -96,6 +98,9 @@ class TestLinuxTV(unittest.TestCase):
 
             for name in ("advancedsettings.xml", "favourites.xml", "sources.xml"):
                 ET.parse(userdata / name)
+            km_root = ET.parse(userdata / "keymaps" / "btv_remote.xml").getroot()
+            self.assertEqual(km_root.findtext("./global/keyboard/power"), "noop")
+            self.assertEqual(km_root.findtext("./global/remote/power"), "noop")
             ia_root = ET.parse(userdata / "addon_data" / "inputstream.adaptive" / "settings.xml").getroot()
             ia_settings = {el.attrib["id"]: el.text for el in ia_root.findall("./setting")}
             self.assertEqual(ia_settings["adaptivestream.res.max"], "720p")
@@ -209,11 +214,17 @@ class TestLinuxTV(unittest.TestCase):
         self.assertIn("unset KODI_HOME", text)
         self.assertNotIn("export KODI_HOME=", text)
         self.assertIn("libbtv-wvcompat.so", text)
+        self.assertIn("LIBGCC_SO", text)
+        self.assertIn("/usr/lib/libgcc_s.so.1", text)
         self.assertIn("unset LD_PRELOAD", text)
         self.assertLess(text.find("export LD_PRELOAD="), text.find("unset LD_PRELOAD"))
         self.assertIn("pgrep -x Xorg", text)
         self.assertIn("/run/btv-session-mode", text)
         self.assertIn("/usr/local/bin/btv-linuxtv-init", text)
+
+        sw_txt = SWITCH_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("pgrep -x xinit", sw_txt)
+        self.assertIn("pgrep -x startx", sw_txt)
 
     def test_linuxtv_setup_shims_and_c_compat(self) -> None:
         setup_mod = load_module("btv_linuxtv_setup", SETUP_SCRIPT)

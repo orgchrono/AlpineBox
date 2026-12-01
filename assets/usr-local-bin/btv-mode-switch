@@ -192,9 +192,17 @@ case "$cmd" in
             if [ -n "$kpid" ]; then
                 stop_pids_gracefully "$kpid"
             fi
-            sleep 0.3
+            i=0
+            while [ "$i" -lt 4 ]; do
+                xpid="$(find_xorg_pids)"
+                if [ -n "$xpid" ] || pgrep -x xinit >/dev/null 2>&1 || pgrep -x startx >/dev/null 2>&1; then
+                    break
+                fi
+                sleep 0.5
+                i=$((i + 1))
+            done
             xpid="$(find_xorg_pids)"
-            if [ -z "$xpid" ]; then
+            if [ -z "$xpid" ] && ! pgrep -x xinit >/dev/null 2>&1 && ! pgrep -x startx >/dev/null 2>&1; then
                 t1_pids="$(find_tty1_shells)"
                 [ -n "$t1_pids" ] && stop_pids_gracefully "$t1_pids"
             fi
