@@ -4,7 +4,7 @@
 # Organiza as referencias completas dos 3 pilares do projeto (Armbian, Nura/Alpine
 # e Kodi/LibreELEC) + ferramentas Rockchip para que qualquer fork seja 100%
 # reproduzivel. Veja tambem: docs/UPSTREAM-REFERENCES.md
-version = "0.4.0"
+version = "0.1.0"
 
 [rkbin]
 loader_name = "rk322x_miniloader_at_v2.56.bin"

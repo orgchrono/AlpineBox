@@ -22,7 +22,7 @@ fn parses_and_validates_all_repo_ssot_files() {
     let root = repo_root();
     let cfg: UserConfig = load_toml(&root.join("btv.example.toml")).unwrap();
     let sources: SourcesManifest = load_toml(&root.join("sources.toml")).unwrap();
-    assert_eq!(sources.version, "0.4.0");
+    assert_eq!(sources.version, "0.1.0");
     validate_sources(&sources).unwrap();
     assert!(!sources.rkbin.loader_url.is_empty());
     assert!(!sources.nura.home_url.is_empty());
