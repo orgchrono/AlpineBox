@@ -164,6 +164,17 @@ class TestBuilderPipeline(unittest.TestCase):
         for expected in ("armbian.com/boards/rk322x-box", "nura.eco", "ilmich.libreelec.tv", "mirrors.kodi.tv", "slyguy.uk"):
             self.assertIn(expected, refs_doc)
 
+    def test_check_image_avoids_sigpipe_pipefail_on_large_dts(self) -> None:
+        script = (REPO_ROOT / "builder" / "check-image.sh").read_text(encoding="utf-8")
+        self.assertNotIn('printf \'%s\\n\' "$DTB_DTS"', script)
+        self.assertNotIn('| grep -q "okay"', script)
+        self.assertNotIn('| grep -q \'default-state = "off"\'', script)
+        self.assertIn('TMP_DTS=$(mktemp', script)
+        self.assertIn('rm -f "$TMP_DTS"', script)
+        self.assertIn('/hdmi@200a0000/', script)
+        self.assertIn('gpio-leds', script)
+        self.assertIn('default-state = "off"', script)
+
 
 if __name__ == "__main__":
     unittest.main()

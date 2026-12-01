@@ -9,10 +9,12 @@ fi
 
 MNT_CHK="/mnt/btv_check_root"
 LOOP_DEV=""
+TMP_DTS=""
 FAILS=0
 
 cleanup() {
     set +e
+    [ -n "$TMP_DTS" ] && rm -f "$TMP_DTS"
     umount -l "$MNT_CHK" 2>/dev/null || true
     [ -n "$LOOP_DEV" ] && losetup -d "$LOOP_DEV" 2>/dev/null || true
 }
@@ -54,15 +56,26 @@ else
     fail "extlinux.conf sem cma= ou LABEL LinuxTV_Kodi"
 fi
 
-DTB_REL=$(awk '/^[[:space:]]*fdt[[:space:]]+/{print $2; exit}' "$EXT_FILE" 2>/dev/null | sed 's|^/||')
+DTB_REL=$(awk '/^[[:space:]]*fdt[[:space:]]+/{sub(/^\//, "", $2); print $2; exit}' "$EXT_FILE" 2>/dev/null || true)
 if [ -n "$DTB_REL" ] && [ -f "$MNT_CHK/$DTB_REL" ]; then
-    DTB_DTS=$(dtc -I dtb -O dts "$MNT_CHK/$DTB_REL" 2>/dev/null || true)
-    if printf '%s\n' "$DTB_DTS" | awk '/hdmi@200a0000/{f=1} f&&/status =/{print; exit}' | grep -q "okay"; then
+    TMP_DTS=$(mktemp /tmp/btv-check-dtb.XXXXXX.dts)
+    dtc -I dtb -O dts "$MNT_CHK/$DTB_REL" > "$TMP_DTS" 2>/dev/null || true
+    if awk '
+        /hdmi@200a0000/ { f=1 }
+        f && /status =/ { if ($0 ~ /"okay"/) ok=1; f=0 }
+        f && /^\t\};/ { f=0 }
+        END { exit (ok ? 0 : 1) }
+    ' "$TMP_DTS"; then
         pass "DTB $DTB_REL HDMI okay"
     else
         fail "DTB $DTB_REL sem hdmi@200a0000 status=okay"
     fi
-    if printf '%s\n' "$DTB_DTS" | awk '/gpio-leds/{f=1} f{print} f&&/^\t\};/{exit}' | grep -q 'default-state = "off"'; then
+    if awk '
+        /^[[:space:]]*gpio-leds[[:space:]]*\{/ || /compatible = "gpio-leds";/ { f=1 }
+        f && /default-state = "off";/ { ok=1 }
+        f && /^\t\};/ { f=0 }
+        END { exit (ok ? 0 : 1) }
+    ' "$TMP_DTS"; then
         pass "DTB $DTB_REL gpio-leds default-state=off"
     else
         fail "DTB $DTB_REL sem gpio-leds default-state=off"
