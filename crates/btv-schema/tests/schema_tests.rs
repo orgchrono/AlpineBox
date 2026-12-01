@@ -148,6 +148,8 @@ fn renders_runtime_configs_overlay_and_schemas() {
     let asound = plan.render_asound_conf();
     assert!(asound.contains("CARD=HDMI"));
     assert!(asound.contains("card HDMI"));
+    assert!(asound.contains("btv_softvol"));
+    assert!(asound.contains("Master"));
 
     let leds_txt = plan.render_leds_conf();
     assert!(leds_txt.contains("[led.power_ok]"));
@@ -159,8 +161,8 @@ fn renders_runtime_configs_overlay_and_schemas() {
     assert!(dts.contains("compatible = \"gpio-leds\";"));
     assert!(dts.contains("gpios = <&gpio3 21 0>;"));
     assert!(dts.contains("gpios = <&gpio0 1 0>;"));
-    assert!(dts.contains("linux,default-trigger = \"netdev\";"));
-    assert!(dts.contains("default-state = \"on\";"));
+    assert!(dts.contains("linux,default-trigger = \"none\";"));
+    assert!(!dts.contains("default-state = \"on\";"));
     assert!(dts.contains("default-state = \"off\";"));
 
     let sysctl = plan.render_sysctl_conf();

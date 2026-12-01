@@ -2,6 +2,7 @@ import http.client
 import importlib.machinery
 import importlib.util
 import json
+import re
 import threading
 import unittest
 from pathlib import Path
@@ -14,6 +15,80 @@ loader = importlib.machinery.SourceFileLoader("btv_web_hub", str(WEB_HUB_PATH))
 spec = importlib.util.spec_from_loader("btv_web_hub", loader)
 btv_web_hub = importlib.util.module_from_spec(spec)
 loader.exec_module(btv_web_hub)
+
+
+def _assert_js_syntax_sane(tc: unittest.TestCase, script: str) -> None:
+    """Verify JS delimiters, single-line string literals, and quote splits."""
+    pairs = {"(": ")", "{": "}", "[": "]"}
+    closing = {v: k for k, v in pairs.items()}
+    stack = []
+    i = 0
+    n = len(script)
+    while i < n:
+        ch = script[i]
+        nxt = script[i + 1] if i + 1 < n else ""
+        if ch == "/" and nxt == "/":
+            nl = script.find("\n", i)
+            i = n if nl == -1 else nl + 1
+            continue
+        if ch == "/" and nxt == "*":
+            end = script.find("*/", i + 2)
+            tc.assertNotEqual(end, -1, "Unterminated JS block comment")
+            i = end + 2
+            continue
+        if ch == "/":
+            prev_i = i - 1
+            while prev_i >= 0 and script[prev_i] in " \t\r\n":
+                prev_i -= 1
+            if prev_i < 0 or script[prev_i] in "(=[,:!&|?;{}~+-*%^<>":
+                i += 1
+                in_cls = False
+                while i < n and script[i] != "\n":
+                    c = script[i]
+                    if c == "\\":
+                        i += 2
+                        continue
+                    if c == "[":
+                        in_cls = True
+                    elif c == "]" and in_cls:
+                        in_cls = False
+                    elif c == "/" and not in_cls:
+                        i += 1
+                        break
+                    i += 1
+                continue
+        if ch in ("'", '"'):
+            q = ch
+            i += 1
+            closed = False
+            while i < n:
+                c = script[i]
+                if c == "\\":
+                    i += 2
+                    continue
+                if c == "\n":
+                    tc.fail(f"Unterminated JS string ({q}) at newline near: {script[max(0, i-40):i]}")
+                if c == q:
+                    closed = True
+                    i += 1
+                    break
+                i += 1
+            tc.assertTrue(closed, f"Unterminated JS string ({q})")
+            j = i
+            while j < n and script[j] in " \t":
+                j += 1
+            if j < n and (script[j].isalpha() or script[j] in "_$"):
+                m = re.match(r"[A-Za-z_$][A-Za-z0-9_$]*", script[j:])
+                ident = m.group(0) if m else ""
+                tc.assertIn(ident, ("in", "instanceof"), f"Unexpected JS identifier '{ident}' right after string near: {script[max(0, i-30):j+20]}")
+            continue
+        if ch in pairs:
+            stack.append(ch)
+        elif ch in closing:
+            tc.assertTrue(stack and stack[-1] == closing[ch], f"Unmatched JS '{ch}' near: {script[max(0, i-30):i+30]}")
+            stack.pop()
+        i += 1
+    tc.assertEqual(stack, [], f"Unclosed JS delimiters: {stack}")
 
 
 class TestBtvWebHub(unittest.TestCase):
@@ -116,6 +191,99 @@ class TestBtvWebHub(unittest.TestCase):
             conn2.close()
             self.assertEqual(resp2.status, 303)
             self.assertEqual(calls[-1], {"preset": "cinema", "effect": "breathe", "intensity_pct": 60})
+
+    def test_build_gui_user_env_and_dashboard_telemetry(self):
+        gui_env = btv_web_hub.build_gui_user_env()
+        self.assertEqual(gui_env["DISPLAY"], ":0")
+        self.assertEqual(gui_env["USER"], btv_web_hub.BTV_USER)
+        self.assertTrue(gui_env["HOME"].endswith(f"/{btv_web_hub.BTV_USER}"))
+        self.assertTrue(gui_env["XAUTHORITY"].endswith("/.Xauthority"))
+        self.assertTrue(gui_env["XDG_RUNTIME_DIR"].startswith("/tmp/btv-runtime-"))
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
+        conn.request("GET", "/")
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8", errors="replace")
+        conn.close()
+        self.assertEqual(resp.status, 200)
+        self.assertIn("SoC:", body)
+        self.assertIn("DNS AdBlock", body)
+        self.assertIn("/settings", body)
+
+    def test_settings_pages_csrf_and_apply(self):
+        for method, path in (("HEAD", "/settings"), ("GET", "/settings"), ("HEAD", "/api/settings"), ("GET", "/api/settings")):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
+            conn.request(method, path)
+            resp = conn.getresponse()
+            body = resp.read()
+            conn.close()
+            self.assertEqual(resp.status, 200, f"{method} {path} returned {resp.status}")
+            if path == "/settings" and method == "GET":
+                for kw in (b"Configuracoes", b"Som", b"Internet", b"Bluetooth", b"Idioma"):
+                    self.assertIn(kw, body)
+                self.assertIn(btv_web_hub.CSRF_TOKEN.encode("utf-8"), body)
+                html = body.decode("utf-8")
+                self.assertNotRegex(html, r"onclick=\"[^\"]*'(?:wifi_disconnect|power_off|power_on|scan)'")
+                scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+                self.assertTrue(scripts)
+                for script in scripts:
+                    _assert_js_syntax_sane(self, script)
+            elif path == "/api/settings" and method == "GET":
+                data = json.loads(body.decode("utf-8"))
+                for section in ("audio", "network", "bluetooth", "locale"):
+                    self.assertIn(section, data)
+
+        for path, body, ctype in (
+            ("/api/settings", '{"audio":{"volume_pct":80}}', "application/json"),
+            ("/settings/apply", "token=wrong&audio_volume=80", "application/x-www-form-urlencoded"),
+        ):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
+            conn.request("POST", path, body=body, headers={"Content-Type": ctype})
+            resp = conn.getresponse()
+            resp.read()
+            conn.close()
+            self.assertEqual(resp.status, 403, f"POST {path} expected 403 got {resp.status}")
+
+        calls = []
+
+        def fake_apply_settings(patch):
+            calls.append(patch)
+            st = btv_web_hub.get_settings_status()
+            return True, st
+
+        with mock.patch.object(btv_web_hub, "apply_settings_patch", side_effect=fake_apply_settings):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
+            conn.request(
+                "POST",
+                "/api/settings",
+                body=json.dumps({"audio": {"volume_pct": 75, "output": "hdmi"}}),
+                headers={"Content-Type": "application/json", "X-CSRF-Token": btv_web_hub.CSRF_TOKEN},
+            )
+            resp = conn.getresponse()
+            payload = json.loads(resp.read().decode("utf-8"))
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(calls[-1], {"audio": {"volume_pct": 75, "output": "hdmi"}})
+
+            conn2 = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
+            conn2.request(
+                "POST",
+                "/settings/apply",
+                body=f"token={btv_web_hub.CSRF_TOKEN}&audio_output=analog&audio_volume=60&locale=pt_BR.UTF-8&keymap=br",
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            resp2 = conn2.getresponse()
+            resp2.read()
+            conn2.close()
+            self.assertEqual(resp2.status, 303)
+            self.assertEqual(
+                calls[-1],
+                {
+                    "audio": {"output": "analog", "volume_pct": 60},
+                    "locale": {"locale": "pt_BR.UTF-8", "keymap": "br"},
+                },
+            )
 
 
 if __name__ == "__main__":

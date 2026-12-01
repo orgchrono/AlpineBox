@@ -1,7 +1,7 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Entrar em USB Loader
+Name=USB Loader
 Comment=Reiniciar Placa em Modo USB Maskrom (com confirmacao)
 Exec=xterm -fa Monospace -fs 11 -e /usr/local/bin/btv-enter-loader
 Icon=/usr/share/pixmaps/nura_loader.svg

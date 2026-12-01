@@ -347,7 +347,7 @@ def check_browser_launch():
         "su-exec", user, "env",
         "DISPLAY=:0",
         f"XAUTHORITY={{pw.pw_dir}}/.Xauthority",
-        f"XDG_RUNTIME_DIR=/run/user/{{pw.pw_uid}}",
+        f"XDG_RUNTIME_DIR=/tmp/btv-runtime-{{pw.pw_uid}}",
         f"HOME={{pw.pw_dir}}",
         "/usr/local/bin/btv-open-url",
         f"http://127.0.0.1:{{port}}/clock",

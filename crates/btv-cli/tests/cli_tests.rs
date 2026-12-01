@@ -163,7 +163,9 @@ fn builds_ota_tar_with_expected_critical_files() {
         "rootfs/etc/btv/btv-leds-overlay.dts",
         "rootfs/etc/btv/profiles.json",
         "rootfs/etc/chrony/chrony.conf",
+        "rootfs/etc/nftables.d/60_btv_appliance.nft",
         "rootfs/etc/NetworkManager/system-connections/btv-eth0.nmconnection",
+        "rootfs/etc/polkit-1/rules.d/50-btv-desktop.rules",
         "rootfs/etc/firefox/policies/policies.json",
         "rootfs/etc/sysctl.conf",
         "rootfs/etc/init.d/btv-performance",
@@ -174,10 +176,42 @@ fn builds_ota_tar_with_expected_critical_files() {
         "rootfs/usr/local/bin/btv-start-desktop",
         "rootfs/usr/local/bin/btv-open-url",
         "rootfs/usr/local/bin/btv-led-ctl",
+        "rootfs/usr/local/bin/btv-theme-switcher",
+        "rootfs/usr/local/bin/btv-settings-gui",
+        "rootfs/usr/local/bin/btv-app-menu",
         "rootfs/home/box/.xinitrc",
+        "rootfs/home/box/.config/volumeicon/volumeicon",
+        "rootfs/home/box/Desktop/11-nura-settings.desktop",
+        "rootfs/home/box/Desktop/08-nura-leds.desktop",
+        "rootfs/usr/share/pixmaps/nura_settings.svg",
     ] {
         assert!(names.contains(required), "Missing '{required}' in OTA tarball");
     }
+    assert!(
+        dir_modes.iter().any(|(p, _)| p.trim_end_matches('/') == "rootfs/usr/share/backgrounds"),
+        "Missing rootfs/usr/share/backgrounds directory in OTA tarball"
+    );
+
+    let theme_sw = fs::read_to_string(root.join("assets/usr-local-bin/btv-theme-switcher")).unwrap();
+    assert!(theme_sw.contains("eesh theme use"));
+    assert!(!theme_sw.contains("eesh -e "));
+
+    let vol_conf = fs::read_to_string(root.join("assets/desktop/volumeicon.conf")).unwrap();
+    assert!(vol_conf.contains("theme=White Gnome"));
+
+    let settings_desktop = fs::read_to_string(root.join("assets/desktop/desktop-entries/11-nura-settings.desktop")).unwrap();
+    assert!(settings_desktop.contains("Exec=/usr/local/bin/btv-settings-gui"));
+    assert!(!settings_desktop.contains("http://localhost:8080/settings"));
+
+    let leds_desktop = fs::read_to_string(root.join("assets/desktop/desktop-entries/08-nura-leds.desktop")).unwrap();
+    assert!(leds_desktop.contains("Exec=/usr/local/bin/btv-settings-gui --tab leds"));
+    assert!(!leds_desktop.contains("http://localhost:8080/leds"));
+
+    let tint2rc = fs::read_to_string(root.join("assets/desktop/tint2rc")).unwrap();
+    assert!(tint2rc.contains("panel_items = PPPPTSC"));
+    assert!(tint2rc.contains("/usr/local/bin/btv-app-menu"));
+    assert!(tint2rc.contains("/usr/local/bin/btv-settings-gui"));
+    assert!(!tint2rc.contains("http://localhost:8080/settings"));
 }
 
 #[test]
@@ -272,6 +306,7 @@ fn computes_manifest_diff_and_skip_packages_ota() {
     assert!(found_manifest, "Missing rootfs/etc/btv/manifest.json");
     assert!(apply_sh.contains("SKIP_PKGS=\"1\""));
     assert!(apply_sh.contains("DO_BACKUP=\"1\""));
+    assert!(apply_sh.contains("/etc/nftables.d/60_btv_appliance.nft"));
 
     let _ = fs::remove_dir_all(&stage_a);
 }

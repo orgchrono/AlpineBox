@@ -1,9 +1,9 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Meus Arquivos
+Name=Arquivos
 Comment=Gerenciador de Arquivos PCManFM
-Exec=pcmanfm
+Exec=sh -c 'd="/tmp/btv-fm-$(id -u)"; mkdir -p "$d" && chmod 700 "$d"; exec env XDG_RUNTIME_DIR="$d" pcmanfm'
 Icon=/usr/share/pixmaps/nura_files.svg
 Terminal=false
 Categories=Utility;Application;

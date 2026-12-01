@@ -62,6 +62,18 @@ class TestBtvApplianceCtl(unittest.TestCase):
         finally:
             tmp_path.unlink(missing_ok=True)
 
+    def test_install_auto_elevates_and_adblock_blocks_ipv4_ipv6(self):
+        self.assertIn('exec sudo -n "$0" "$@"', self.text)
+        for domain in (
+            "doubleclick.net",
+            "googlesyndication.com",
+            "googleadservices.com",
+            "adservice.google.com",
+            "pagead2.googlesyndication.com",
+        ):
+            self.assertIn(f"address=/{domain}/", self.text)
+            self.assertNotIn(f"address=/{domain}/0.0.0.0", self.text)
+
 
 if __name__ == "__main__":
     unittest.main()

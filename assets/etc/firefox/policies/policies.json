@@ -4,6 +4,7 @@
     "DisablePocket": true,
     "DisableFirefoxStudies": true,
     "DontCheckDefaultBrowser": true,
+    "DisableSafeMode": true,
     "Homepage": {
       "URL": "http://localhost:8080",
       "StartPage": "homepage"
@@ -18,7 +19,9 @@
       "browser.cache.memory.capacity": { "Value": 32768, "Status": "default" },
       "browser.tabs.unloadOnLowMemory": { "Value": true, "Status": "default" },
       "browser.sessionhistory.max_total_viewers": { "Value": 1, "Status": "default" },
-      "security.sandbox.content.level": { "Value": 0, "Status": "default" }
+      "security.sandbox.content.level": { "Value": 0, "Status": "default" },
+      "toolkit.startup.max_resumed_crashes": { "Value": -1, "Status": "default" },
+      "browser.sessionstore.resume_from_crash": { "Value": false, "Status": "default" }
     }
   }
 }

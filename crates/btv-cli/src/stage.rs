@@ -72,12 +72,20 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
         &assets.join("etc/NetworkManager/system-connections"),
         &rootfs.join("etc/NetworkManager/system-connections"),
     )?;
+    copy_dir_flat_files(
+        &assets.join("etc/polkit-1/rules.d"),
+        &rootfs.join("etc/polkit-1/rules.d"),
+    )?;
     copy_dir_flat_files(&assets.join("etc/conf.d"), &rootfs.join("etc/conf.d"))?;
     copy_dir_flat_files(&assets.join("etc/chrony"), &rootfs.join("etc/chrony"))?;
     copy_dir_flat_files(&assets.join("etc/network"), &rootfs.join("etc/network"))?;
     copy_dir_flat_files(
         &assets.join("etc/modules-load.d"),
         &rootfs.join("etc/modules-load.d"),
+    )?;
+    copy_dir_flat_files(
+        &assets.join("etc/nftables.d"),
+        &rootfs.join("etc/nftables.d"),
     )?;
 
     // 3. Desktop configs e perfis de navegador
@@ -88,6 +96,7 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
         copy_file_ensure_dir(&desk.join("tint2rc"), &home.join(".config/tint2/tint2rc"))?;
         copy_file_ensure_dir(&desk.join("e16-file.menu"), &home.join(".e16/menus/file.menu"))?;
         copy_file_ensure_dir(&desk.join("mpv.conf"), &home.join(".config/mpv/mpv.conf"))?;
+        copy_file_ensure_dir(&desk.join("volumeicon.conf"), &home.join(".config/volumeicon/volumeicon"))?;
         copy_file_ensure_dir(&desk.join("netsurf-choices"), &home.join(".config/netsurf/Choices"))?;
     }
     copy_file_ensure_dir(
@@ -112,6 +121,7 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
     )?;
 
     // 4. Icones SVG e atalhos .desktop
+    fs::create_dir_all(rootfs.join("usr/share/backgrounds"))?;
     copy_dir_flat_files(&desk.join("icons"), &rootfs.join("usr/share/pixmaps"))?;
     copy_dir_flat_files(&desk.join("desktop-entries"), &user_home.join("Desktop"))?;
     copy_dir_flat_files(

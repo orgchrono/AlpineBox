@@ -1,7 +1,7 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Hub Nura (Painel)
+Name=Hub Remoto
 Comment=Central Web de Telemetria e Perfis
 Exec=/usr/local/bin/btv-open-url http://localhost:8080
 Icon=/usr/share/pixmaps/nura_hub.svg

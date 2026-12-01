@@ -203,7 +203,8 @@ if [ "$DO_BACKUP" -eq 1 ]; then
              usr/local/bin/btv-autologin usr/local/bin/btv-start-desktop usr/local/bin/btv-open-url \
              usr/local/bin/btv-hdmi-init usr/local/bin/btv-led-ctl usr/local/bin/btv-web-hub \
              usr/local/bin/btv-ir-mouse-daemon usr/local/bin/btv-theme-switcher \
-             usr/local/bin/btv-streaming-validator usr/local/bin/btv-expand-rootfs usr/local/bin/btv-appliance-ctl; do
+             usr/local/bin/btv-streaming-validator usr/local/bin/btv-expand-rootfs usr/local/bin/btv-appliance-ctl \
+             usr/local/bin/btv-settings-gui usr/local/bin/btv-app-menu; do
         [ -e "/$p" ] && ITEMS="$ITEMS $p"
     done
     if [ -n "$ITEMS" ]; then
@@ -222,7 +223,7 @@ start-stop-daemon --stop --pidfile /run/btv-led-ctl.pid 2>/dev/null || true
 start-stop-daemon --stop --pidfile /run/btv-web-hub.pid 2>/dev/null || true
 
 echo ">>> [1/6] Instalando binarios e scripts em /usr/local/bin..."
-mkdir -p /usr/local/bin /etc/btv /etc/init.d /etc/conf.d /etc/X11/xorg.conf.d /etc/firefox/policies /etc/rc_keymaps /etc/modprobe.d /etc/modules-load.d /etc/udev/rules.d /etc/NetworkManager/conf.d /etc/NetworkManager/system-connections /etc/chrony /var/lib/chrony /var/lib/misc /etc/dnsmasq.d /etc/sudoers.d
+mkdir -p /usr/local/bin /etc/btv /etc/init.d /etc/conf.d /etc/X11/xorg.conf.d /etc/firefox/policies /etc/rc_keymaps /etc/modprobe.d /etc/modules-load.d /etc/udev/rules.d /etc/NetworkManager/conf.d /etc/NetworkManager/system-connections /etc/polkit-1/rules.d /etc/chrony /etc/nftables.d /var/lib/chrony /var/lib/misc /etc/dnsmasq.d /etc/sudoers.d /usr/share/backgrounds
 cp -rf "$STAGE/usr/local/bin/." /usr/local/bin/ 2>/dev/null || true
 chown root:root /usr/local/bin/btv-* 2>/dev/null || true
 chmod 755 /usr/local/bin/btv-* 2>/dev/null || true
@@ -243,22 +244,53 @@ cp -rf "$STAGE/etc/modules-load.d/." /etc/modules-load.d/ 2>/dev/null || true
 cp -rf "$STAGE/etc/udev/." /etc/udev/ 2>/dev/null || true
 cp -rf "$STAGE/etc/NetworkManager/." /etc/NetworkManager/ 2>/dev/null || true
 rm -f /etc/NetworkManager/conf.d/10-btv-wifi-dhcp.conf 2>/dev/null || true
+[ -d "$STAGE/etc/polkit-1/rules.d" ] && cp -rf "$STAGE/etc/polkit-1/rules.d/." /etc/polkit-1/rules.d/ 2>/dev/null || true
 cp -rf "$STAGE/etc/chrony/." /etc/chrony/ 2>/dev/null || true
+[ -d "$STAGE/etc/nftables.d" ] && cp -rf "$STAGE/etc/nftables.d/." /etc/nftables.d/ 2>/dev/null || true
 cp -rf "$STAGE/etc/conf.d/." /etc/conf.d/ 2>/dev/null || true
 cp -rf "$STAGE/etc/sysctl.conf" /etc/sysctl.conf 2>/dev/null || true
 [ -f "$STAGE/etc/asound.conf" ] && cp -f "$STAGE/etc/asound.conf" /etc/asound.conf 2>/dev/null || true
 [ -d "$STAGE/usr/share/pixmaps" ] && cp -rf "$STAGE/usr/share/pixmaps/." /usr/share/pixmaps/ 2>/dev/null || true
 [ -d "$STAGE/usr/share/applications" ] && cp -rf "$STAGE/usr/share/applications/." /usr/share/applications/ 2>/dev/null || true
 
-chown -R root:root /etc/btv /etc/X11 /etc/firefox /etc/chrony /etc/NetworkManager/system-connections 2>/dev/null || true
+chown -R root:root /etc/btv /etc/X11 /etc/firefox /etc/chrony /etc/nftables.d /etc/NetworkManager/system-connections /etc/polkit-1/rules.d 2>/dev/null || true
 chown root:root /etc/asound.conf /etc/sysctl.conf /etc/NetworkManager/conf.d/10-btv-wifi.conf 2>/dev/null || true
 chmod 700 /etc/NetworkManager/system-connections 2>/dev/null || true
 chmod 600 /etc/NetworkManager/system-connections/*.nmconnection 2>/dev/null || true
-chmod 644 /etc/btv/leds.conf /etc/btv/runtime.env /etc/btv/btv-leds-overlay.dts /etc/btv/manifest.json /etc/btv/profiles.json /etc/chrony/chrony.conf /etc/NetworkManager/conf.d/10-btv-wifi.conf /etc/asound.conf /etc/sysctl.conf 2>/dev/null || true
+chmod 644 /etc/btv/leds.conf /etc/btv/runtime.env /etc/btv/btv-leds-overlay.dts /etc/btv/manifest.json /etc/btv/profiles.json /etc/chrony/chrony.conf /etc/nftables.d/60_btv_appliance.nft /etc/NetworkManager/conf.d/10-btv-wifi.conf /etc/polkit-1/rules.d/*.rules /etc/asound.conf /etc/sysctl.conf /etc/locale.conf /etc/vconsole.conf 2>/dev/null || true
 chmod 755 /etc/X11 /etc/X11/xorg.conf.d /etc/btv /etc/btv/xinitrc /etc/firefox /etc/firefox/policies \
           /etc/init.d /etc/udev /etc/udev/rules.d /etc/rc_keymaps /etc/modprobe.d \
-          /etc/modules-load.d /etc/NetworkManager /etc/NetworkManager/conf.d /etc/chrony /etc/conf.d \
-          /usr/local/bin /usr/share/pixmaps /usr/share/applications 2>/dev/null || true
+          /etc/modules-load.d /etc/NetworkManager /etc/NetworkManager/conf.d /etc/polkit-1 /etc/polkit-1/rules.d /etc/chrony /etc/nftables.d /etc/conf.d \
+          /usr/local/bin /usr/share/pixmaps /usr/share/applications /usr/share/backgrounds 2>/dev/null || true
+
+if [ ! -s /usr/share/backgrounds/nura_cyber_hd.ppm ] && command -v python3 >/dev/null 2>&1; then
+    python3 - /usr/share/backgrounds/nura_cyber_hd.ppm << 'EOF_WALL' 2>/dev/null || true
+import sys
+out = sys.argv[1]
+w, h = 640, 360
+with open(out, "wb") as f:
+    f.write(b"P6\n640 360\n255\n")
+    buf = bytearray(w * h * 3)
+    idx = 0
+    for y in range(h):
+        for x in range(w):
+            r = int(10 + (y / h) * 14)
+            g = int(16 + (x / w) * 28 + (y / h) * 18)
+            b = int(32 + (x / w) * 55 + (y / h) * 35)
+            if x % 40 == 0 or y % 40 == 0:
+                r = min(255, r + 8)
+                g = min(255, g + 14)
+                b = min(255, b + 22)
+            buf[idx] = r
+            buf[idx + 1] = g
+            buf[idx + 2] = b
+            idx += 3
+    f.write(buf)
+EOF_WALL
+fi
+chmod 644 /usr/share/backgrounds/nura_cyber_hd.ppm 2>/dev/null || true
+[ -x /usr/local/bin/btv-theme-switcher ] && /usr/local/bin/btv-theme-switcher --ensure-only >/dev/null 2>&1 || true
+chmod -R a+rX /usr/share/e16/themes 2>/dev/null || true
 
 [ -x /usr/local/bin/btv-led-ctl ] && /usr/bin/python3 /usr/local/bin/btv-led-ctl --busy >/dev/null 2>&1 || true
 
@@ -373,6 +405,9 @@ if command -v apk >/dev/null 2>&1; then
         fi
         rm -rf /var/cache/apk/* 2>/dev/null || true
     fi
+    for s in {svc_sysinit}; do [ -f "/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "/etc/runlevels/sysinit/$s" 2>/dev/null || true; done
+    for s in {svc_boot}; do [ -f "/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "/etc/runlevels/boot/$s" 2>/dev/null || true; done
+    for s in {svc_default}; do [ -f "/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "/etc/runlevels/default/$s" 2>/dev/null || true; done
     find /etc/init.d /etc/runlevels /etc/conf.d -exec touch -h -d "2025-01-01 00:00:00" {{}} + 2>/dev/null || \
         find /etc/init.d /etc/runlevels /etc/conf.d -exec touch -d "2025-01-01 00:00:00" {{}} + 2>/dev/null || true
     rm -f /var/cache/rc/deptree /var/cache/rc/depconfig /run/openrc/deptree /run/openrc/depconfig 2>/dev/null || true
@@ -420,9 +455,16 @@ fi
 if [ -x /etc/init.d/chronyd ]; then
     rc-service chronyd restart >/dev/null 2>&1 || rc-service chronyd start >/dev/null 2>&1 || true
 fi
+if [ -x /etc/init.d/nftables ] && command -v nft >/dev/null 2>&1; then
+    if nft -c -f /etc/nftables.nft >/dev/null 2>&1; then
+        rc-service nftables reload >/dev/null 2>&1 || true
+    fi
+fi
 if command -v nmcli >/dev/null 2>&1 && pidof NetworkManager >/dev/null 2>&1; then
+    nmcli general reload conf >/dev/null 2>&1 || true
     nmcli connection reload >/dev/null 2>&1 || true
 fi
+killall -HUP dbus-daemon 2>/dev/null || true
 for s in {svc_default}; do
     case "$s" in
         sshd|networkmanager|bluetooth|btv-ir-remote|chronyd) continue ;;
@@ -449,11 +491,43 @@ if [ "$NEED_X_RESTART" -eq 1 ]; then
     kill -HUP 1 2>/dev/null || true
 elif pidof Xorg >/dev/null 2>&1 || pidof X >/dev/null 2>&1; then
     export DISPLAY=:0
+    E16_PID=$(pidof e16 2>/dev/null | awk '{{print $1}}')
+    DBUS_ADDR=""
+    if [ -n "$E16_PID" ] && [ -r "/proc/$E16_PID/environ" ]; then
+        DBUS_ADDR=$(tr '\0' '\n' < "/proc/$E16_PID/environ" 2>/dev/null | awk -F= '$1=="DBUS_SESSION_BUS_ADDRESS"{{sub(/^[^=]*=/,""); print; exit}}')
+    fi
+    if [ -z "$DBUS_ADDR" ]; then
+        DBUS_PID=$(ps_all pid,user,args | awk -v u="$BTV_USER" '$2==u && /dbus-daemon.*--session/ && !/awk/{{print $1; exit}}')
+        if [ -n "$DBUS_PID" ] && [ -r "/proc/$DBUS_PID/environ" ]; then
+            DBUS_ADDR=$(tr '\0' '\n' < "/proc/$DBUS_PID/environ" 2>/dev/null | awk -F= '$1=="DBUS_SESSION_BUS_ADDRESS"{{sub(/^[^=]*=/,""); print; exit}}')
+        fi
+    fi
+    XRT="/tmp/btv-runtime-$USER_UID"
+    mkdir -p "$XRT" "/home/$BTV_USER/Desktop" "/home/$BTV_USER/.config" 2>/dev/null || true
+    chown "${{USER_UID}}:${{USER_GID}}" "$XRT" "/home/$BTV_USER/Desktop" "/home/$BTV_USER/.config" 2>/dev/null || true
+    chmod 700 "$XRT" 2>/dev/null || true
+    if [ ! -s "/home/$BTV_USER/.config/user-dirs.dirs" ]; then
+        printf 'XDG_DESKTOP_DIR="$HOME/Desktop"\n' > "/home/$BTV_USER/.config/user-dirs.dirs" 2>/dev/null || true
+        chown "${{USER_UID}}:${{USER_GID}}" "/home/$BTV_USER/.config/user-dirs.dirs" 2>/dev/null || true
+    fi
     if command -v su-exec >/dev/null 2>&1; then
-        su-exec "$BTV_USER" /usr/local/bin/btv-theme-switcher >/dev/null 2>&1 || true
-        killall pcmanfm tint2 2>/dev/null || true
-        XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="/run/user/$USER_UID" su-exec "$BTV_USER" nohup pcmanfm --desktop >/dev/null 2>&1 &
-        XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="/run/user/$USER_UID" su-exec "$BTV_USER" nohup tint2 >/dev/null 2>&1 &
+        XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$BTV_USER" /usr/local/bin/btv-theme-switcher >/dev/null 2>&1 || true
+        if [ -s /usr/share/backgrounds/nura_cyber_hd.ppm ] && command -v feh >/dev/null 2>&1; then
+            XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" su-exec "$BTV_USER" feh --bg-scale /usr/share/backgrounds/nura_cyber_hd.ppm >/dev/null 2>&1 || true
+        fi
+        killall pcmanfm tint2 volumeicon nm-applet blueman-applet 2>/dev/null || true
+        XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$BTV_USER" nohup pcmanfm --desktop --profile default </dev/null >/tmp/btv-pcmanfm.log 2>&1 &
+        XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$BTV_USER" nohup tint2 </dev/null >/dev/null 2>&1 &
+        sleep 1
+        if command -v volumeicon >/dev/null 2>&1; then
+            XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$BTV_USER" nohup volumeicon </dev/null >/tmp/btv-volumeicon.log 2>&1 &
+        fi
+        if command -v nm-applet >/dev/null 2>&1; then
+            XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$BTV_USER" nohup nm-applet </dev/null >/tmp/btv-nm-applet.log 2>&1 &
+        fi
+        if command -v blueman-applet >/dev/null 2>&1 && ls /sys/class/bluetooth/hci* >/dev/null 2>&1; then
+            XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$BTV_USER" nohup blueman-applet </dev/null >/tmp/btv-blueman-applet.log 2>&1 &
+        fi
     fi
 fi
 

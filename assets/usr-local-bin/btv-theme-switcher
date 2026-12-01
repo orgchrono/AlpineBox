@@ -12,10 +12,12 @@ STATE_TH="$USER_HOME/.e16_active_theme"
 ensure_custom_themes() {
     [ ! -d "$THEMES_DIR/winter" ] && return 0
     for tname in "Nura-CyberDark" "Nura-Nordic-Blue" "Nura-MacOS-Glass"; do
-        if [ ! -d "$THEMES_DIR/$tname" ]; then
+        if [ ! -d "$THEMES_DIR/$tname" ] || [ ! -s "$THEMES_DIR/$tname/borders.cfg" ] || [ ! -s "$THEMES_DIR/$tname/imageclasses.cfg" ]; then
+            rm -rf "$THEMES_DIR/$tname" 2>/dev/null || true
             cp -a "$THEMES_DIR/winter" "$THEMES_DIR/$tname" 2>/dev/null || true
             if [ -d "$THEMES_DIR/$tname" ]; then
                 find "$THEMES_DIR/$tname" -name "*.cfg" -exec sed -i 's/255 255 255/220 235 255/g' {} + 2>/dev/null || true
+                chmod -R a+rX "$THEMES_DIR/$tname" 2>/dev/null || true
             fi
         fi
     done
@@ -23,6 +25,9 @@ ensure_custom_themes() {
 
 ensure_custom_themes
 CHOICE="${1:-}"
+if [ "$CHOICE" = "--ensure-only" ]; then
+    exit 0
+fi
 if [ "$CHOICE" = "--next" ]; then
     CUR=$(cat "$STATE_TH" 2>/dev/null || echo "${BTV_THEME:-Nura-CyberDark}")
     case "$CUR" in
@@ -38,8 +43,16 @@ echo "$CHOICE" > "$STATE_TH" 2>/dev/null || true
 
 if command -v eesh >/dev/null 2>&1; then
     if command -v timeout >/dev/null 2>&1; then
-        timeout 3 eesh -e "theme use $CHOICE" 2>/dev/null || true
+        CUR_FULL=$(timeout 3 eesh theme </dev/null 2>/dev/null | awk -F': ' '/^Full:/ {print $2; exit}')
     else
-        eesh -e "theme use $CHOICE" 2>/dev/null || true
+        CUR_FULL=$(eesh theme </dev/null 2>/dev/null | awk -F': ' '/^Full:/ {print $2; exit}')
+    fi
+    CUR_BASE=${CUR_FULL##*/}
+    if [ "$CUR_BASE" != "$CHOICE" ]; then
+        if command -v timeout >/dev/null 2>&1; then
+            timeout 3 eesh theme use "$CHOICE" </dev/null >/dev/null 2>&1 || true
+        else
+            eesh theme use "$CHOICE" </dev/null >/dev/null 2>&1 || true
+        fi
     fi
 fi

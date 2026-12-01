@@ -11,3 +11,6 @@ user_pref("layers.acceleration.force-enabled", false);
 user_pref("gfx.webrender.software", true);
 user_pref("security.sandbox.content.level", 0);
 user_pref("general.smoothScroll", true);
+user_pref("toolkit.startup.max_resumed_crashes", -1);
+user_pref("toolkit.startup.recent_crashes", 0);
+user_pref("browser.sessionstore.resume_from_crash", false);

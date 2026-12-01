@@ -85,7 +85,16 @@ alpine_optional = [
   "wget",
   "less",
   "jq",
-  "nano"
+  "nano",
+  "volumeicon",
+  "network-manager-applet",
+  "blueman",
+  "arandr",
+  "lxappearance",
+  "py3-gobject3",
+  "polkit",
+  "polkit-openrc",
+  "hicolor-icon-theme"
 ]
 debian_required = [
   "dbus-x11",
@@ -112,12 +121,21 @@ debian_optional = [
   "pulseaudio",
   "evtest",
   "ir-keytable",
-  "adwaita-icon-theme"
+  "adwaita-icon-theme",
+  "volumeicon-alsa",
+  "network-manager-applet",
+  "blueman",
+  "arandr",
+  "lxappearance",
+  "python3-gi",
+  "gir1.2-gtk-3.0",
+  "policykit-1",
+  "hicolor-icon-theme"
 ]
 
 [openrc]
 sysinit = ["btv-leds-early", "udev", "udev-trigger", "udev-settle", "swclock"]
 boot = ["modules", "dbus", "networking", "btv-performance"]
-default = ["sshd", "chronyd", "networkmanager", "bluetooth", "btv-ir-remote", "btv-boot-ready"]
+default = ["sshd", "chronyd", "polkit", "networkmanager", "bluetooth", "btv-ir-remote", "btv-boot-ready"]
 
 hub_links = []

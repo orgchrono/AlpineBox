@@ -1,7 +1,7 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Media Center & IPTV
+Name=Media / IPTV
 Comment=Player MPV 4K / Streaming
 Exec=mpv --player-operation-mode=pseudo-gui
 Icon=/usr/share/pixmaps/nura_media.svg

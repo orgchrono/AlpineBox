@@ -10,7 +10,9 @@ if [ -f "$LOG_FILE" ] && [ "$(wc -l < "$LOG_FILE" 2>/dev/null || echo 0)" -gt 20
 fi
 
 export DISPLAY="${DISPLAY:-:0}"
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export XDG_RUNTIME_DIR="/tmp/btv-runtime-$(id -u)"
+mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
+chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 export MOZ_LEGACY_PROFILES=1
 export MOZ_DISABLE_GMP_SANDBOX=1
 export MOZ_DISABLE_CONTENT_SANDBOX=1

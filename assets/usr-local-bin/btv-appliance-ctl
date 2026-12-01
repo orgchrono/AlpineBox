@@ -5,6 +5,10 @@ ACTION="${1:-status}"
 RAW_PROFILE="${2:-}"
 PROFILES_JSON="/etc/btv/profiles.json"
 
+if [ "$ACTION" = "install" ] && [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+    exec sudo -n "$0" "$@"
+fi
+
 normalize_profile() {
     case "$1" in
         hub_sala|hub-sala) echo "hub-sala" ;;
@@ -145,11 +149,11 @@ apply_post_hook() {
 domain-needed
 bogus-priv
 cache-size=2000
-address=/doubleclick.net/0.0.0.0
-address=/googlesyndication.com/0.0.0.0
-address=/googleadservices.com/0.0.0.0
-address=/adservice.google.com/0.0.0.0
-address=/pagead2.googlesyndication.com/0.0.0.0
+address=/doubleclick.net/
+address=/googlesyndication.com/
+address=/googleadservices.com/
+address=/adservice.google.com/
+address=/pagead2.googlesyndication.com/
 EOF_ADBLOCK
             ;;
         jukebox)

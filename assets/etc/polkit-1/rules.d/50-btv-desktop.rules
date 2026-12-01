@@ -1,0 +1,10 @@
+polkit.addRule(function(action, subject) {
+    if ((action.id.indexOf("org.freedesktop.NetworkManager.") === 0 ||
+         action.id.indexOf("org.blueman.") === 0) &&
+        (subject.isInGroup("plugdev") ||
+         subject.isInGroup("netdev") ||
+         subject.isInGroup("bluetooth") ||
+         subject.isInGroup("wheel"))) {
+        return polkit.Result.YES;
+    }
+});

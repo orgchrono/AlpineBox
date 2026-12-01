@@ -1,7 +1,7 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Navegador Web
+Name=Navegador
 Comment=Firefox ESR / NetSurf com fallback automatico
 Exec=/usr/local/bin/btv-open-url https://www.google.com.br
 Icon=/usr/share/pixmaps/nura_browser.svg
