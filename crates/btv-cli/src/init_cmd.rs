@@ -96,9 +96,9 @@ browser = \"firefox-esr\"\n\
 xorg_driver = \"fbdev\"\n\
 audio_output = \"hdmi\"\n\
 web_hub_port = 8080\n\
-keymap_console = \"br-abnt2\"\n\
-keymap_x11 = \"br\"\n\
-locale = \"pt_BR.UTF-8\"\n\
+keymap_console = \"us\"\n\
+keymap_x11 = \"us\"\n\
+locale = \"en_US.UTF-8\"\n\
 \n\
 [memory]\n\
 zram_mb = 384\n\

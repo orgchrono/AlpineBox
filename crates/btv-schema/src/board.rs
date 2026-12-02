@@ -28,6 +28,141 @@ pub struct BoardSpec {
     pub led_states: Vec<LedStatePreset>,
     #[serde(default)]
     pub led_semantics: LedSemanticsSpec,
+    #[serde(default)]
+    pub audio: AudioSpec,
+    #[serde(default)]
+    pub display: DisplaySpec,
+    #[serde(default)]
+    pub performance: PerformanceSpec,
+}
+
+fn default_alsa_hdmi_device() -> String {
+    "ALSA:default|Default (HDMI 100c0000.i2s0-i2s-hifi i2s-hifi-0)".to_string()
+}
+
+fn default_audio_sample_rate() -> u32 {
+    48000
+}
+
+fn default_audio_channels() -> u8 {
+    2
+}
+
+/// Hardware audio sink defaults rendered into Kodi/ALSA runtime configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AudioSpec {
+    #[serde(default = "default_alsa_hdmi_device")]
+    pub alsa_hdmi_device: String,
+    #[serde(default = "default_audio_sample_rate")]
+    pub sample_rate: u32,
+    #[serde(default = "default_audio_channels")]
+    pub channels: u8,
+}
+
+impl Default for AudioSpec {
+    fn default() -> Self {
+        Self {
+            alsa_hdmi_device: default_alsa_hdmi_device(),
+            sample_rate: default_audio_sample_rate(),
+            channels: default_audio_channels(),
+        }
+    }
+}
+
+fn default_kodi_hdmi_profile() -> String {
+    "auto".to_string()
+}
+
+fn default_legacy_capture_max_pclk_khz() -> u32 {
+    75000
+}
+
+fn default_boot_timeout_ds() -> u32 {
+    10
+}
+
+/// Display pipeline defaults (EDID profile selection, capture ceiling, bootloader menu timeout).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DisplaySpec {
+    /// Target HDMI output profile for LinuxTV ("auto" | "1080p60" | "1080p30" | "720p60").
+    #[serde(default = "default_kodi_hdmi_profile")]
+    pub kodi_hdmi_profile: String,
+    /// DTD pixel clock ceiling (kHz) used to identify legacy capture cards lacking 1080p60 DTDs.
+    #[serde(default = "default_legacy_capture_max_pclk_khz")]
+    pub legacy_capture_max_pclk_khz: u32,
+    /// Extlinux menu timeout in deciseconds (10 = 1.0 s).
+    #[serde(default = "default_boot_timeout_ds")]
+    pub boot_timeout_ds: u32,
+}
+
+impl Default for DisplaySpec {
+    fn default() -> Self {
+        Self {
+            kodi_hdmi_profile: default_kodi_hdmi_profile(),
+            legacy_capture_max_pclk_khz: default_legacy_capture_max_pclk_khz(),
+            boot_timeout_ds: default_boot_timeout_ds(),
+        }
+    }
+}
+
+fn default_cpu_governor() -> String {
+    "schedutil".to_string()
+}
+
+fn default_gpu_governor() -> String {
+    "simple_ondemand".to_string()
+}
+
+fn default_gpu_polling_ms() -> u32 {
+    50
+}
+
+fn default_thermal_warn_high_c() -> u32 {
+    88
+}
+
+fn default_thermal_warn_clear_c() -> u32 {
+    82
+}
+
+fn default_kodi_cache_mb() -> u32 {
+    40
+}
+
+/// CPU/GPU governor, thermal hysteresis, and streaming buffer defaults.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PerformanceSpec {
+    /// Preferred CPUFreq scaling governor (e.g. "schedutil" with "ondemand" fallback).
+    #[serde(default = "default_cpu_governor")]
+    pub cpu_governor: String,
+    /// Preferred Mali devfreq governor (e.g. "simple_ondemand").
+    #[serde(default = "default_gpu_governor")]
+    pub gpu_governor: String,
+    /// Devfreq polling interval in milliseconds (50 ms enables fast burst up to 500 MHz).
+    #[serde(default = "default_gpu_polling_ms")]
+    pub gpu_polling_ms: u32,
+    /// SoC temperature threshold (Celsius) to trigger the warning LED state.
+    #[serde(default = "default_thermal_warn_high_c")]
+    pub thermal_warn_high_c: u32,
+    /// Hysteresis temperature (Celsius) at or below which the thermal warning clears.
+    #[serde(default = "default_thermal_warn_clear_c")]
+    pub thermal_warn_clear_c: u32,
+    /// Kodi read-ahead streaming cache budget in MiB.
+    #[serde(default = "default_kodi_cache_mb")]
+    pub kodi_cache_mb: u32,
+}
+
+impl Default for PerformanceSpec {
+    fn default() -> Self {
+        Self {
+            cpu_governor: default_cpu_governor(),
+            gpu_governor: default_gpu_governor(),
+            gpu_polling_ms: default_gpu_polling_ms(),
+            thermal_warn_high_c: default_thermal_warn_high_c(),
+            thermal_warn_clear_c: default_thermal_warn_clear_c(),
+            kodi_cache_mb: default_kodi_cache_mb(),
+        }
+    }
 }
 
 fn sem_booting() -> String { "blink:green".into() }
@@ -278,19 +413,19 @@ pub struct LedSpec {
     pub active_low: bool,
     #[serde(default = "default_trigger")]
     pub default_trigger: String,
-    /// Janela optica/grupo a que este pino pertence (inferido a partir de `role` se omitido).
+    /// Optical window/group this pin belongs to (inferred from `role` if omitted).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<LedGroup>,
-    /// Canal fisico dentro da janela (ex.: "green", "red"). Inferido a partir de `role` se omitido.
+    /// Physical color channel within the window (e.g. "green", "red"); inferred from `role` if omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
-    /// Estado eletrico seguro para manter este canal apagado (inferido de `active_low` se omitido).
+    /// Safe electrical drive state to turn this channel off (inferred from `active_low` if omitted).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub off_state: Option<PinDriveState>,
-    /// Duty PWM padrao calibrado (1..=99%) em regime normal (None = 100% continuo).
+    /// Calibrated default PWM duty cycle (1..=99%) in normal mode (None = 100% continuous).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_duty: Option<u8>,
-    /// Duty PWM calibrado (1..=99%) para uso em standby neste pino, quando aplicavel.
+    /// Calibrated PWM duty cycle (1..=99%) for standby on this pin when applicable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standby_duty: Option<u8>,
     #[serde(default, skip_serializing_if = "String::is_empty")]

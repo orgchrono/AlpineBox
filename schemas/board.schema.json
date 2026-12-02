@@ -19,11 +19,35 @@
     "arch": {
       "type": "string"
     },
+    "audio": {
+      "default": {
+        "alsa_hdmi_device": "ALSA:default|Default (HDMI 100c0000.i2s0-i2s-hifi i2s-hifi-0)",
+        "channels": 2,
+        "sample_rate": 48000
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/AudioSpec"
+        }
+      ]
+    },
     "boot": {
       "$ref": "#/definitions/BootSpec"
     },
     "buttons": {
       "$ref": "#/definitions/ButtonSpec"
+    },
+    "display": {
+      "default": {
+        "boot_timeout_ds": 10,
+        "kodi_hdmi_profile": "auto",
+        "legacy_capture_max_pclk_khz": 75000
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/DisplaySpec"
+        }
+      ]
     },
     "dtb_hints": {
       "default": [],
@@ -92,6 +116,21 @@
     "name": {
       "type": "string"
     },
+    "performance": {
+      "default": {
+        "cpu_governor": "schedutil",
+        "gpu_governor": "simple_ondemand",
+        "gpu_polling_ms": 50,
+        "kodi_cache_mb": 40,
+        "thermal_warn_clear_c": 82,
+        "thermal_warn_high_c": 88
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/PerformanceSpec"
+        }
+      ]
+    },
     "protected_gpios": {
       "default": [],
       "type": "array",
@@ -115,6 +154,28 @@
     }
   },
   "definitions": {
+    "AudioSpec": {
+      "description": "Hardware audio sink defaults rendered into Kodi/ALSA runtime configuration.",
+      "type": "object",
+      "properties": {
+        "alsa_hdmi_device": {
+          "default": "ALSA:default|Default (HDMI 100c0000.i2s0-i2s-hifi i2s-hifi-0)",
+          "type": "string"
+        },
+        "channels": {
+          "default": 2,
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "sample_rate": {
+          "default": 48000,
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      }
+    },
     "BoardMemoryDefaults": {
       "type": "object",
       "required": [
@@ -215,6 +276,31 @@
         },
         "short_press_action": {
           "type": "string"
+        }
+      }
+    },
+    "DisplaySpec": {
+      "description": "Display pipeline defaults (EDID profile selection, capture ceiling, bootloader menu timeout).",
+      "type": "object",
+      "properties": {
+        "boot_timeout_ds": {
+          "description": "Extlinux menu timeout in deciseconds (10 = 1.0 s).",
+          "default": 10,
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "kodi_hdmi_profile": {
+          "description": "Target HDMI output profile for LinuxTV (\"auto\" | \"1080p60\" | \"1080p30\" | \"720p60\").",
+          "default": "auto",
+          "type": "string"
+        },
+        "legacy_capture_max_pclk_khz": {
+          "description": "DTD pixel clock ceiling (kHz) used to identify legacy capture cards lacking 1080p60 DTDs.",
+          "default": 75000,
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
         }
       }
     },
@@ -384,7 +470,7 @@
           "type": "boolean"
         },
         "channel": {
-          "description": "Canal fisico dentro da janela (ex.: \"green\", \"red\"). Inferido a partir de `role` se omitido.",
+          "description": "Physical color channel within the window (e.g. \"green\", \"red\"); inferred from `role` if omitted.",
           "type": [
             "string",
             "null"
@@ -394,7 +480,7 @@
           "type": "string"
         },
         "default_duty": {
-          "description": "Duty PWM padrao calibrado (1..=99%) em regime normal (None = 100% continuo).",
+          "description": "Calibrated default PWM duty cycle (1..=99%) in normal mode (None = 100% continuous).",
           "type": [
             "integer",
             "null"
@@ -418,7 +504,7 @@
           "minimum": 0.0
         },
         "off_state": {
-          "description": "Estado eletrico seguro para manter este canal apagado (inferido de `active_low` se omitido).",
+          "description": "Safe electrical drive state to turn this channel off (inferred from `active_low` if omitted).",
           "anyOf": [
             {
               "$ref": "#/definitions/PinDriveState"
@@ -432,7 +518,7 @@
           "$ref": "#/definitions/LedRole"
         },
         "standby_duty": {
-          "description": "Duty PWM calibrado (1..=99%) para uso em standby neste pino, quando aplicavel.",
+          "description": "Calibrated PWM duty cycle (1..=99%) for standby on this pin when applicable.",
           "type": [
             "integer",
             "null"
@@ -441,7 +527,7 @@
           "minimum": 0.0
         },
         "window": {
-          "description": "Janela optica/grupo a que este pino pertence (inferido a partir de `role` se omitido).",
+          "description": "Optical window/group this pin belongs to (inferred from `role` if omitted).",
           "anyOf": [
             {
               "$ref": "#/definitions/LedGroup"
@@ -484,6 +570,50 @@
           "items": {
             "$ref": "#/definitions/LedPinDrive"
           }
+        }
+      }
+    },
+    "PerformanceSpec": {
+      "description": "CPU/GPU governor, thermal hysteresis, and streaming buffer defaults.",
+      "type": "object",
+      "properties": {
+        "cpu_governor": {
+          "description": "Preferred CPUFreq scaling governor (e.g. \"schedutil\" with \"ondemand\" fallback).",
+          "default": "schedutil",
+          "type": "string"
+        },
+        "gpu_governor": {
+          "description": "Preferred Mali devfreq governor (e.g. \"simple_ondemand\").",
+          "default": "simple_ondemand",
+          "type": "string"
+        },
+        "gpu_polling_ms": {
+          "description": "Devfreq polling interval in milliseconds (50 ms enables fast burst up to 500 MHz).",
+          "default": 50,
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "kodi_cache_mb": {
+          "description": "Kodi read-ahead streaming cache budget in MiB.",
+          "default": 40,
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "thermal_warn_clear_c": {
+          "description": "Hysteresis temperature (Celsius) at or below which the thermal warning clears.",
+          "default": 82,
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "thermal_warn_high_c": {
+          "description": "SoC temperature threshold (Celsius) to trigger the warning LED state.",
+          "default": 88,
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
         }
       }
     },

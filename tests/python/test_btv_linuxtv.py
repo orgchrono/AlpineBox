@@ -150,13 +150,18 @@ class TestLinuxTV(unittest.TestCase):
             adv = ET.parse(userdata / "advancedsettings.xml").getroot()
             self.assertEqual(adv.findtext("./imageres"), "720")
             self.assertEqual(adv.findtext("./fanartres"), "1080")
-            self.assertEqual(adv.findtext("./cache/memorysize"), "31457280")
+            self.assertEqual(adv.findtext("./cache/memorysize"), "41943040")
+            self.assertEqual(adv.findtext("./cache/readfactor"), "6.0")
+            self.assertEqual(adv.findtext("./cache/chunksize"), "131072")
+            self.assertEqual(adv.findtext("./network/curlclienttimeout"), "20")
+            self.assertEqual(adv.findtext("./network/curllowspeedtime"), "15")
+            self.assertEqual(adv.findtext("./video/usetimeseeking"), "true")
             self.assertEqual(adv.findtext("./gui/algorithmdirtyregions"), "3")
             self.assertEqual(adv.findtext("./gui/nofliptimeout"), "1000")
 
-            # Legado algorithmdirtyregions=1 e 540/720 deve atualizar automaticamente para 720/1080/3
+            # Legacy 31457280 (30 MB) or algorithmdirtyregions=1 upgrades automatically
             (userdata / "advancedsettings.xml").write_text(
-                "<advancedsettings><imageres>540</imageres><fanartres>720</fanartres><gui><algorithmdirtyregions>1</algorithmdirtyregions></gui></advancedsettings>\n",
+                "<advancedsettings><imageres>540</imageres><fanartres>720</fanartres><cache><memorysize>31457280</memorysize></cache><gui><algorithmdirtyregions>1</algorithmdirtyregions></gui></advancedsettings>\n",
                 encoding="utf-8",
             )
             adv_upgraded = mod.init_userdata(home, force=False)
@@ -164,6 +169,8 @@ class TestLinuxTV(unittest.TestCase):
             adv_after = ET.parse(userdata / "advancedsettings.xml").getroot()
             self.assertEqual(adv_after.findtext("./imageres"), "720")
             self.assertEqual(adv_after.findtext("./fanartres"), "1080")
+            self.assertEqual(adv_after.findtext("./cache/memorysize"), "41943040")
+            self.assertEqual(adv_after.findtext("./cache/chunksize"), "131072")
             self.assertEqual(adv_after.findtext("./gui/algorithmdirtyregions"), "3")
             self.assertEqual(adv_after.findtext("./gui/nofliptimeout"), "1000")
 
@@ -354,10 +361,16 @@ class TestLinuxTV(unittest.TestCase):
             skin_addon = ET.parse(skin_dir / "addon.xml").getroot()
             self.assertEqual(skin_addon.attrib["id"], "skin.alpinebox")
             self.assertEqual(skin_addon.attrib["name"], "AlpineBox TV")
-            self.assertEqual((skin_dir / ".alpinebox_skin_rev").read_text(encoding="utf-8").strip(), "5")
+            self.assertEqual((skin_dir / ".alpinebox_skin_rev").read_text(encoding="utf-8").strip(), "6")
 
             for xml_rel in ("addon.xml", "colors/defaults.xml", "xml/Variables.xml", "xml/MyVideoNav.xml", "xml/View_54_InfoWall.xml", "xml/Includes_Home.xml", "xml/VideoOSD.xml", "xml/DialogSeekBar.xml", "xml/View_500_Wall.xml", "xml/Home.xml"):
                 ET.parse(skin_dir / xml_rel)
+
+            po_texts = {}
+            for lang_code in ("resource.language.en_gb", "resource.language.pt_br", "resource.language.es_es"):
+                po_path = skin_dir / "language" / lang_code / "strings.po"
+                self.assertTrue(po_path.is_file(), f"Missing .po catalog: {po_path}")
+                po_texts[lang_code] = po_path.read_text(encoding="utf-8")
 
             osd_txt = (skin_dir / "xml" / "VideoOSD.xml").read_text(encoding="utf-8")
             self.assertIn('time="180"', osd_txt)
@@ -371,7 +384,7 @@ class TestLinuxTV(unittest.TestCase):
             self.assertIn("AlpineCardThumbVar", vars_txt)
             self.assertIn("AlpineCardSubVar", vars_txt)
             self.assertIn("AlpineHeroMetaVar", vars_txt)
-            # Re-aplicacao em Variables.xml ja patcheado nao duplica variaveis
+            # Re-applying on already patched Variables.xml does not duplicate variables
             self.assertEqual(mod._patch_estuary_variables_xml(vars_txt).count('name="AlpineHeroMetaVar"'), 1)
             vidnav_txt = (skin_dir / "xml" / "MyVideoNav.xml").read_text(encoding="utf-8")
             self.assertIn("<views>500,54,51,53,52,50,55,501,502</views>", vidnav_txt)
@@ -406,15 +419,22 @@ class TestLinuxTV(unittest.TestCase):
             ):
                 self.assertIn(nf_route, home_txt)
 
+            import re
+            used_loc_ids = set(re.findall(r"\$LOCALIZE\[(32\d+)\]", home_txt + v500_txt + vars_txt))
+            self.assertGreaterEqual(len(used_loc_ids), 30)
+            for lid in sorted(used_loc_ids):
+                for lang_code, po_txt in po_texts.items():
+                    self.assertIn(f'msgctxt "#{lid}"', po_txt, f"Missing #{lid} in {lang_code}")
+
             home_root = ET.parse(skin_dir / "xml" / "Home.xml").getroot()
             nav_ctrl = home_root.find(".//control[@id='9000']")
             self.assertIsNotNone(nav_ctrl)
             self.assertEqual(nav_ctrl.findtext("orientation"), "horizontal")
             menu_items = [el.findtext("label") for el in home_root.findall(".//control[@id='9000']/content/item")]
             self.assertEqual(len(menu_items), 7)
-            self.assertIn("Início", menu_items)
+            self.assertIn("$LOCALIZE[32001]", menu_items)
             self.assertIn("Disney+", menu_items)
-            self.assertIn("Voltar ao Desktop", menu_items)
+            self.assertIn("$LOCALIZE[32004]", menu_items)
 
             # Tokens intactos e fallback 720p sem VPU
             con = sqlite3.connect(str(sly_db))
@@ -615,7 +635,15 @@ class TestLinuxTV(unittest.TestCase):
         self.assertLess(text.find("export LD_LIBRARY_PATH="), text.find("unset LD_LIBRARY_PATH"))
         self.assertIn("--audio-backend=alsa", text)
         self.assertIn("pkill -x pulseaudio", text)
-        self.assertIn("--load-keymap /etc/rc_keymaps/btv_e9.toml", text)
+        self.assertIn("BTV_IR_KEYMAP", text)
+        self.assertIn('--load-keymap "$IR_KEYMAP"', text)
+        self.assertIn("BTV_CPU_GOVERNOR", text)
+        self.assertIn("schedutil", text)
+        self.assertIn("BTV_GPU_GOVERNOR", text)
+        self.assertIn("BTV_GPU_POLLING_MS", text)
+        self.assertIn("polling_interval", text)
+        self.assertIn("ionice", text)
+        self.assertIn("nice", text)
         self.assertIn("cpufreq-dt", text)
         self.assertIn("devfreq/*gpu*/governor", text)
         self.assertNotIn('echo "performance" > "$gpu_gov"', text)
@@ -1008,6 +1036,62 @@ class TestLinuxTV(unittest.TestCase):
             rt_env.write_text('BTV_HDMI_MODE="obs720p"\n', encoding="utf-8")
             with mock.patch.dict("os.environ", {"BTV_HDMI_MODE": ""}, clear=False):
                 self.assertEqual(mod._read_runtime_hdmi_mode(rt_env), "obs720p")
+
+    def test_ssot_runtime_env_locale_and_cache_overrides(self) -> None:
+        from unittest import mock
+
+        mod = load_module("btv_linuxtv_init_ssot", INIT_SCRIPT)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home" / "box"
+            userdata = home / ".kodi" / "userdata"
+            addons_dir = home / ".kodi" / "addons"
+            userdata.mkdir(parents=True)
+            for aid in ("resource.language.pt_br", "resource.language.es_es"):
+                (addons_dir / aid).mkdir(parents=True)
+                (addons_dir / aid / "addon.xml").write_text(f'<addon id="{aid}" version="1.0.0"/>\n', encoding="utf-8")
+
+            gui_xml = (
+                '<settings version="2">\n'
+                '  <setting id="locale.language" default="true">resource.language.en_gb</setting>\n'
+                '  <setting id="locale.country" default="true">USA (12h)</setting>\n'
+                '  <setting id="audiooutput.audiodevice" default="true">PULSE:Default</setting>\n'
+                '  <setting id="audiooutput.samplerate" default="true">44100</setting>\n'
+                f'  <setting id="test.padding" default="true">{"k" * 4096}</setting>\n'
+                '</settings>\n'
+            )
+            (userdata / "guisettings.xml").write_text(gui_xml, encoding="utf-8")
+
+            rt_env = root / "runtime.env"
+            rt_env.write_text(
+                'BTV_LOCALE="es_ES.UTF-8"\n'
+                'BTV_KODI_CACHE_MB="48"\n'
+                'BTV_ALSA_HDMI_DEVICE="ALSA:hdmi:CARD=rockchip,DEV=0"\n'
+                'BTV_AUDIO_SAMPLE_RATE="48000"\n',
+                encoding="utf-8",
+            )
+            with mock.patch.dict(
+                "os.environ",
+                {"BTV_LOCALE": "", "BTV_KODI_CACHE_MB": "", "BTV_ALSA_HDMI_DEVICE": "", "BTV_AUDIO_SAMPLE_RATE": ""},
+                clear=False,
+            ):
+                res = mod.init_userdata(home, force=False, runtime_env_path=rt_env)
+                self.assertEqual(res["guisettings"], "patched")
+                adv = ET.parse(userdata / "advancedsettings.xml").getroot()
+                self.assertEqual(adv.findtext("./cache/memorysize"), str(48 * 1024 * 1024))
+
+                gui_root = ET.parse(userdata / "guisettings.xml").getroot()
+                vals = {el.attrib["id"]: el.text for el in gui_root.findall("./setting")}
+                self.assertEqual(vals["locale.language"], "resource.language.es_es")
+                self.assertEqual(vals["locale.country"], "Spain")
+                self.assertEqual(vals["audiooutput.audiodevice"], "ALSA:hdmi:CARD=rockchip,DEV=0")
+                self.assertEqual(vals["audiooutput.samplerate"], "48000")
+
+                rt_env.write_text('BTV_LOCALE="en_US.UTF-8"\n', encoding="utf-8")
+                mod.patch_guisettings(home, runtime_env_path=rt_env)
+                vals_en = {el.attrib["id"]: el.text for el in ET.parse(userdata / "guisettings.xml").getroot().findall("./setting")}
+                self.assertEqual(vals_en["locale.language"], "resource.language.en_gb")
+                self.assertEqual(vals_en["locale.country"], "USA (12h)")
 
 
 if __name__ == "__main__":

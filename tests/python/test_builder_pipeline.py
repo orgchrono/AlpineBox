@@ -124,6 +124,114 @@ class TestBuilderPipeline(unittest.TestCase):
         self.assertEqual(stats_2["existing_leds_silenced"], 0)
         self.assertEqual(stats_2["leds_injected"], 0)
 
+    def test_patch_uboot_fit_leds_dts_silences_ephy_and_is_idempotent(self) -> None:
+        mod = _load_patch_dtb()
+        uboot_dts = """/dts-v1/;
+
+/ {
+\tmodel = "Generic RK322x Tv Box board";
+\tcompatible = "rockchip,rk3229";
+
+\taliases {
+\t\tgpio0 = "/pinctrl/gpio@11110000";
+\t\tgpio1 = "/pinctrl/gpio@11120000";
+\t\tgpio2 = "/pinctrl/gpio@11130000";
+\t\tgpio3 = "/pinctrl/gpio@11140000";
+\t};
+
+\tethernet@30200000 {
+\t\tcompatible = "rockchip,rk3228-gmac";
+\t\tpinctrl-names = "default";
+\t\tpinctrl-0 = <0x48>;
+\t\tstatus = "okay";
+\t};
+
+\tpinctrl {
+\t\tpinctrl-names = "default";
+\t\tpinctrl-0 = <0x49>;
+\t\tpcfg-pull-none {
+\t\t\tbias-disable;
+\t\t\tphandle = <0x4b>;
+\t\t};
+\t\tpcfg-pull-down {
+\t\t\tbias-pull-down;
+\t\t\tphandle = <0x4c>;
+\t\t};
+\t\tgmac {
+\t\t\tphy-pins {
+\t\t\t\trockchip,pins = <0x02 0x0e 0x02 0x4b 0x02 0x08 0x02 0x4b>;
+\t\t\t\tphandle = <0x48>;
+\t\t\t};
+\t\t};
+\t\tgpio {
+\t\t\tgpio-leds {
+\t\t\t\trockchip,pins = <0x03 0x15 0x00 0x4c>;
+\t\t\t\tphandle = <0x49>;
+\t\t\t};
+\t\t};
+\t\tgpio@11110000 {
+\t\t\tgpio-controller;
+\t\t\tphandle = <0x81>;
+\t\t};
+\t\tgpio@11120000 {
+\t\t\tgpio-controller;
+\t\t\tphandle = <0x82>;
+\t\t};
+\t\tgpio@11130000 {
+\t\t\tgpio-controller;
+\t\t\tphandle = <0x83>;
+\t\t};
+\t\tgpio@11140000 {
+\t\t\tgpio-controller;
+\t\t\tphandle = <0x84>;
+\t\t};
+\t};
+
+\tleds {
+\t\tcompatible = "gpio-leds";
+
+\t\tmain {
+\t\t\tgpios = <0x84 0x15 0x01>;
+\t\t\tdefault-state = "on";
+\t\t};
+\t};
+};
+"""
+        plan = {
+            "board": {
+                "leds": [
+                    {"role": "power_ok", "window": "power", "label": "btv:green:power", "chip": "gpiochip3", "line": 21, "active_low": False},
+                    {"role": "power_standby", "window": "power", "label": "btv:red:standby", "chip": "gpiochip0", "line": 1, "active_low": False},
+                    {"role": "net_link", "window": "net", "label": "btv:green:net", "chip": "gpiochip2", "line": 8, "active_low": False},
+                    {"role": "net_err", "window": "net", "label": "btv:red:net", "chip": "gpiochip2", "line": 14, "active_low": False},
+                ]
+            }
+        }
+        patched, stats = mod.patch_uboot_fit_leds_dts(uboot_dts, plan)
+        self.assertEqual(stats["phy_pins_patched"], 2)
+        self.assertEqual(stats["ethernet_disabled"], 1)
+        self.assertEqual(stats["existing_leds_silenced"], 1)
+        self.assertEqual(stats["leds_injected"], 3)
+
+        self.assertIn("rockchip,pins = <0x02 0x0e 0x00 0x4c 0x02 0x08 0x00 0x4c>;", patched)
+        self.assertIn("pinctrl-0 = <0x49 0x48>;", patched)
+        self.assertIn("pinctrl-0 = <0x48>;", patched)
+        self.assertIn("gpios = <0x84 0x15 0x00>;", patched)
+        self.assertNotIn("gpios = <0x84 0x15 0x01>;", patched)
+        self.assertIn('status = "disabled";', patched)
+        self.assertIn('default-state = "off";', patched)
+        self.assertNotIn('default-state = "on";', patched)
+        self.assertIn("power-standby {", patched)
+        self.assertIn("net-link {", patched)
+        self.assertIn("net-err {", patched)
+
+        patched_2, stats_2 = mod.patch_uboot_fit_leds_dts(patched, plan)
+        self.assertEqual(patched_2, patched)
+        self.assertEqual(stats_2["phy_pins_patched"], 0)
+        self.assertEqual(stats_2["ethernet_disabled"], 0)
+        self.assertEqual(stats_2["existing_leds_silenced"], 0)
+        self.assertEqual(stats_2["leds_injected"], 0)
+
     def test_builder_and_ci_files_are_pure_lf(self) -> None:
         targets = [
             REPO_ROOT / "builder" / "patch-dtb.py",
@@ -136,8 +244,15 @@ class TestBuilderPipeline(unittest.TestCase):
             REPO_ROOT / ".github" / "workflows" / "release.yml",
             REPO_ROOT / "tests" / "python" / "test_builder_pipeline.py",
             REPO_ROOT / "docs" / "UPSTREAM-REFERENCES.md",
+            REPO_ROOT / "docs" / "architecture-ssot.md",
+            REPO_ROOT / "docs" / "linuxtv-kodi-vpu.md",
+            REPO_ROOT / "docs" / "hardware-btv-e9.md",
+            REPO_ROOT / "docs" / "flashing-and-pipeline.md",
+            REPO_ROOT / "docs" / "i18n" / "pt-BR" / "README.md",
+            REPO_ROOT / "docs" / "i18n" / "es" / "README.md",
             REPO_ROOT / "sources.toml",
             REPO_ROOT / "schemas" / "sources.schema.json",
+            REPO_ROOT / "README.md",
             REPO_ROOT / "AGENTS.md",
         ]
         for p in targets:

@@ -1,122 +1,123 @@
-# AlpineBox — Matriz de Referências Upstream & Guia de Reprodutibilidade para Fork
+# AlpineBox — Upstream References Matrix & Fork Reproducibility Guide
 
-Este documento centraliza todas as referências externas utilizadas pelo **AlpineBox** (antigo protótipo *BTV E9 Nura Fusion*), organizadas como **Single Source of Truth (SSOT)** em [`sources.toml`](../sources.toml) e propagadas para o dispositivo via `/etc/btv/sources.json`.
+> Language: **English** · [Português (Brasil)](i18n/pt-BR/README.md) · [Español](i18n/es/README.md)
 
-Quem fizer **fork** deste repositório não precisa caçar URLs espalhadas em scripts legados nem montar ambientes secretos manualmente: basta consultar [`sources.toml`](../sources.toml) e usar os comandos `btv sources list`, `btv sources check` e `btv sources fetch`.
+This document centralizes every external upstream source used by **AlpineBox** (formerly the *BTV E9 Nura Fusion* prototype), declared as a **Single Source of Truth (SSOT)** in [`sources.toml`](../sources.toml) and propagated to target boards at `/etc/btv/sources.json`.
+
+Any contributor forking this repository never has to hunt scattered URLs across shell scripts: consult [`sources.toml`](../sources.toml) and use `btv sources list`, `btv sources check`, and `btv sources fetch`.
 
 ---
 
-## Visão Geral dos 3 Pilares (Arquitetura de Fusão)
+## Overview of the Three Upstream Pillars
 
-O AlpineBox combina três projetos upstream sobre o SoC **Rockchip RK3229 / RK322x (ARMv7 Cortex-A7 + Mali-400 MP2)**:
+AlpineBox fuses three upstream ecosystems onto Rockchip RK322x SoCs (ARMv7 Cortex-A7 + Mali-400 MP2 + V4L2-Request VPU):
 
-| Pilar / Upstream | O que fornece ao AlpineBox | Onde é usado no repo / imagem | URL Canônica | Verificação SHA-256 |
+| Pillar / Upstream | Role in AlpineBox | Repo / Runtime Integration | Canonical URL | Integrity Check |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Armbian (`rk322x-box`)** | Bootloader (`idbloader`/`u-boot`/`trust`), kernel `current-rockchip` (`6.18.x`), `/lib/modules`, `/lib/firmware`, `rk322x-box.dtb` (`45668 B`) e overlays `.dtbo` | [`builder/build-image.sh`](../builder/build-image.sh) (`fusion` e `armbian`) + [`builder/patch-dtb.py`](../builder/patch-dtb.py) | <https://armbian.com/boards/rk322x-box> / <https://github.com/armbian/community/releases> | Pinado em `[images.armbian]` + fallback automático via GitHub Releases API (`digest` SHA-256) |
-| **2. Nura (ex-postmarketOS) + Alpine Linux (`armv7`)** | Origem histórica do rootfs `rockchip-rk322x` (`ID=nura`, `ID_LIKE=alpine`), OpenRC, `pmbootstrap`/`pmaports` e `alpine-minirootfs` `edge` (`main`, `community`, `testing`) | [`builder/build-image.sh`](../builder/build-image.sh) + [`profiles/`](../profiles/) + temas `Nura-*` autocontidos em [`assets/desktop/`](../assets/desktop/) | <https://nura.eco/> / <https://wiki.nura.eco/wiki/Generic_RK322X_(rockchip-rk322x)> / <https://dl-cdn.alpinelinux.org/alpine> | `[alpine].minirootfs_sha256` pinado em [`sources.toml`](../sources.toml) |
-| **3. Kodi (LinuxTV) & LibreELEC RK322x (`ilmich`)** | Target opcional puro `libreelec`, regras de permissão VPU/DRM/RGA/DMA-Heap/CEC e stack **Kodi 21 Omega (GBM)** + add-ons de streaming + Widevine CDM em runtime | [`profiles/linuxtv.toml`](../profiles/linuxtv.toml), [`btv-linuxtv-setup`](../assets/usr-local-bin/btv-linuxtv-setup), [`btv-linuxtv-init`](../assets/usr-local-bin/btv-linuxtv-init), [`99-rk322x-vpu.rules`](../assets/etc/udev/99-rk322x-vpu.rules) | <https://ilmich.libreelec.tv/> / <https://mirrors.kodi.tv/addons/omega/addons.xml.gz> / <https://slyguy.uk/> | `[images.libreelec].sha256` pinado em [`sources.toml`](../sources.toml); Widevine validado por MD5 no manifesto + `dlopen` |
-| **Rockchip (`rkbin` / `rkdeveloptool`)** | Miniloader USB Maskrom (`rk322x_miniloader_at_v2.56.bin`, VID `2207` / PID `320b`) e ferramenta de gravação eMMC | `btv flash` ([`builder_cmd.rs`](../crates/btv-cli/src/builder_cmd.rs)) | <https://github.com/rockchip-linux/rkbin> / <https://github.com/rockchip-linux/rkdeveloptool> | `[rkbin].loader_sha256` pinado em [`sources.toml`](../sources.toml) |
+| **1. Armbian (`rk322x-box`)** | Bootloader (`idbloader`/`u-boot`/`trust`), `current-rockchip` Linux kernel (`6.18.x`), `/lib/modules`, `/lib/firmware`, `rk322x-box.dtb`, and overlays (`.dtbo`) | [`builder/build-image.sh`](../builder/build-image.sh) (`fusion` & `armbian`) + [`builder/patch-dtb.py`](../builder/patch-dtb.py) | <https://armbian.com/boards/rk322x-box> · <https://github.com/armbian/community/releases> | Pinned in `[images.armbian]` + automatic fallback via GitHub Releases API (`sha256:` digest) |
+| **2. Nura (ex-postmarketOS) + Alpine Linux (`armv7`)** | Historical rootfs base `rockchip-rk322x` (`ID=nura`, `ID_LIKE=alpine`), OpenRC, `pmbootstrap`/`pmaports`, and `alpine-minirootfs` `edge` (`main`, `community`, `testing`) | [`builder/build-image.sh`](../builder/build-image.sh) + [`profiles/`](../profiles/) + self-contained `Nura-*` themes in [`assets/desktop/`](../assets/desktop/) | <https://nura.eco/> · <https://wiki.nura.eco/wiki/Generic_RK322X_(rockchip-rk322x)> · <https://dl-cdn.alpinelinux.org/alpine> | `[alpine].minirootfs_sha256` pinned in [`sources.toml`](../sources.toml) |
+| **3. Kodi (LinuxTV) & LibreELEC RK322x (`ilmich`)** | Dedicated `libreelec` target image, VPU/RGA/DRM/DMA-Heap/CEC permissions, and **Kodi 21 Omega (GBM)** + streaming add-ons + runtime Widevine CDM | [`profiles/linuxtv.toml`](../profiles/linuxtv.toml), [`btv-linuxtv-setup`](../assets/usr-local-bin/btv-linuxtv-setup), [`btv-linuxtv-init`](../assets/usr-local-bin/btv-linuxtv-init), [`99-rk322x-vpu.rules`](../assets/etc/udev/99-rk322x-vpu.rules) | <https://ilmich.libreelec.tv/> · <https://mirrors.kodi.tv/addons/omega/addons.xml.gz> · <https://slyguy.uk/> | `[images.libreelec].sha256` pinned in [`sources.toml`](../sources.toml); Widevine verified via MD5 manifest + `dlopen` |
+| **Rockchip (`rkbin` / `rkdeveloptool`)** | USB Maskrom miniloader (`rk322x_miniloader_at_v2.56.bin`, VID `2207` / PID `320b`) and eMMC flashing tool | `btv flash` ([`builder_cmd.rs`](../crates/btv-cli/src/builder_cmd.rs)) | <https://github.com/rockchip-linux/rkbin> · <https://github.com/rockchip-linux/rkdeveloptool> | `[rkbin].loader_sha256` pinned in [`sources.toml`](../sources.toml) |
 
 ---
 
 ## 1. Armbian (`rk322x-box` / CSC `jock` / Paolo Sabatino)
 
-- **Papel no build (`--target fusion` e `--target armbian`):**
-  - No target `fusion`, o [`builder/build-image.sh`](../builder/build-image.sh) descompacta a imagem base Armbian, preserva `/boot`, `/lib/modules`, `/lib/firmware`, o bootloader RK322x gravado nos setores iniciais e extrai `rk322x-box.dtb` + `.dtbo`.
-  - Em seguida aplica `rk322x-emmc.dtbo` + `rk322x-led-conf*.dtbo` (se presentes) e executa [`builder/patch-dtb.py`](../builder/patch-dtb.py), habilitando GPU Mali-400, HDMI, IR e MMC e silenciando LEDs no boot (`default-state = "off"`).
-  - O kernel de produção observado na BTV E9 usa a linha `current-rockchip` (`6.18.x`).
-- **Política rolling de tags `trunk.*` e resolução automática:**
-  - O repositório [`armbian/community`](https://github.com/armbian/community/releases) remove tags `trunk.*` antigas periodicamente (por exemplo, `26.11.0-trunk.83` já retorna `404`), e algumas tags mais novas (como `26.11.0-trunk.147`) são publicadas sem builds `rk322x`.
-  - A versão ativa atualmente pinada em [`sources.toml`](../sources.toml) é **`Armbian_community_26.11.0-trunk.137_Rk322x-box_trixie_current_6.18.64_minimal.img.xz`**.
-  - Se a URL pinada retornar erro (ex.: 404 após rotação de releases), `resolve_image_source()` em [`builder_cmd.rs`](../crates/btv-cli/src/builder_cmd.rs) e `btv sources check` consultam automaticamente `releases_api_url` (`https://api.github.com/repos/armbian/community/releases?per_page=10`), varrem os releases até achar o primeiro asset que casa com `asset_contains` (`["Rk322x-box", "trixie_current", "_minimal.img.xz"]`) e validam o download contra o campo `digest` (`sha256:...`) retornado pela própria API do GitHub.
-- **Código-fonte & Utilitário SD (Multitool):**
-  - Scripts/patches Armbian RK322x: <https://github.com/paolosabatino/armbian-build>.
-  - **Multitool (`images.multitool`)**: utilitário SD opcional criado pelo mantenedor `jock` para backup da NAND/eMMC original Android e flash inicial via cartão SD. Como `users.armbian.com` apresenta mismatch de certificado TLS em clientes estritos, `sources.toml` aponta `[images.multitool].page_url` para o tópico oficial de suporte no fórum Armbian: <https://forum.armbian.com/topic/12656-csc-armbian-for-rk322x-tv-boxes/>.
+- **Role in image builds (`--target fusion` and `--target armbian`):**
+  - Unpacks the base Armbian image, preserves `/boot`, `/lib/modules`, `/lib/firmware`, the raw eMMC bootloader sectors, and extracts `rk322x-box.dtb` + `.dtbo`.
+  - Applies `rk322x-emmc.dtbo` + board LED overlay when present and runs [`builder/patch-dtb.py`](../builder/patch-dtb.py) to enable Mali-400 GPU, HDMI, IR, MMC, SARADC, and silence kernel boot LEDs (`default-state = "off"` + `cma=128M`).
+  - Optionally patches U-Boot FIT `fdt-1` (`--uboot-fdt`) so EPHY `phy-pins` stay pulled down until Linux claims `gpio-leds`.
+- **Rolling `trunk.*` tags & automatic resolution:**
+  - [`armbian/community`](https://github.com/armbian/community/releases) periodically prunes old `trunk.*` tags, and some releases lack `rk322x` assets.
+  - Current pinned release in [`sources.toml`](../sources.toml): **`Armbian_community_26.11.0-trunk.137_Rk322x-box_trixie_current_6.18.64_minimal.img.xz`**.
+  - When a pinned URL returns HTTP 404, `resolve_image_source()` in [`builder_cmd.rs`](../crates/btv-cli/src/builder_cmd.rs) queries `releases_api_url` (`https://api.github.com/repos/armbian/community/releases?per_page=10`), finds the first asset matching `asset_contains` (`["Rk322x-box", "trixie_current", "_minimal.img.xz"]`), and verifies its GitHub `sha256:` digest.
+- **Source & SD Multitool utility:**
+  - Armbian RK322x build framework: <https://github.com/paolosabatino/armbian-build>.
+  - **Multitool (`images.multitool`)**: optional SD recovery/flash helper by `jock` referenced via the Armbian forum thread (<https://forum.armbian.com/topic/12656-csc-armbian-for-rk322x-tv-boxes/>).
 
 ---
 
 ## 2. Nura (ex-postmarketOS `rockchip-rk322x`) & Alpine Linux
 
-- **Contexto do rebrand (`postmarketOS` → `Nura`):**
-  - O projeto anteriormente conhecido como *postmarketOS* passou a adotar o nome **Nura** (<https://nura.eco/>). Na Box em operação, `/etc/os-release` identifica `ID="nura"`, `ID_LIKE="alpine"` e `HOME_URL="https://nura.eco/"`.
-  - Os antigos endereços `gitlab.postmarketos.org/postmarketOS/{pmbootstrap,pmaports}` e `mirror.postmarketos.org` redirecionam atualmente para `gitlab.nura.eco/nura/{pmbootstrap,pmaports}` e `mirror.nura.eco/postmarketos/main`.
-  - Página de hardware wiki canônica: <https://wiki.nura.eco/wiki/Generic_RK322X_(rockchip-rk322x)>.
-- **Dois caminhos suportados pelo `builder/build-image.sh` (target `fusion`):**
-  1. **Caminho A — Bootstrap autônomo (padrão para forks / CI):** quando não há chroot local do `pmbootstrap`, o script baixa `alpine-minirootfs-3.24.4-armv7.tar.gz` direto do espelho oficial Alpine (<https://dl-cdn.alpinelinux.org/alpine>), valida o SHA-256 configurado em `[alpine].minirootfs_sha256`, habilita os repositórios `edge/{main,community,testing}` e instala todos os pacotes SSOT em chroot via `qemu-arm-static` + `apk`.
-  2. **Caminho B — Chroot / imagem `pmbootstrap` local (opcional avançado):** caso existam `~/pmb_work/chroot_rootfs_rockchip-rk322x` ou `~/pmb_export/rockchip-rk322x.img` montados localmente para o target `rockchip-rk322x`, o builder aproveita essa árvore antes de recorrer ao `minirootfs`.
-- **Branding `Nura-*` no Desktop E16:**
-  - Os ícones SVG (`assets/desktop/icons/nura_*.svg`), atalhos `.desktop` (`assets/desktop/desktop-entries/`), esquema de perfil Firefox (`nura.default`) e variações de tema (`Nura-CyberDark`, `Nura-Nordic-Blue`, `Nura-MacOS-Glass` em `btv-theme-switcher`) são **100% autocontidos** neste repositório, sem dependência de pacotes externos para renderização visual.
+- **Rebrand context (`postmarketOS` → `Nura`):**
+  - Upstream rebranded from *postmarketOS* to **Nura** (<https://nura.eco/>). On box, `/etc/os-release` reports `ID="nura"`, `ID_LIKE="alpine"`.
+  - Legacy `gitlab.postmarketos.org/postmarketOS/{pmbootstrap,pmaports}` now point to `gitlab.nura.eco/nura/{pmbootstrap,pmaports}` and `mirror.nura.eco/postmarketos/main`.
+  - Canonical device wiki: <https://wiki.nura.eco/wiki/Generic_RK322X_(rockchip-rk322x)>.
+- **Two supported rootfs paths in `builder/build-image.sh` (`--target fusion`):**
+  1. **Path A — Autonomous bootstrap (CI / fork default):** fetches `alpine-minirootfs-3.24.4-armv7.tar.gz` from `dl-cdn.alpinelinux.org/alpine`, verifies `[alpine].minirootfs_sha256`, enables `edge/{main,community,testing}`, and installs SSOT packages via `qemu-arm-static` + `apk`.
+  2. **Path B — Local `pmbootstrap` chroot/image (optional):** reuses `~/pmb_work/chroot_rootfs_rockchip-rk322x` or `~/pmb_export/rockchip-rk322x.img` when present.
+- **Self-contained `Nura-*` desktop branding:**
+  - SVG icons (`assets/desktop/icons/`), `.desktop` launchers (`assets/desktop/desktop-entries/`), Firefox policy/profile (`nura.default`), and theme variants (`Nura-CyberDark`, `Nura-Nordic-Blue`, `Nura-MacOS-Glass`) live completely inside [`assets/desktop/`](../assets/desktop/).
 
 ---
 
 ## 3. Kodi (LinuxTV) & LibreELEC RK322x (`ilmich`)
 
-- **Target `libreelec` & Referência de Hardware VPU/DRM:**
-  - Builds LibreELEC para RK322x mantidos por `ilmich`:
-    - Índice principal: <https://ilmich.libreelec.tv/>
-    - Série ativa configurada (`libreelec-12`, Kodi 21 Omega): `LibreELEC-RK322X.arm-12.2-nightly-20260311-1b9970a-rk322x.img.gz` (SHA-256 `6d0a24f734387f409cfc0c5df44193f2af791a8bf740d4f978bd6e29602f2d29`).
-    - Referência legada (`libreelec-11`, citada originalmente em `legacy/btv.sh`): `LibreELEC-RK322X.arm-11.0-nightly-20240218-d7324fb-rk322x.img.gz` (SHA-256 `f8c383c16bb5a28ca634b1b106c0e23fb18d94f1509f1bbc088c14d34f6ade87`).
-    - Código-fonte LibreELEC RK322x: <https://github.com/ilmich/LibreELEC.tv>.
-  - As permissões diretas de aceleração de vídeo/hardware VPU (`rkvdec`/`hantro`/`mpp_service`), RGA (`rga`), DRM GBM, `dma_heap` e `cec` em [`assets/etc/udev/99-rk322x-vpu.rules`](../assets/etc/udev/99-rk322x-vpu.rules) e [`assets/desktop/mpv.conf`](../assets/desktop/mpv.conf) derivam diretamente desse paradigma no RK3229.
-- **Modo LinuxTV (Kodi GBM sobre Alpine/Nura + Hardware VPU `v4l2-request`):**
-  - Pacotes (`kodi-gbm`, `mesa-gbm`, `kodi-inputstream-*`, `libcec`, dependências Python): declarados em [`profiles/linuxtv.toml`](../profiles/linuxtv.toml).
-  - Inicialização & compatibilidade musl/glibc/VPU: [`btv-start-linuxtv`](../assets/usr-local-bin/btv-start-linuxtv) limpa `DISPLAY`/`LIBGL_ALWAYS_SOFTWARE`/`KODI_HOME`, carrega `cpufreq-dt` (`1,2 GHz` `ondemand`) e ajusta a Mali-400 GPU (`500 MHz` `performance`), isola `LD_PRELOAD=/usr/local/lib/libbtv-wvcompat.so` (shim C `fcntl64`) e `LD_LIBRARY_PATH=/usr/local/lib/btv-ffmpeg-v4l2request` (FFmpeg `6.0.1` recompilado com os patches `v4l2-request` e `v4l2-drmprime` do LibreELEC-12.2 para `rkvdec`/`hantro_vpu` + VOP `Direct to Plane`), executa `btv-linuxtv-init` e restaura o ambiente limpo ao voltar para o Desktop E16.
-  - **Build reproduzível da VPU (`build-ffmpeg-v4l2request.sh`)**: [`builder/build-ffmpeg-v4l2request.sh`](../builder/build-ffmpeg-v4l2request.sh) baixa `ffmpeg-6.0.1.tar.xz` (SHA-256 `9b16b8731d78e596b4be0d720428ca42df642bb2d78342881ff7f5bc29fc9623`) e os 3 patches pinados de `LibreELEC/LibreELEC.tv` (`libreelec-12.2`: `ffmpeg-001-libreelec.patch`, `ffmpeg-001-v4l2-request.patch`, `ffmpeg-001-v4l2-drmprime.patch`), valida todos os símbolos ABI contra `/usr/bin/kodi-gbm` e instala as bibliotecas isoladas em `/usr/local/lib/btv-ffmpeg-v4l2request`.
-  - **Separação de targets em [`builder/build-image.sh`](../builder/build-image.sh)**:
-    - `--target desktop`: AlpineBox Desktop puro (E16 + Firefox + Web Hub), filtrando pacotes Kodi/LinuxTV e sem entrada `LinuxTV_Kodi` no `extlinux.conf`.
-    - `--target libreelec`: LibreELEC RK322x dedicado (`[images.libreelec]`) com DTB BTV, keymap IR `btv_e9.toml` e controlador de LEDs.
-    - `--target fusion`: imagem unificada Dual-Mode (Desktop E16 + LinuxTV Kodi GBM alternáveis em ~3s sem reboot ou via menu `extlinux`).
-  - **Provisão de Widevine ARMv7 e Add-ons via SSOT**: todas as URLs de Widevine (`widevine_modules_url`, `widevine_base_url`) e os 4 repositórios (`kodi_omega`, `slyguy`, `castagnait`, `sandmann79`) ficam declarados em `[kodi]` dentro de [`sources.toml`](../sources.toml), são renderizados em `/etc/btv/sources.json` pelo `btv render` / `btv deploy` / `btv build` e consumidos dinamicamente em runtime por `load_kodi_sources()` dentro de [`btv-linuxtv-setup`](../assets/usr-local-bin/btv-linuxtv-setup).
+- **Target `libreelec` & VPU/DRM hardware permissions:**
+  - Builds maintained by `ilmich`:
+    - Index: <https://ilmich.libreelec.tv/>
+    - Pinned series (`libreelec-12`, Kodi 21 Omega): `LibreELEC-RK322X.arm-12.2-nightly-20260311-1b9970a-rk322x.img.gz` (SHA-256 `6d0a24f734387f409cfc0c5df44193f2af791a8bf740d4f978bd6e29602f2d29`).
+    - Source tree: <https://github.com/ilmich/LibreELEC.tv>.
+  - udev VPU/RGA/DRM/DMA-Heap/CEC permissions live in [`assets/etc/udev/99-rk322x-vpu.rules`](../assets/etc/udev/99-rk322x-vpu.rules) and [`assets/desktop/mpv.conf`](../assets/desktop/mpv.conf).
+- **LinuxTV runtime (`Kodi 21 Omega GBM` + `v4l2-request` VPU):**
+  - Packages declared in [`profiles/linuxtv.toml`](../profiles/linuxtv.toml).
+  - [`btv-start-linuxtv`](../assets/usr-local-bin/btv-start-linuxtv) reads SSOT parameters from `/etc/btv/runtime.env`, applies CPU governor (`BTV_CPU_GOVERNOR`, default `schedutil` with `ondemand` fallback), Mali-400 GPU `simple_ondemand` with fast `BTV_GPU_POLLING_MS=50` scaling up to `500 MHz`, isolates `LD_PRELOAD=/usr/local/lib/libbtv-wvcompat.so` (`fcntl64` shim) and `LD_LIBRARY_PATH=/usr/local/lib/btv-ffmpeg-v4l2request` (`FFmpeg 6.0.1` built with LibreELEC-12.2 `v4l2-request`/`v4l2-drmprime` patches for `rkvdec`/`hantro`/`rockchip-rga` + CPU fallback), launches with `ionice -c 2 -n 0 nice -n -5`, runs `btv-linuxtv-init` (localized `skin.alpinebox` rev 6 in `en_gb`/`pt_br`/`es_es`, 40 MB cache, EDID-aware `1080p60` TV vs `720p60` BMD HDMI ceiling, 48 kHz ALSA HDMI), and restores desktop settings cleanly on exit.
+- **Reproducible VPU FFmpeg build (`build-ffmpeg-v4l2request.sh`):**
+  - Downloads `ffmpeg-6.0.1.tar.xz` (SHA-256 `9b16b8731d78e596b4be0d720428ca42df642bb2d78342881ff7f5bc29fc9623`) and the 3 pinned `LibreELEC-12.2` patches, checks ABI symbols against `/usr/bin/kodi-gbm`, and installs into `/usr/local/lib/btv-ffmpeg-v4l2request`.
+- **Target split in [`builder/build-image.sh`](../builder/build-image.sh):**
+  - `--target desktop`: Lightweight E16 + Hub image without Kodi/LinuxTV.
+  - `--target libreelec`: Dedicated LibreELEC RK322x image with AlpineBox DTB, IR keymap, and LED controller.
+  - `--target fusion`: Dual-Mode image switching between Desktop E16 and LinuxTV Kodi GBM in ~3 seconds or via `extlinux.conf`.
+- **Runtime Widevine ARMv7 & add-on repositories via SSOT:**
+  - `[kodi]` in [`sources.toml`](../sources.toml) lists `widevine_modules_url`, `widevine_base_url`, and all 4 repositories (`kodi_omega`, `slyguy`, `castagnait`, `sandmann79`), consumed at runtime via `/etc/btv/sources.json` by `load_kodi_sources()` in [`btv-linuxtv-setup`](../assets/usr-local-bin/btv-linuxtv-setup).
 
 ---
 
-## 4. Guia Rápido para Quem Faz Fork (`Fork Checklist`)
+## 4. Quick Fork Checklist
 
-1. **Validar SSOT e conferir o catálogo completo de fontes:**
+1. **Validate SSOT & inspect upstream catalog:**
    ```sh
    cargo run --release -p btv-cli -- --config btv.example.toml validate
    cargo run --release -p btv-cli -- --config btv.example.toml sources list
    cargo run --release -p btv-cli -- --config btv.example.toml sources check
    ```
-2. **Gerar sua configuração local (`btv.toml`, ignorada no Git):**
+2. **Create local config (`btv.toml`, git-ignored):**
    ```sh
    cargo run --release -p btv-cli -- init
    ```
-3. **Pré-baixar artefatos com validação SHA-256 para `.btv/cache/` (opcional antes do build/flash):**
+3. **Pre-fetch & verify artifacts in `.btv/cache/`:**
    ```sh
-   cargo run --release -p btv-cli -- sources fetch --target rkbin
    cargo run --release -p btv-cli -- sources fetch --target all
    ```
-4. **Montar imagem completa do zero (`fusion` ou `libreelec`) e gravar via Maskrom:**
+4. **Build image from scratch and flash directly to eMMC:**
    ```sh
    cargo run --release -p btv-cli -- build --target fusion --compress
    cargo run --release -p btv-cli -- flash
    ```
-   *(Para builds totalmente offline ou kernels/imagens customizadas, informe `--base-image <caminho/para/imagem.img.xz>`.)*
-5. **Atualizar uma Box já em rede via OTA determinístico:**
+5. **Deploy OTA updates over Ethernet/Wi-Fi:**
    ```sh
    cargo run --release -p btv-cli -- discover
-   cargo run --release -p btv-cli -- deploy --host <IP_DA_BOX>
+   cargo run --release -p btv-cli -- deploy --host <BOX_IP>
    ```
 
-**O que vai no Git vs. o que fica fora (baixado/gerado):**
-- **Versionado no Git**: código Rust (`crates/`), manifesto SSOT (`boards/`, `profiles/`, `btv.example.toml`, `sources.toml`), schemas JSON (`schemas/`), assets reais (`assets/`), scripts/patchers de imagem (`builder/`), testes (`tests/`) e docs (`docs/`).
-- **Não versionado (`.gitignore`: `.btv/`, `target/`, `btv.toml`)**: imagens baixadas e validadas em `.btv/cache/`, imagens geradas em `.btv/out/`, arquivos temporários em `.btv/stage/` e binários runtime baixados na Box (como `libwidevinecdm.so` e add-ons em `/home/<user>/.kodi/`).
+**Tracked in Git vs. Local Cache:**
+- **Tracked in Git:** Rust workspace (`crates/`), SSOT manifests (`boards/`, `profiles/`, `btv.example.toml`, `sources.toml`), exported JSON schemas (`schemas/`), assets (`assets/`), builders (`builder/`), tests (`tests/`), and documentation (`docs/`).
+- **Git-ignored (`.btv/`, `target/`, `btv.toml`):** downloaded images/loaders (`.btv/cache/`), built images (`.btv/out/`), staging bundles (`.btv/stage/`), eMMC backups (`.btv/backups/`), and runtime CDM/add-ons (`libwidevinecdm.so` under `/home/<user>/.kodi/`).
 
 ---
 
-## 5. Créditos, Atribuições & Licenças Upstream
+## 5. Credits, Attribution & Upstream Licenses
 
-| Componente / Projeto | Contribuição / Escopo | Licença Upstream (referência) | Link Oficial |
+| Component / Project | Scope | Upstream License | Link |
 | :--- | :--- | :--- | :--- |
-| **AlpineBox (este repo)** | Orquestrador SSOT Rust, CLI, Web Hub, IR/LED daemons, patches DTB/LinuxTV | MIT ([`LICENSE`](../LICENSE)) | <https://github.com/orgchrono/AlpineBox> |
-| **Armbian & `rk322x-box` (`jock`, `paolosabatino`)** | Suporte U-Boot/kernel/overlays para placas Rockchip RK322x e imagens base `trixie_current` | GPLv2 (scripts/kernel) | <https://armbian.com/boards/rk322x-box> · <https://github.com/paolosabatino/armbian-build> |
-| **Nura (ex-postmarketOS)** | Base histórica do port `rockchip-rk322x`, ferramentas `pmbootstrap`/`pmaports` | GPLv3 | <https://nura.eco/> · <https://gitlab.nura.eco/nura/pmaports> |
-| **Alpine Linux** | Distribuição leve `armv7` + gerenciador `apk` usados no rootfs de runtime | MIT / GPL (por pacote) | <https://alpinelinux.org/> |
-| **LibreELEC RK322x (`ilmich`)** | Builds LibreELEC para RK322x e referência de permissões VPU/RGA/DRM/DMA-Heap | GPLv2 | <https://ilmich.libreelec.tv/> · <https://github.com/ilmich/LibreELEC.tv> |
-| **Kodi (`xbmc`)** | Media center Open Source usado na sessão LinuxTV (`kodi-gbm`) | GPLv2+ | <https://kodi.tv/> |
-| **SlyGuy / CastagnaIT / Sandmann79** | Add-ons e repositórios Kodi de terceiros para streaming (instalados em runtime pelo usuário) | Variadas (repositórios públicos Kodi) | <https://slyguy.uk/> · <https://github.com/CastagnaIT/plugin.video.netflix> · <https://github.com/Sandmann79/xbmc> |
-| **Rockchip (`rkbin` / `rkdeveloptool`)** | Miniloader DDR/Trust/USB Maskrom e utilitário de flash USB | Rockchip proprietary blobs (`rkbin`) / GPLv2 (`rkdeveloptool`) | <https://github.com/rockchip-linux/rkbin> · <https://github.com/rockchip-linux/rkdeveloptool> |
+| **AlpineBox** | Rust SSOT CLI, Web Hub, IR/LED daemons, DTB/U-Boot FIT patchers, LinuxTV skin/VPU | MIT ([`LICENSE`](../LICENSE)) | <https://github.com/orgchrono/AlpineBox> |
+| **Armbian & `rk322x-box` (`jock`, `paolosabatino`)** | U-Boot/kernel/overlays for Rockchip RK322x and `trixie_current` base images | GPLv2 | <https://armbian.com/boards/rk322x-box> · <https://github.com/paolosabatino/armbian-build> |
+| **Nura (ex-postmarketOS)** | Historical `rockchip-rk322x` OpenRC rootfs port (`pmbootstrap`/`pmaports`) | GPLv3 | <https://nura.eco/> · <https://gitlab.nura.eco/nura/pmaports> |
+| **Alpine Linux** | Lightweight `armv7` rootfs & `apk` package base | MIT / GPL (per package) | <https://alpinelinux.org/> |
+| **LibreELEC RK322x (`ilmich`)** | RK322x LibreELEC images and VPU/RGA/DRM/DMA-Heap reference rules | GPLv2 | <https://ilmich.libreelec.tv/> · <https://github.com/ilmich/LibreELEC.tv> |
+| **Kodi (`xbmc`)** | Open-source 10-foot media center (`kodi-gbm`) | GPLv2+ | <https://kodi.tv/> |
+| **SlyGuy / CastagnaIT / Sandmann79** | Third-party streaming add-ons & repos (user-installed at runtime) | Various | <https://slyguy.uk/> · <https://github.com/CastagnaIT/plugin.video.netflix> · <https://github.com/Sandmann79/xbmc> |
+| **Rockchip (`rkbin` / `rkdeveloptool`)** | DDR/Trust/Maskrom miniloaders & USB eMMC flashing tool | Proprietary blobs (`rkbin`) / GPLv2 (`rkdeveloptool`) | <https://github.com/rockchip-linux/rkbin> · <https://github.com/rockchip-linux/rkdeveloptool> |
 
 > [!IMPORTANT]
-> **`libwidevinecdm.so` (Google Widevine CDM):** arquivo binário proprietário de terceiros. Este repositório **nunca** inclui nem redistribui `libwidevinecdm.so`; quando habilitado pelo usuário na Box (`btv-linuxtv-setup`), ele é baixado em tempo de execução diretamente do manifesto upstream na própria máquina do usuário.
+> **`libwidevinecdm.so` (Google Widevine CDM):** third-party proprietary binary. This repository **never** bundles or redistributes `libwidevinecdm.so`; when enabled by the user via `btv-linuxtv-setup`, it is fetched at runtime on the user's own device directly from upstream.

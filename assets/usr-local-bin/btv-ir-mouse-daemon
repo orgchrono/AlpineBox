@@ -118,6 +118,7 @@ def load_runtime_env():
         "BTV_SARADC_THRESHOLD": "120",
         "BTV_MASKROM_HOLD_SEC": "5",
         "BTV_ALLOW_DESTRUCTIVE_MASKROM": "0",
+        "BTV_IR_KEYMAP": "/etc/rc_keymaps/btv_e9.toml",
         "BTV_POWER_SCANCODES": "0x140,0x145,0x40,0x00ff40,0xfe0140,0xfb0408,0x40404d",
         "BTV_MODE_TOGGLE_SCANCODES": "",
         "BTV_IR_POWER_ACTION": "standby_3tap_poweroff",
@@ -151,6 +152,7 @@ try:
     TRIPLE_TAP_WINDOW_SEC = max(0.5, min(10.0, int(CFG.get("BTV_POWER_TRIPLE_TAP_WINDOW_MS", "2500")) / 1000.0))
 except ValueError:
     TRIPLE_TAP_WINDOW_SEC = 2.5
+IR_KEYMAP_PATH = CFG.get("BTV_IR_KEYMAP", "/etc/rc_keymaps/btv_e9.toml") or "/etc/rc_keymaps/btv_e9.toml"
 POWER_STATE_FILE = "/run/btv_power_state"
 SESSION_MODE_FILE = "/run/btv-session-mode"
 POWER_SCANCODES = set()
@@ -188,13 +190,14 @@ power_tap_count = 0
 STEP = 18
 
 
-def parse_rc_keymap_toml(keymap_path="/etc/rc_keymaps/btv_e9.toml"):
-    """Extrai pares (scancode_int, keycode_int) de um arquivo rc_keymaps TOML."""
-    if not os.path.exists(keymap_path):
+def parse_rc_keymap_toml(keymap_path=None):
+    """Extracts (scancode_int, keycode_int) pairs from an rc_keymaps TOML file."""
+    path = keymap_path or IR_KEYMAP_PATH
+    if not os.path.exists(path):
         return []
     entries = []
     in_scancodes = False
-    with open(keymap_path, "r", encoding="utf-8", errors="ignore") as fh:
+    with open(path, "r", encoding="utf-8", errors="ignore") as fh:
         for raw in fh:
             line = raw.split("#", 1)[0].strip()
             if not line:
@@ -240,11 +243,11 @@ def find_rc_event_devices():
     return devs
 
 
-def load_ir_keymap(keymap_path="/etc/rc_keymaps/btv_e9.toml", devices=None):
-    """Carrega scancodes no kernel via ioctl EVIOCSKEYCODE_V2 sem depender de ir-keytable."""
+def load_ir_keymap(keymap_path=None, devices=None):
+    """Loads kernel scancodes via EVIOCSKEYCODE_V2 ioctl without requiring ir-keytable."""
     if fcntl is None:
         return {}
-    entries = parse_rc_keymap_toml(keymap_path)
+    entries = parse_rc_keymap_toml(keymap_path or IR_KEYMAP_PATH)
     if not entries:
         return {}
     targets = find_rc_event_devices() if devices is None else list(devices)
@@ -671,7 +674,7 @@ def main():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Daemon IR e mouse X11 BTV E9")
-    parser.add_argument("--load-keymap", nargs="?", const="/etc/rc_keymaps/btv_e9.toml", help="Carrega rc_keymap via EVIOCSKEYCODE_V2 e sai")
+    parser.add_argument("--load-keymap", nargs="?", const=IR_KEYMAP_PATH, help="Loads rc_keymap via EVIOCSKEYCODE_V2 and exits")
     parser.add_argument("--capture", type=float, nargs="?", const=25.0, help="Captura scancodes IR ao vivo em segundos")
     args = parser.parse_args()
     if args.load_keymap:

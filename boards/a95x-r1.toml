@@ -25,6 +25,24 @@ xorg_driver = "fbdev"
 uart_earlycon = "uart8250,mmio32,0x11030000"
 uart_console = "ttyS2,115200n8"
 
+[audio]
+alsa_hdmi_device = "ALSA:default|Default (HDMI 100c0000.i2s0-i2s-hifi i2s-hifi-0)"
+sample_rate = 48000
+channels = 2
+
+[display]
+kodi_hdmi_profile = "auto"
+legacy_capture_max_pclk_khz = 75000
+boot_timeout_ds = 10
+
+[performance]
+cpu_governor = "schedutil"
+gpu_governor = "simple_ondemand"
+gpu_polling_ms = 50
+thermal_warn_high_c = 88
+thermal_warn_clear_c = 82
+kodi_cache_mb = 40
+
 [wifi]
 chip = "generic-sdio"
 blacklist_modules = ["uio", "uio_pdrv_genirq"]

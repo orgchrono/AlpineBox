@@ -1,5 +1,5 @@
 # ==============================================================================
-# AlpineBox — Configuração do Usuário (copie para btv.toml para customizar)
+# AlpineBox — User Configuration (copy to btv.toml to customize)
 # ==============================================================================
 
 board = "btv-e9-xt-mx5"
@@ -10,37 +10,37 @@ hostname = "box"
 mdns_hostname = "box.local"
 user = "box"
 ssh_port = 22
-# Recomendado: configure ssh_pubkey_path (ex: "~/.ssh/id_ed25519.pub") e deixe ssh_password vazio ou altere na Box.
+# Recommended: configure ssh_pubkey_path (e.g. "~/.ssh/id_ed25519.pub") and clear or change ssh_password on the Box.
 ssh_password = "1"
 ssh_pubkey_path = ""
 usb_gadget_ip = "172.16.42.1"
 
 [leds]
-# Presets prontos de comportamento semantico (veja boards/presets/led-behaviors.toml):
-#   "standard"   -> Power verde/lime/laranja + standby red_weak; Net cabo (verde) / Wi-Fi (lime) com blink TX/RX
-#   "cinema"     -> Sala/TV: remove blink TX/RX mantendo cores estaticas e standby red_weak
-#   "stealth"    -> Quarto: apaga Power (online e standby) e Net normal; acende apenas em busy/warning/erro/shutdown
-#   "night_dim"  -> Noturno suave: sem blink (use intensity_pct = 35 para reduzir brilho global)
-#   "diagnostic" -> Diagnostico: destaca busy/warning/net_degraded/net_down com blink
+# Semantic behavior presets (see boards/presets/led-behaviors.toml):
+#   "standard"   -> Balanced Power green/lime/orange + red_weak standby; Net green Ethernet / lime Wi-Fi with TX/RX blink
+#   "cinema"     -> Living room / TV: disables TX/RX blinking while keeping solid status colors and red_weak standby
+#   "stealth"    -> Bedroom: turns off Power (online & standby) and Net in normal use; lights up only on busy/warning/error/shutdown
+#   "night_dim"  -> Soft night mode: no blinking (sets intensity_pct = 35 with readable red_weak standby)
+#   "diagnostic" -> Diagnostic: highlights busy, warning, net_degraded, and net_down with blink
 preset = "standard"
-# Modo manual de fallback / legado (quando daemon roda sem [[led_states]]):
+# Legacy fallback mode when daemon runs without [[led_states]]:
 # power_mode: "green_pure" | "light_green_mix" | "lime" | "orange" | "red_weak" | "red_strong" | "breathe" | "red_standby" | "off"
 power_mode = "green_pure"
 # net_mode: "activity" | "activity_orange" | "solid_green" | "solid_lime" | "solid_orange" | "solid_red_weak" | "solid_red_strong" | "solid_red" | "off"
 net_mode = "activity"
-# Dimmer perceptual global em operacao normal (5..=100%)
+# Global perceptual dimmer in normal operation (5..=100%)
 intensity_pct = 100
-# Dimmer especifico durante standby (5..=100%). Quando definido, substitui intensity_pct em standby.
+# Dedicated standby dimmer (5..=100%). Overrides intensity_pct during standby when set.
 # standby_intensity_pct = 80
-# Efeito visual animado em wake/online: "solid" | "breathe" | "heartbeat" | "dual_wave" | "warm_shift" | "candle"
+# Animated LED effect in wake/online: "solid" | "breathe" | "heartbeat" | "dual_wave" | "warm_shift" | "candle"
 effect = "solid"
-# Velocidade da animacao: "slow" | "normal" | "fast"
+# Animation speed: "slow" | "normal" | "fast"
 effect_speed = "normal"
 
-# Sobrescritas manuais por papel semantico (opcional; tem prioridade sobre `preset`):
-# Estados disponiveis em btv-e9-xt-mx5:
-#   Power -> green | lime | orange | red_weak | red_strong | power_off | off (+ prefixo "blink:")
-#   Net   -> net_green | net_lime | net_orange | net_red_strong | net_off (+ prefixo "blink:")
+# Optional per-role semantic overrides (takes precedence over `preset`):
+# Available states on btv-e9-xt-mx5:
+#   Power -> green | lime | orange | red_weak | red_strong | power_off | off (+ "blink:" prefix)
+#   Net   -> net_green | net_lime | net_orange | net_red_strong | net_off (+ "blink:" prefix)
 [leds.semantics]
 # online = "green"
 # busy = "lime"
@@ -57,30 +57,31 @@ effect_speed = "normal"
 # net_off = "net_off"
 
 [power]
-# Comportamento ao pressionar Power no controle remoto IR:
-#   "standby_3tap_poweroff" -> 1 toque alterna Wake <-> Standby; 3 toques rapidos desliga (/sbin/poweroff)
-#   "standby_toggle"        -> Sempre alterna entre Wake e Standby (sem desligar por 3 toques)
-#   "poweroff"              -> 1 toque desliga imediatamente (/sbin/poweroff)
+# IR remote Power button behavior:
+#   "standby_3tap_poweroff" -> 1 tap toggles Wake <-> Standby; 3 rapid taps power off (/sbin/poweroff)
+#   "standby_toggle"        -> Always toggles Wake <-> Standby (never powers off via 3 taps)
+#   "poweroff"              -> 1 tap powers off immediately (/sbin/poweroff)
 button_action = "standby_3tap_poweroff"
-# Janela entre toques do Power para acionar desligamento em 3 toques (500..=10000 ms)
+# Multi-tap window in ms for 3-tap shutdown confirmation (500..=10000 ms)
 triple_tap_window_ms = 2500
 
 [desktop]
-# Opções theme: "Nura-CyberDark" | "Nura-Nordic-Blue" | "Nura-MacOS-Glass" | "winter"
+# Theme choices: "Nura-CyberDark" | "Nura-Nordic-Blue" | "Nura-MacOS-Glass" | "winter"
 theme = "Nura-CyberDark"
-# Preferência principal de navegador (com fallback automático para netsurf-gtk3 / dillo)
+# Preferred web browser (falls back automatically to netsurf-gtk3 / dillo)
 browser = "firefox-esr"
-# "fbdev" (compatível) ou "modesetting" (KMS + lima experimental)
+# "fbdev" (broad compatibility) or "modesetting" (experimental KMS + lima)
 xorg_driver = "fbdev"
-# Saída ALSA padrão: "hdmi" (CARD=HDMI) | "analog" | "spdif"
+# Default ALSA output: "hdmi" (CARD=HDMI) | "analog" | "spdif"
 audio_output = "hdmi"
 web_hub_port = 8080
-keymap_console = "br-abnt2"
-keymap_x11 = "br"
-locale = "pt_BR.UTF-8"
+# Keyboard & localization options: e.g. "us" / "en_US.UTF-8", "br-abnt2" / "br" / "pt_BR.UTF-8", "es" / "es_ES.UTF-8"
+keymap_console = "us"
+keymap_x11 = "us"
+locale = "en_US.UTF-8"
 
 [memory]
-# Deixe comentado ou ajuste dentro de 75% da RAM da placa
+# Keep within 75% of physical board RAM
 zram_mb = 384
 zram_algo = "lz4"
 swappiness = 35

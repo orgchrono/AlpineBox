@@ -14,9 +14,9 @@
       "default": {
         "audio_output": "hdmi",
         "browser": "firefox-esr",
-        "keymap_console": "br-abnt2",
-        "keymap_x11": "br",
-        "locale": "pt_BR.UTF-8",
+        "keymap_console": "us",
+        "keymap_x11": "us",
+        "locale": "en_US.UTF-8",
         "theme": "Nura-CyberDark",
         "web_hub_port": 8080,
         "xorg_driver": null
@@ -102,15 +102,15 @@
           "type": "string"
         },
         "keymap_console": {
-          "default": "br-abnt2",
+          "default": "us",
           "type": "string"
         },
         "keymap_x11": {
-          "default": "br",
+          "default": "us",
           "type": "string"
         },
         "locale": {
-          "default": "pt_BR.UTF-8",
+          "default": "en_US.UTF-8",
           "type": "string"
         },
         "theme": {
@@ -303,7 +303,7 @@
       "type": "object",
       "properties": {
         "effect": {
-          "description": "Efeito visual animado em wake/online (solid, breathe, heartbeat, dual_wave, warm_shift, candle).",
+          "description": "Animated visual effect in wake/online (solid, breathe, heartbeat, dual_wave, warm_shift, candle).",
           "default": "solid",
           "allOf": [
             {
@@ -312,7 +312,7 @@
           ]
         },
         "effect_speed": {
-          "description": "Velocidade dos efeitos visuais animados (slow, normal, fast).",
+          "description": "Animation speed (slow, normal, fast).",
           "default": "normal",
           "allOf": [
             {
@@ -321,7 +321,7 @@
           ]
         },
         "intensity_pct": {
-          "description": "Dimmer global em regime normal (5..=100%).",
+          "description": "Global perceptual dimmer during normal operation (5..=100%).",
           "default": 100,
           "type": "integer",
           "format": "uint8",
@@ -344,7 +344,7 @@
           ]
         },
         "preset": {
-          "description": "Preset de comportamento semantico (standard, cinema, stealth, night_dim, diagnostic).",
+          "description": "Semantic behavior preset (standard, cinema, stealth, night_dim, diagnostic).",
           "default": "standard",
           "allOf": [
             {
@@ -353,7 +353,7 @@
           ]
         },
         "semantics": {
-          "description": "Sobrescritas manuais por papel semantico (`[leds.semantics]`). Tem prioridade sobre `preset`.",
+          "description": "Per-role semantic overrides (`[leds.semantics]`). Takes precedence over `preset`.",
           "default": {},
           "allOf": [
             {
@@ -362,7 +362,7 @@
           ]
         },
         "standby_intensity_pct": {
-          "description": "Dimmer especifico durante standby (5..=100%). Quando definido, substitui `intensity_pct` no standby.",
+          "description": "Standby-specific dimmer (5..=100%). Overrides `intensity_pct` in standby when set.",
           "type": [
             "integer",
             "null"
@@ -431,7 +431,7 @@
       "type": "object",
       "properties": {
         "button_action": {
-          "description": "Acao ao pressionar Power no controle remoto IR (standby_3tap_poweroff, standby_toggle, poweroff).",
+          "description": "Action when pressing Power on the IR remote (standby_3tap_poweroff, standby_toggle, poweroff).",
           "default": "standby_3tap_poweroff",
           "allOf": [
             {
@@ -440,7 +440,7 @@
           ]
         },
         "triple_tap_window_ms": {
-          "description": "Janela em ms entre toques no Power para confirmar desligamento em 3 toques.",
+          "description": "Window in ms between consecutive Power taps to confirm shutdown on 3 taps.",
           "default": 2500,
           "type": "integer",
           "format": "uint32",

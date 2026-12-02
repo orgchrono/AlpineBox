@@ -158,10 +158,23 @@ fn renders_runtime_configs_overlay_and_schemas() {
     let plan = ResolvedPlan::resolve(&cfg, &board, &profiles);
 
     let env_txt = plan.render_runtime_env();
+    assert!(env_txt.contains("BTV_BOARD_SOC=\"RK3229\""));
     assert!(env_txt.contains("BTV_HOSTNAME=\"box\""));
     assert!(env_txt.contains("BTV_BROWSER=\"firefox-esr\""));
     assert!(env_txt.contains("BTV_ZRAM_SIZE_MB=\"384\""));
     assert!(env_txt.contains("BTV_AUDIO_OUTPUT=\"hdmi\""));
+    assert!(env_txt.contains("BTV_ALSA_HDMI_DEVICE=\"ALSA:default|Default (HDMI 100c0000.i2s0-i2s-hifi i2s-hifi-0)\""));
+    assert!(env_txt.contains("BTV_AUDIO_SAMPLE_RATE=\"48000\""));
+    assert!(env_txt.contains("BTV_HDMI_MODE=\"auto\""));
+    assert!(env_txt.contains("BTV_LEGACY_CAPTURE_MAX_PCLK_KHZ=\"75000\""));
+    assert!(env_txt.contains("BTV_BOOT_TIMEOUT_DS=\"10\""));
+    assert!(env_txt.contains("BTV_CPU_GOVERNOR=\"schedutil\""));
+    assert!(env_txt.contains("BTV_GPU_GOVERNOR=\"simple_ondemand\""));
+    assert!(env_txt.contains("BTV_GPU_POLLING_MS=\"50\""));
+    assert!(env_txt.contains("BTV_THERMAL_WARN_HIGH_C=\"88\""));
+    assert!(env_txt.contains("BTV_THERMAL_WARN_CLEAR_C=\"82\""));
+    assert!(env_txt.contains("BTV_KODI_CACHE_MB=\"40\""));
+    assert!(env_txt.contains("BTV_IR_KEYMAP=\"/etc/rc_keymaps/btv_e9.toml\""));
     assert!(env_txt.contains("BTV_ALLOW_DESTRUCTIVE_MASKROM=\"0\""));
 
     let asound = plan.render_asound_conf();

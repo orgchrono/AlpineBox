@@ -26,6 +26,24 @@ xorg_driver = "fbdev"
 uart_earlycon = "uart8250,mmio32,0x11030000"
 uart_console = "ttyS2,115200n8"
 
+[audio]
+alsa_hdmi_device = "ALSA:default|Default (HDMI 100c0000.i2s0-i2s-hifi i2s-hifi-0)"
+sample_rate = 48000
+channels = 2
+
+[display]
+kodi_hdmi_profile = "auto"
+legacy_capture_max_pclk_khz = 75000
+boot_timeout_ds = 10
+
+[performance]
+cpu_governor = "schedutil"
+gpu_governor = "simple_ondemand"
+gpu_polling_ms = 50
+thermal_warn_high_c = 88
+thermal_warn_clear_c = 82
+kodi_cache_mb = 40
+
 [wifi]
 chip = "ssv6051p"
 blacklist_modules = ["ssv6051", "uio", "uio_pdrv_genirq"]
@@ -101,7 +119,7 @@ window = "power"
 channel = "green"
 off_state = "low"
 default_duty = 35
-description = "Verde Power (limitado a 35% PWM em uso normal para evitar vazamento no acrilico Net)"
+description = "Power green (capped at 35% PWM in normal operation to prevent light bleed into Net acrylic)"
 
 [[leds]]
 role = "power_standby"
@@ -114,7 +132,7 @@ window = "power"
 channel = "red"
 off_state = "low"
 standby_duty = 18
-description = "Vermelho Power (Hi-Z vaza apenas ~2%; red_weak usa HIGH@18% PWM para standby visivel)"
+description = "Power red (Hi-Z leaks only ~2%; red_weak uses HIGH@18% PWM for visible standby)"
 
 [[leds]]
 role = "net_link"
@@ -127,7 +145,7 @@ window = "net"
 channel = "green"
 off_state = "low"
 default_duty = 25
-description = "Verde Net (cabo=25% PWM 8mA equilibrado com Power 35% 4mA; Wi-Fi lime=18%+55% red; degradado orange=4%+60% red)"
+description = "Net green (Ethernet 25% PWM @ 8 mA balanced to Power 35% @ 4 mA; Wi-Fi lime 18%+55% red; degraded orange 4%+60% red)"
 
 [[leds]]
 role = "net_err"
@@ -139,7 +157,7 @@ default_trigger = "none"
 window = "net"
 channel = "red"
 off_state = "low"
-description = "Vermelho Net (sem link em HIGH; combina com verde para lime/orange)"
+description = "Net red (HIGH on link down; mixes with green for lime/orange)"
 
 [led_semantics]
 booting = "blink:green"
@@ -161,7 +179,7 @@ net_off = "net_off"
 name = "green"
 group = "power"
 color = "green"
-description = "Verde puro no Power (duty 35% evita vazamento verde no acrilico do Net e preserva vermelho puro)"
+description = "Pure green on Power (35% duty prevents green light bleed into Net window and preserves pure red)"
 pins = [
   { chip = "gpiochip3", line = 21, state = "high", duty = 35 },
   { chip = "gpiochip0", line = 1, state = "low" },
@@ -171,7 +189,7 @@ pins = [
 name = "lime"
 group = "power"
 color = "lime"
-description = "Lima vivo equilibrado no Power: verde em PWM 35% + vermelho em HIGH (evita vazamento verde no acrilico do Net)"
+description = "Balanced lime on Power: 35% green PWM + HIGH red (no green bleed into Net acrylic)"
 pins = [
   { chip = "gpiochip3", line = 21, state = "high", duty = 35 },
   { chip = "gpiochip0", line = 1, state = "high" },
@@ -181,7 +199,7 @@ pins = [
 name = "orange"
 group = "power"
 color = "orange"
-description = "Laranja nitido no Power: verde em PWM 12% + canal vermelho em HIGH"
+description = "Crisp orange on Power: 12% green PWM + HIGH red"
 pins = [
   { chip = "gpiochip3", line = 21, state = "high", duty = 12 },
   { chip = "gpiochip0", line = 1, state = "high" },
@@ -191,7 +209,7 @@ pins = [
 name = "red_weak"
 group = "power"
 color = "red_weak"
-description = "Vermelho fraco visivel no Power (standby): verde apagado e canal vermelho em PWM 18% HIGH"
+description = "Visible soft red on Power (standby): green off and 18% red PWM"
 pins = [
   { chip = "gpiochip3", line = 21, state = "low" },
   { chip = "gpiochip0", line = 1, state = "high", duty = 18 },
@@ -201,7 +219,7 @@ pins = [
 name = "red_strong"
 group = "power"
 color = "red_strong"
-description = "Vermelho forte no Power: verde desligado e canal vermelho em HIGH"
+description = "Strong red on Power: green off and continuous HIGH red"
 pins = [
   { chip = "gpiochip3", line = 21, state = "low" },
   { chip = "gpiochip0", line = 1, state = "high" },
@@ -211,7 +229,7 @@ pins = [
 name = "power_off"
 group = "power"
 color = "off"
-description = "Janela Power completamente apagada (gpiochip3:21=low, gpiochip0:1=low)"
+description = "Power window completely off (gpiochip3:21=low, gpiochip0:1=low)"
 pins = [
   { chip = "gpiochip3", line = 21, state = "low" },
   { chip = "gpiochip0", line = 1, state = "low" },
@@ -221,7 +239,7 @@ pins = [
 name = "net_green"
 group = "net"
 color = "green"
-description = "Verde puro equilibrado na janela Net (Ethernet conectado: PWM 25% em 8mA iguala brilho do Power 35% em 4mA)"
+description = "Balanced pure green on Net (Ethernet connected: 25% PWM @ 8 mA matches Power 35% @ 4 mA)"
 pins = [
   { chip = "gpiochip2", line = 8, state = "high", duty = 25 },
   { chip = "gpiochip2", line = 14, state = "low" },
@@ -231,7 +249,7 @@ pins = [
 name = "net_lime"
 group = "net"
 color = "lime"
-description = "Lima equilibrado na janela Net (Wi-Fi conectado: verde PWM 18% + vermelho PWM 55% em 8mA)"
+description = "Balanced lime on Net (Wi-Fi connected: 18% green PWM + 55% red PWM @ 8 mA)"
 pins = [
   { chip = "gpiochip2", line = 8, state = "high", duty = 18 },
   { chip = "gpiochip2", line = 14, state = "high", duty = 55 },
@@ -241,7 +259,7 @@ pins = [
 name = "net_orange"
 group = "net"
 color = "orange"
-description = "Laranja saturado na janela Net (rede degradada: verde PWM 4% + vermelho PWM 60% em 8mA)"
+description = "Saturated orange on Net (degraded network: 4% green PWM + 60% red PWM @ 8 mA)"
 pins = [
   { chip = "gpiochip2", line = 8, state = "high", duty = 4 },
   { chip = "gpiochip2", line = 14, state = "high", duty = 60 },
@@ -251,7 +269,7 @@ pins = [
 name = "net_red_weak"
 group = "net"
 color = "red_weak"
-description = "Vermelho fraco equilibrado na janela Net (PWM 14% em 8mA iguala Power red_weak 18% em 4mA)"
+description = "Balanced soft red on Net (14% PWM @ 8 mA matches Power red_weak 18% @ 4 mA)"
 pins = [
   { chip = "gpiochip2", line = 8, state = "low" },
   { chip = "gpiochip2", line = 14, state = "high", duty = 14 },
@@ -261,7 +279,7 @@ pins = [
 name = "net_red_strong"
 group = "net"
 color = "red_strong"
-description = "Vermelho forte puro na janela Net (sem link)"
+description = "Pure strong red on Net (no carrier / link down)"
 pins = [
   { chip = "gpiochip2", line = 8, state = "low" },
   { chip = "gpiochip2", line = 14, state = "high" },
@@ -271,7 +289,7 @@ pins = [
 name = "net_off"
 group = "net"
 color = "off"
-description = "Janela Net apagada"
+description = "Net window off"
 pins = [
   { chip = "gpiochip2", line = 8, state = "low" },
   { chip = "gpiochip2", line = 14, state = "low" },
@@ -281,7 +299,7 @@ pins = [
 name = "off"
 group = "all"
 color = "all_off"
-description = "Apaga completamente todos os LEDs (Power, Net e IR)"
+description = "Turns off all front-panel LEDs (Power, Net, and IR)"
 pins = [
   { chip = "gpiochip3", line = 21, state = "low" },
   { chip = "gpiochip0", line = 1, state = "low" },

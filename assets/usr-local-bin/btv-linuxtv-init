@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bootstrap idempotente dos arquivos userdata e skin AlpineBox TV (LinuxTV) para RK3229."""
+"""Idempotent bootstrap of Kodi GBM userdata, AlpineBox TV skin, and localization."""
 
 from __future__ import annotations
 
@@ -13,20 +13,80 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
-ALPINEBOX_SKIN_REV = "5"
+ALPINEBOX_SKIN_REV = "6"
+RUNTIME_ENV_DEFAULT_PATH = Path("/etc/btv/runtime.env")
 
-ADVANCED_SETTINGS_XML = """<advancedsettings version="1.0">
+
+def _load_runtime_env(runtime_env_path: Path = RUNTIME_ENV_DEFAULT_PATH) -> dict[str, str]:
+    """Load key/value pairs from /etc/btv/runtime.env (SSOT) when present."""
+    parsed: dict[str, str] = {}
+    if not runtime_env_path.is_file():
+        return parsed
+    try:
+        for raw in runtime_env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key:
+                parsed[key] = val
+    except OSError:
+        pass
+    return parsed
+
+
+def _get_runtime_var(
+    name: str,
+    default: str = "",
+    runtime_env_path: Path = RUNTIME_ENV_DEFAULT_PATH,
+) -> str:
+    """Resolve runtime setting from process env first, then SSOT runtime.env, then default."""
+    env_val = os.environ.get(name, "").strip()
+    if env_val:
+        return env_val
+    file_val = _load_runtime_env(runtime_env_path).get(name, "").strip()
+    return file_val if file_val else default
+
+
+def _get_runtime_int(
+    name: str,
+    default: int,
+    min_val: int,
+    max_val: int,
+    runtime_env_path: Path = RUNTIME_ENV_DEFAULT_PATH,
+) -> int:
+    """Resolve bounded integer runtime setting from env or SSOT runtime.env."""
+    raw = _get_runtime_var(name, "", runtime_env_path)
+    if not raw:
+        return default
+    try:
+        val = int(raw, 10)
+    except ValueError:
+        return default
+    return max(min_val, min(max_val, val))
+
+
+def build_advanced_settings_xml(cache_mb: int = 40) -> str:
+    """Render Kodi advancedsettings.xml with bounded streaming buffer (default 40 MB)."""
+    mem_bytes = max(16, min(128, int(cache_mb))) * 1024 * 1024
+    return f"""<advancedsettings version="1.0">
   <imageres>720</imageres>
   <fanartres>1080</fanartres>
   <cache>
     <buffermode>1</buffermode>
-    <memorysize>31457280</memorysize>
-    <readfactor>4.0</readfactor>
+    <memorysize>{mem_bytes}</memorysize>
+    <readfactor>6.0</readfactor>
+    <chunksize>131072</chunksize>
   </cache>
   <network>
-    <curlclienttimeout>15</curlclienttimeout>
-    <curllowspeedtime>10</curllowspeedtime>
+    <curlclienttimeout>20</curlclienttimeout>
+    <curllowspeedtime>15</curllowspeedtime>
   </network>
+  <video>
+    <usetimeseeking>true</usetimeseeking>
+  </video>
   <gui>
     <algorithmdirtyregions>3</algorithmdirtyregions>
     <nofliptimeout>1000</nofliptimeout>
@@ -35,6 +95,9 @@ ADVANCED_SETTINGS_XML = """<advancedsettings version="1.0">
 </advancedsettings>
 """
 
+
+ADVANCED_SETTINGS_XML = build_advanced_settings_xml(40)
+
 FAVOURITE_ADDONS: tuple[tuple[str, str, str], ...] = (
     ("Disney+", "slyguy.disney.plus", "plugin://slyguy.disney.plus/"),
     ("Netflix", "plugin.video.netflix", "plugin://plugin.video.netflix/"),
@@ -42,8 +105,138 @@ FAVOURITE_ADDONS: tuple[tuple[str, str, str], ...] = (
     ("HBO Max", "slyguy.max", "plugin://slyguy.max/"),
     ("Paramount+", "slyguy.paramount.plus", "plugin://slyguy.paramount.plus/"),
     ("YouTube", "plugin.video.youtube", "plugin://plugin.video.youtube/"),
-    ("Pluto TV (Gratis)", "slyguy.pluto.tv.provider", "plugin://slyguy.pluto.tv.provider/"),
-    ("Samsung TV Plus (Gratis)", "slyguy.samsung.tv.plus", "plugin://slyguy.samsung.tv.plus/"),
+    ("Pluto TV (Free)", "slyguy.pluto.tv.provider", "plugin://slyguy.pluto.tv.provider/"),
+    ("Samsung TV Plus (Free)", "slyguy.samsung.tv.plus", "plugin://slyguy.samsung.tv.plus/"),
+)
+
+# (msg_id, en_gb, pt_br, es_es)
+ALPINEBOX_SKIN_STRINGS: tuple[tuple[int, str, str, str], ...] = (
+    (32001, "Home", "Início", "Inicio"),
+    (32002, "Files & USB", "Arquivos e USB", "Archivos y USB"),
+    (32003, "Files & USB (/mnt)", "Arquivos e USB (/mnt)", "Archivos y USB (/mnt)"),
+    (32004, "Back to Desktop", "Voltar ao Desktop", "Volver al Escritorio"),
+    (32005, "TV • FULL HD", "TV • FULL HD", "TV • FULL HD"),
+    (32006, "Parent folder", "Pasta anterior", "Carpeta anterior"),
+    (32007, "items", "itens", "elementos"),
+    (32008, "WATCHED", "VISTO", "VISTO"),
+    (
+        32009,
+        "OK to open or play  •  Menu for options & subtitles  •  Back to return",
+        "OK para abrir ou reproduzir  •  Menu para opções e legenda  •  Voltar para retornar",
+        "OK para abrir o reproducir  •  Menú para opciones y subtítulos  •  Atrás para volver",
+    ),
+    (32010, "AlpineBox TV • Full HD Cinema", "AlpineBox TV • Cinema Full HD", "AlpineBox TV • Cine Full HD"),
+    (
+        32011,
+        "1080p 60 Hz • Hardware VPU • Widevine L3 • 48 kHz HDMI Audio",
+        "1080p 60 Hz • VPU Hardware • Widevine L3 • Áudio HDMI 48 kHz",
+        "1080p 60 Hz • VPU Hardware • Widevine L3 • Audio HDMI 48 kHz",
+    ),
+    (
+        32012,
+        "Arrows navigate • OK opens • Menu shows options/subtitles • Back returns",
+        "Setas navegam • OK abre • Menu exibe opções/legenda • Voltar retorna",
+        "Flechas navegan • OK abre • Menú muestra opciones/subtítulos • Atrás vuelve",
+    ),
+    (32013, "Streaming Apps", "Apps de Streaming", "Apps de Streaming"),
+    (
+        32014,
+        "Quick Access • Disney+ & Netflix",
+        "Acesso Rápido • Disney+ & Netflix",
+        "Acceso Rápido • Disney+ y Netflix",
+    ),
+    (32015, "Disney+ Continue", "Disney+ Continuar", "Disney+ Continuar"),
+    (32016, "Resume on Disney+", "Retomar no Disney+", "Continuar en Disney+"),
+    (32017, "Disney+ Movies", "Disney+ Filmes", "Disney+ Películas"),
+    (32018, "Disney+ catalog", "Catálogo Disney+", "Catálogo Disney+"),
+    (32019, "Disney+ Series", "Disney+ Séries", "Disney+ Series"),
+    (32020, "Series and seasons", "Séries e temporadas", "Series y temporadas"),
+    (32021, "Disney+ Brands", "Disney+ Marcas", "Disney+ Marcas"),
+    (32022, "Pixar, Marvel, Star Wars", "Pixar, Marvel, Star Wars", "Pixar, Marvel, Star Wars"),
+    (32023, "Netflix Continue", "Netflix Continuar", "Netflix Continuar"),
+    (32024, "Resume on Netflix", "Retomar na Netflix", "Continuar en Netflix"),
+    (32025, "Netflix My List", "Netflix Minha Lista", "Netflix Mi Lista"),
+    (32026, "Netflix favorites", "Favoritos Netflix", "Favoritos Netflix"),
+    (32027, "Netflix Movies", "Netflix Filmes", "Netflix Películas"),
+    (32028, "Netflix catalog", "Catálogo Netflix", "Catálogo Netflix"),
+    (32029, "Netflix Series", "Netflix Séries", "Netflix Series"),
+    (32030, "Series & Originals", "Séries e Originais", "Series y Originales"),
+    (32031, "Disney+ • Catalog & Streaming", "Disney+ • Catálogo & Streaming", "Disney+ • Catálogo y Streaming"),
+    (
+        32032,
+        "1080p • Hardware VPU • Widevine L3 • 48 kHz HDMI Audio",
+        "1080p • VPU Hardware • Widevine L3 • Áudio HDMI 48 kHz",
+        "1080p • VPU Hardware • Widevine L3 • Audio HDMI 48 kHz",
+    ),
+    (
+        32033,
+        "Select a section below or press OK on Full Menu",
+        "Selecione uma seção abaixo ou pressione OK em Menu Completo",
+        "Selecciona una sección abajo o pulsa OK en Menú Completo",
+    ),
+    (32034, "Full Menu", "Menu Completo", "Menú Completo"),
+    (32035, "Disney+ home page", "Página inicial Disney+", "Inicio de Disney+"),
+    (32036, "Continue Watching", "Continuar Assistindo", "Seguir Viendo"),
+    (32037, "Resume playback", "Retomar de onde parou", "Continuar donde lo dejaste"),
+    (32038, "My List", "Minha Lista", "Mi Lista"),
+    (32039, "Saved titles", "Títulos salvos", "Títulos guardados"),
+    (32040, "Brands", "Marcas", "Marcas"),
+    (32041, "Disney, Pixar, Marvel, Star Wars", "Disney, Pixar, Marvel, Star Wars", "Disney, Pixar, Marvel, Star Wars"),
+    (32042, "Movies", "Filmes", "Películas"),
+    (32043, "Full catalog", "Catálogo completo", "Catálogo completo"),
+    (32044, "Series", "Séries", "Series"),
+    (32045, "Seasons and episodes", "Temporadas e episódios", "Temporadas y episodios"),
+    (32046, "Originals", "Originais", "Originales"),
+    (32047, "Disney+ exclusives", "Exclusivos Disney+", "Exclusivos de Disney+"),
+    (32048, "Search", "Buscar", "Buscar"),
+    (32049, "Search Disney+", "Pesquisar no Disney+", "Buscar en Disney+"),
+    (32050, "Netflix • Catalog & Streaming", "Netflix • Catálogo & Streaming", "Netflix • Catálogo y Streaming"),
+    (
+        32051,
+        "1080p • VP9 / HEVC Hardware VPU • Widevine L3 • 48 kHz HDMI Audio",
+        "1080p • VP9 / HEVC VPU Hardware • Widevine L3 • Áudio HDMI 48 kHz",
+        "1080p • VP9 / HEVC VPU Hardware • Widevine L3 • Audio HDMI 48 kHz",
+    ),
+    (
+        32052,
+        "Profiles, Recommendations, Movies and Series in 16:9 Wall mode",
+        "Perfis, Recomendações, Filmes e Séries em modo Wall 16:9",
+        "Perfiles, Recomendaciones, Películas y Series en vista Wall 16:9",
+    ),
+    (32053, "Netflix profiles and home", "Perfis e início Netflix", "Perfiles e inicio Netflix"),
+    (32054, "New Releases", "Novidades", "Novedades"),
+    (32055, "Recent releases", "Lançamentos recentes", "Estrenos recientes"),
+    (32056, "Netflix Originals", "Originais Netflix", "Originales de Netflix"),
+    (32057, "Original productions", "Produções originais", "Producciones originales"),
+    (32058, "Movies by genre", "Filmes por gênero", "Películas por género"),
+    (32059, "Search Netflix", "Pesquisar na Netflix", "Buscar en Netflix"),
+    (32060, "YouTube • Videos & Live", "YouTube • Vídeos & Ao Vivo", "YouTube • Videos y En Vivo"),
+    (
+        32061,
+        "1080p • H.264 / VP9 Hardware VPU • 48 kHz HDMI Audio",
+        "1080p • H.264 / VP9 VPU Hardware • Áudio HDMI 48 kHz",
+        "1080p • H.264 / VP9 VPU Hardware • Audio HDMI 48 kHz",
+    ),
+    (32062, "Open YouTube", "Abrir YouTube", "Abrir YouTube"),
+    (32063, "Home feed and subscriptions", "Menu inicial e inscrições", "Inicio y suscripciones"),
+    (32064, "Search Videos", "Buscar Vídeos", "Buscar Videos"),
+    (32065, "Search YouTube", "Pesquisar no YouTube", "Buscar en YouTube"),
+    (32066, "All installed add-ons", "Todos os add-ons instalados", "Todos los complementos instalados"),
+    (32067, "Video Sources & USB (/mnt)", "Fontes de Vídeo e USB (/mnt)", "Fuentes de Video y USB (/mnt)"),
+    (32068, "Open Files", "Abrir Arquivos", "Abrir Archivos"),
+    (
+        32069,
+        "Switch to AlpineBox Desktop Mode (E16 + Hub)",
+        "Alternar para o modo Desktop AlpineBox (E16 + Hub)",
+        "Cambiar al modo Escritorio AlpineBox (E16 + Hub)",
+    ),
+    (
+        32070,
+        "Browser, AlpineBox Web Hub (:8080), AdBlock, Jukebox & Terminal",
+        "Navegador, AlpineBox Web Hub (:8080), AdBlock, Jukebox e Terminal",
+        "Navegador, AlpineBox Web Hub (:8080), AdBlock, Jukebox y Terminal",
+    ),
+    (32071, "Return to AlpineBox Desktop (E16)", "Voltar ao Desktop AlpineBox (E16)", "Volver al Escritorio AlpineBox (E16)"),
 )
 
 INPUTSTREAM_ADAPTIVE_SETTINGS_XML = """<settings version="2">
@@ -170,7 +363,7 @@ ALPINE_CARD_THUMB_VAR_XML = """\t<variable name="AlpineCardThumbVar">
 \t\t<value>$INFO[ListItem.Icon]</value>
 \t</variable>
 \t<variable name="AlpineCardSubVar">
-\t\t<value condition="ListItem.IsParentFolder">Pasta anterior</value>
+\t\t<value condition="ListItem.IsParentFolder">$LOCALIZE[32006]</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Year) + !String.IsEmpty(ListItem.Rating)">$INFO[ListItem.Year] • ★ $INFO[ListItem.Rating]</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Year)">$INFO[ListItem.Year]</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Rating)">★ $INFO[ListItem.Rating]</value>
@@ -181,7 +374,7 @@ ALPINE_CARD_THUMB_VAR_XML = """\t<variable name="AlpineCardThumbVar">
 \t\t<value condition="!String.IsEmpty(ListItem.Year) + !String.IsEmpty(ListItem.Genre)">$INFO[ListItem.Year]  •  $INFO[ListItem.Genre]</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Genre)">$INFO[ListItem.Genre]</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Year)">$INFO[ListItem.Year]</value>
-\t\t<value>$INFO[Container.FolderName,,  •  ]$INFO[Container.NumItems,, itens]</value>
+\t\t<value>$INFO[Container.FolderName,,  •  ]$INFO[Container.NumItems] $LOCALIZE[32007]</value>
 \t</variable>"""
 
 ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -296,7 +489,7 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<textcolor>button_focus</textcolor>
 \t\t\t\t\t<align>center</align>
 \t\t\t\t\t<aligny>center</aligny>
-\t\t\t\t\t<label>VISTO</label>
+\t\t\t\t\t<label>$LOCALIZE[32008]</label>
 \t\t\t\t</control>
 \t\t\t</control>
 \t\t\t<control type="progress">
@@ -443,7 +636,7 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<textcolor>grey</textcolor>
 \t\t\t\t\t<align>right</align>
 \t\t\t\t\t<aligny>center</aligny>
-\t\t\t\t\t<label>$INFO[Container.FolderName] • $INFO[Container.NumItems,, itens]</label>
+\t\t\t\t\t<label>$INFO[Container.FolderName] • $INFO[Container.NumItems] $LOCALIZE[32007]</label>
 \t\t\t\t</control>
 \t\t\t\t<control type="label">
 \t\t\t\t\t<left>24</left>
@@ -472,7 +665,7 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<height>34</height>
 \t\t\t\t\t<font>font10</font>
 \t\t\t\t\t<textcolor>grey</textcolor>
-\t\t\t\t\t<label>OK para abrir ou reproduzir  •  Menu para opções e legenda  •  Voltar para retornar</label>
+\t\t\t\t\t<label>$LOCALIZE[32009]</label>
 \t\t\t\t\t<visible>String.IsEmpty(ListItem.Plot)</visible>
 \t\t\t\t</control>
 \t\t\t</control>
@@ -664,7 +857,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<height>46</height>
 \t\t\t\t\t\t\t<font>font36_title</font>
 \t\t\t\t\t\t\t<textcolor>white</textcolor>
-\t\t\t\t\t\t\t<label>AlpineBox TV • Cinema Full HD</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32010]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t<left>32</left>
@@ -673,7 +866,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<height>32</height>
 \t\t\t\t\t\t\t<font>font12</font>
 \t\t\t\t\t\t\t<textcolor>blue</textcolor>
-\t\t\t\t\t\t\t<label>1080p 60 Hz • VPU Hardware RK3229 • Widevine L3 • Áudio HDMI 48 kHz</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32011]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t<left>32</left>
@@ -682,7 +875,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<height>28</height>
 \t\t\t\t\t\t\t<font>font10</font>
 \t\t\t\t\t\t\t<textcolor>grey</textcolor>
-\t\t\t\t\t\t\t<label>Setas navegam • OK abre • Menu exibe opções/legenda • Voltar retorna</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32012]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="group">
@@ -697,7 +890,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<height>34</height>
 \t\t\t\t\t\t\t<font>font25_title</font>
 \t\t\t\t\t\t\t<textcolor>white</textcolor>
-\t\t\t\t\t\t\t<label>Apps de Streaming</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32013]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="panel" id="19100">
 \t\t\t\t\t\t\t<left>0</left>
@@ -802,7 +995,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<height>36</height>
 \t\t\t\t\t\t\t<font>font25_title</font>
 \t\t\t\t\t\t\t<textcolor>white</textcolor>
-\t\t\t\t\t\t\t<label>Acesso Rápido • Disney+ &amp; Netflix</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32014]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="panel" id="19200">
 \t\t\t\t\t\t\t<left>0</left>
@@ -940,60 +1133,60 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t</focusedlayout>
 \t\t\t\t\t\t\t<content>
 \t\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t\t<label>Disney+ Continuar</label>
+\t\t\t\t\t\t\t\t\t<label>$LOCALIZE[32015]</label>
 \t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=continue_watching&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t\t<thumb>special://home/addons/slyguy.disney.plus/icon.png</thumb>
 \t\t\t\t\t\t\t\t\t<property name="brand">disney</property>
-\t\t\t\t\t\t\t\t\t<property name="sub">Retomar no Disney+</property>
+\t\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32016]</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t\t<label>Disney+ Filmes</label>
+\t\t\t\t\t\t\t\t\t<label>$LOCALIZE[32017]</label>
 \t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=movies&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/movies.png</thumb>
 \t\t\t\t\t\t\t\t\t<property name="brand">disney</property>
-\t\t\t\t\t\t\t\t\t<property name="sub">Catálogo Disney+</property>
+\t\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32018]</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t\t<label>Disney+ Séries</label>
+\t\t\t\t\t\t\t\t\t<label>$LOCALIZE[32019]</label>
 \t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=series&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/tv.png</thumb>
 \t\t\t\t\t\t\t\t\t<property name="brand">disney</property>
-\t\t\t\t\t\t\t\t\t<property name="sub">Séries e temporadas</property>
+\t\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32020]</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t\t<label>Disney+ Marcas</label>
+\t\t\t\t\t\t\t\t\t<label>$LOCALIZE[32021]</label>
 \t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=brands&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/addons.png</thumb>
 \t\t\t\t\t\t\t\t\t<property name="brand">disney</property>
-\t\t\t\t\t\t\t\t\t<property name="sub">Pixar, Marvel, Star Wars</property>
+\t\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32022]</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t\t<label>Netflix Continuar</label>
+\t\t\t\t\t\t\t\t\t<label>$LOCALIZE[32023]</label>
 \t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list/continueWatching/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.netflix/resources/media/icon.png</thumb>
 \t\t\t\t\t\t\t\t\t<property name="brand">netflix</property>
-\t\t\t\t\t\t\t\t\t<property name="sub">Retomar na Netflix</property>
+\t\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32024]</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t\t<label>Netflix Minha Lista</label>
+\t\t\t\t\t\t\t\t\t<label>$LOCALIZE[32025]</label>
 \t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list_sorted/myList/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/favourites.png</thumb>
 \t\t\t\t\t\t\t\t\t<property name="brand">netflix</property>
-\t\t\t\t\t\t\t\t\t<property name="sub">Favoritos Netflix</property>
+\t\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32026]</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t\t<label>Netflix Filmes</label>
+\t\t\t\t\t\t\t\t\t<label>$LOCALIZE[32027]</label>
 \t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/genres/movies/34399/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/movies.png</thumb>
 \t\t\t\t\t\t\t\t\t<property name="brand">netflix</property>
-\t\t\t\t\t\t\t\t\t<property name="sub">Catálogo Netflix</property>
+\t\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32028]</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t\t<label>Netflix Séries</label>
+\t\t\t\t\t\t\t\t\t<label>$LOCALIZE[32029]</label>
 \t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/genres/tvshows/83/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/tv.png</thumb>
 \t\t\t\t\t\t\t\t\t<property name="brand">netflix</property>
-\t\t\t\t\t\t\t\t\t<property name="sub">Séries e Originais</property>
+\t\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32030]</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t</content>
 \t\t\t\t\t\t</control>
@@ -1054,7 +1247,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<height>48</height>
 \t\t\t\t\t\t\t<font>font36_title</font>
 \t\t\t\t\t\t\t<textcolor>white</textcolor>
-\t\t\t\t\t\t\t<label>Disney+ • Catálogo &amp; Streaming</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32031]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t<left>176</left>
@@ -1063,7 +1256,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<height>34</height>
 \t\t\t\t\t\t\t<font>font12</font>
 \t\t\t\t\t\t\t<textcolor>grey</textcolor>
-\t\t\t\t\t\t\t<label>1080p • VPU Hardware RK3229 • Widevine L3 • Áudio HDMI 48 kHz</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32032]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t<left>176</left>
@@ -1072,7 +1265,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<height>30</height>
 \t\t\t\t\t\t\t<font>font10</font>
 \t\t\t\t\t\t\t<textcolor>disney_accent</textcolor>
-\t\t\t\t\t\t\t<label>Selecione uma seção abaixo ou pressione OK em Menu Completo</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32033]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="panel" id="19510">
@@ -1192,52 +1385,52 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t</focusedlayout>
 \t\t\t\t\t\t<content>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Menu Completo</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32034]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>special://home/addons/slyguy.disney.plus/icon.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Página inicial Disney+</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32035]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Continuar Assistindo</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32036]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=continue_watching&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/videos.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Retomar de onde parou</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32037]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Minha Lista</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32038]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=watchlist&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/favourites.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Títulos salvos</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32039]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Marcas</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32040]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=brands&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/addons.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Disney, Pixar, Marvel, Star Wars</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32041]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Filmes</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32042]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=movies&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/movies.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Catálogo completo</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32043]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Séries</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32044]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=series&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/tv.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Temporadas e episódios</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32045]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Originais</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32046]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=originals&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/videos.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Exclusivos Disney+</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32047]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Buscar</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32048]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=search&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/search.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Pesquisar no Disney+</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32049]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t</content>
 \t\t\t\t\t</control>
@@ -1297,7 +1490,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<height>48</height>
 \t\t\t\t\t\t\t<font>font36_title</font>
 \t\t\t\t\t\t\t<textcolor>white</textcolor>
-\t\t\t\t\t\t\t<label>Netflix • Catálogo &amp; Streaming</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32050]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t<left>176</left>
@@ -1306,7 +1499,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<height>34</height>
 \t\t\t\t\t\t\t<font>font12</font>
 \t\t\t\t\t\t\t<textcolor>grey</textcolor>
-\t\t\t\t\t\t\t<label>1080p • VP9 / HEVC VPU RK3229 • Widevine L3 • Áudio HDMI 48 kHz</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32051]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t<left>176</left>
@@ -1315,7 +1508,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<height>30</height>
 \t\t\t\t\t\t\t<font>font10</font>
 \t\t\t\t\t\t\t<textcolor>netflix_accent</textcolor>
-\t\t\t\t\t\t\t<label>Perfis, Recomendações, Filmes e Séries em modo Wall 16:9</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32052]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="panel" id="19610">
@@ -1435,52 +1628,52 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t</focusedlayout>
 \t\t\t\t\t\t<content>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Menu Completo</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32034]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.netflix/resources/media/icon.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Perfis e início Netflix</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32053]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Continuar Assistindo</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32036]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list/continueWatching/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/videos.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Retomar de onde parou</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32037]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Minha Lista</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32038]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list_sorted/myList/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/favourites.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Títulos salvos</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32039]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Novidades</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32054]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list_sorted/newRelease/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/addons.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Lançamentos recentes</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32055]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Originais Netflix</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32056]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list_sorted/netflixOriginals/839338/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/videos.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Produções originais</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32057]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Filmes</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32042]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/genres/movies/34399/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/movies.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Filmes por gênero</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32058]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Séries</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32044]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/genres/tvshows/83/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/tv.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Séries e temporadas</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32020]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Buscar</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32048]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/search/search/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/search.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Pesquisar na Netflix</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32059]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t</content>
 \t\t\t\t\t</control>
@@ -1540,7 +1733,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<height>48</height>
 \t\t\t\t\t\t\t<font>font36_title</font>
 \t\t\t\t\t\t\t<textcolor>white</textcolor>
-\t\t\t\t\t\t\t<label>YouTube • Vídeos &amp; Ao Vivo</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32060]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t<left>176</left>
@@ -1549,7 +1742,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<height>34</height>
 \t\t\t\t\t\t\t<font>font12</font>
 \t\t\t\t\t\t\t<textcolor>grey</textcolor>
-\t\t\t\t\t\t\t<label>1080p • H.264 / VP9 VPU Hardware • Áudio HDMI 48 kHz</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32061]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="panel" id="19710">
@@ -1669,22 +1862,22 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t</focusedlayout>
 \t\t\t\t\t\t<content>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Abrir YouTube</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32062]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.youtube/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.youtube/resources/media/icon.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Menu inicial e inscrições</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32063]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Buscar Vídeos</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32064]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.youtube/kodion/search/input/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/search.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Pesquisar no YouTube</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32065]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Apps de Streaming</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32013]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(Videos,addons://sources/video/,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/addons.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">Todos os add-ons instalados</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32066]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t</content>
 \t\t\t\t\t</control>
@@ -1816,7 +2009,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t<height>42</height>
 \t\t\t\t\t\t<font>font30_title</font>
 \t\t\t\t\t\t<textcolor>white</textcolor>
-\t\t\t\t\t\t<label>Arquivos e USB (/mnt)</label>
+\t\t\t\t\t\t<label>$LOCALIZE[32003]</label>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="panel" id="11100">
 \t\t\t\t\t\t<left>64</left>
@@ -1910,8 +2103,8 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t<content target="videos">sources://video/</content>
 \t\t\t\t\t</control>
 \t\t\t\t\t<include content="ImageWidget">
-\t\t\t\t\t\t<param name="text_label" value="Fontes de Vídeo e USB (/mnt)" />
-\t\t\t\t\t\t<param name="button_label" value="Abrir Arquivos" />
+\t\t\t\t\t\t<param name="text_label" value="$LOCALIZE[32067]" />
+\t\t\t\t\t\t<param name="button_label" value="$LOCALIZE[32068]" />
 \t\t\t\t\t\t<param name="button_onclick" value="ActivateWindow(Videos,sources://video/,return)" />
 \t\t\t\t\t\t<param name="button_id" value="11200" />
 \t\t\t\t\t\t<param name="visible_2" value="false" />
@@ -1957,7 +2150,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<font>font36_title</font>
 \t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t<align>center</align>
-\t\t\t\t\t\t\t<label>Alternar para o modo Desktop AlpineBox (E16 + Hub)</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32069]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t<left>60</left>
@@ -1967,7 +2160,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<font>font13</font>
 \t\t\t\t\t\t\t<textcolor>grey</textcolor>
 \t\t\t\t\t\t\t<align>center</align>
-\t\t\t\t\t\t\t<label>Navegador, AlpineBox Web Hub (:8080), AdBlock, Jukebox e Terminal</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32070]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="button" id="19810">
 \t\t\t\t\t\t\t<left>330</left>
@@ -1985,7 +2178,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<ondown>9000</ondown>
 \t\t\t\t\t\t\t<onleft>9000</onleft>
 \t\t\t\t\t\t\t<onright>9000</onright>
-\t\t\t\t\t\t\t<label>Voltar ao Desktop AlpineBox (E16)</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32071]</label>
 \t\t\t\t\t\t\t<onclick>Quit()</onclick>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t</control>
@@ -2035,7 +2228,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<height>24</height>
 \t\t\t\t\t<font>font10</font>
 \t\t\t\t\t<textcolor>button_focus</textcolor>
-\t\t\t\t\t<label>TV • FULL HD</label>
+\t\t\t\t\t<label>$LOCALIZE[32005]</label>
 \t\t\t\t</control>
 \t\t\t\t<control type="list" id="9000">
 \t\t\t\t\t<left>276</left>
@@ -2119,7 +2312,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t</itemlayout>
 \t\t\t\t\t<content>
 \t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t<label>Início</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32001]</label>
 \t\t\t\t\t\t\t<onclick>ActivateWindow(Videos,addons://sources/video/,return)</onclick>
 \t\t\t\t\t\t\t<property name="menu_id">$NUMBER[19000]</property>
 \t\t\t\t\t\t\t<thumb>icons/sidemenu/addons.png</thumb>
@@ -2154,14 +2347,14 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<property name="id">favorites</property>
 \t\t\t\t\t\t</item>
 \t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t<label>Arquivos e USB</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32002]</label>
 \t\t\t\t\t\t\t<onclick>ActivateWindow(Videos,sources://video/,return)</onclick>
 \t\t\t\t\t\t\t<property name="menu_id">$NUMBER[11000]</property>
 \t\t\t\t\t\t\t<thumb>icons/sidemenu/videos.png</thumb>
 \t\t\t\t\t\t\t<property name="id">video</property>
 \t\t\t\t\t\t</item>
 \t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t<label>Voltar ao Desktop</label>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32004]</label>
 \t\t\t\t\t\t\t<onclick>Quit()</onclick>
 \t\t\t\t\t\t\t<property name="menu_id">$NUMBER[19800]</property>
 \t\t\t\t\t\t\t<thumb>icons/power.png</thumb>
@@ -2318,7 +2511,7 @@ def build_favourites_xml(home_dir: Path) -> str:
 
 
 def build_sources_xml(home_dir: Path) -> str:
-    """Gera sources.xml com pastas locais, USB e repositorios de streaming."""
+    """Generate sources.xml with local media, USB mounts, and streaming repos."""
     videos = escape(str(home_dir / "Videos"))
     music = escape(str(home_dir / "Music"))
     home = escape(str(home_dir))
@@ -2329,12 +2522,12 @@ def build_sources_xml(home_dir: Path) -> str:
   <video>
     <default pathversion="1"></default>
     <source>
-      <name>Videos Locais</name>
+      <name>Local Videos</name>
       <path pathversion="1">{videos}</path>
       <allowsharing>true</allowsharing>
     </source>
     <source>
-      <name>USB e Midia Externa (/mnt)</name>
+      <name>USB &amp; External Media (/mnt)</name>
       <path pathversion="1">/mnt</path>
       <allowsharing>true</allowsharing>
     </source>
@@ -2342,7 +2535,7 @@ def build_sources_xml(home_dir: Path) -> str:
   <music>
     <default pathversion="1"></default>
     <source>
-      <name>Musicas</name>
+      <name>Music</name>
       <path pathversion="1">{music}</path>
       <allowsharing>true</allowsharing>
     </source>
@@ -2353,12 +2546,12 @@ def build_sources_xml(home_dir: Path) -> str:
   <files>
     <default pathversion="1"></default>
     <source>
-      <name>Pasta do Usuario</name>
+      <name>User Home</name>
       <path pathversion="1">{home}</path>
       <allowsharing>true</allowsharing>
     </source>
     <source>
-      <name>Midia Montada (/mnt)</name>
+      <name>Mounted Media (/mnt)</name>
       <path pathversion="1">/mnt</path>
       <allowsharing>true</allowsharing>
     </source>
@@ -2503,12 +2696,76 @@ def _patch_dialog_seekbar_xml(xml_text: str) -> str:
     return out
 
 
+def _escape_po(text: str) -> str:
+    return text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def _merge_po_catalog(existing_text: str, lang_tag: str, entries: list[tuple[int, str, str]]) -> str:
+    """Create or idempotently update AlpineBox skin strings inside a Kodi strings.po file."""
+    begin_marker = "# --- AlpineBox TV skin strings begin ---"
+    end_marker = "# --- AlpineBox TV skin strings end ---"
+
+    if begin_marker in existing_text and end_marker in existing_text:
+        head = existing_text[: existing_text.index(begin_marker)].rstrip("\n")
+        tail = existing_text[existing_text.index(end_marker) + len(end_marker) :].lstrip("\n")
+    else:
+        head = existing_text.rstrip("\n")
+        tail = ""
+
+    if not head.strip():
+        head = "\n".join(
+            [
+                "# Kodi Media Center language file",
+                "# Addon Name: AlpineBox TV",
+                "# Addon id: skin.alpinebox",
+                'msgid ""',
+                'msgstr ""',
+                '"MIME-Version: 1.0\\n"',
+                '"Content-Type: text/plain; charset=UTF-8\\n"',
+                '"Content-Transfer-Encoding: 8bit\\n"',
+                f'"Language: {lang_tag}\\n"',
+                '"Plural-Forms: nplurals=2; plural=(n != 1);\\n"',
+            ]
+        )
+
+    block_lines = [begin_marker]
+    for msg_id, src_text, dst_text in entries:
+        block_lines.append("")
+        block_lines.append(f'msgctxt "#{msg_id}"')
+        block_lines.append(f'msgid "{_escape_po(src_text)}"')
+        block_lines.append(f'msgstr "{_escape_po(dst_text)}"')
+    block_lines.append(end_marker)
+
+    parts = [head, "", "\n".join(block_lines)]
+    if tail.strip():
+        parts.extend(["", tail.strip()])
+    return "\n".join(parts).rstrip("\n") + "\n"
+
+
+def sync_skin_languages(skin_dir: Path) -> None:
+    """Write/merge localized .po catalogs (en_gb, pt_br, es_es) for skin.alpinebox."""
+    lang_root = skin_dir / "language"
+    lang_specs = (
+        ("resource.language.en_gb", "en_GB", lambda en, _pt, _es: ""),
+        ("resource.language.pt_br", "pt_BR", lambda _en, pt, _es: pt),
+        ("resource.language.es_es", "es_ES", lambda _en, _pt, es: es),
+    )
+    for folder_name, lang_tag, picker in lang_specs:
+        po_dir = lang_root / folder_name
+        po_dir.mkdir(parents=True, exist_ok=True)
+        po_path = po_dir / "strings.po"
+        existing = po_path.read_text(encoding="utf-8", errors="replace") if po_path.is_file() else ""
+        entries = [(mid, en, picker(en, pt, es)) for mid, en, pt, es in ALPINEBOX_SKIN_STRINGS]
+        merged = _merge_po_catalog(existing, lang_tag, entries)
+        po_path.write_text(merged, encoding="utf-8", newline="\n")
+
+
 def sync_alpinebox_skin(
     home_dir: Path,
     base_skin_dir: Path = Path("/usr/share/kodi/addons/skin.estuary"),
     force: bool = False,
 ) -> str:
-    """Materializa a skin leve AlpineBox TV (skin.alpinebox) sobre skin.estuary."""
+    """Materialize the lightweight AlpineBox TV skin (skin.alpinebox) on top of skin.estuary."""
     base_addon_xml = base_skin_dir / "addon.xml"
     if not base_addon_xml.is_file():
         return "skipped_no_base"
@@ -2524,6 +2781,9 @@ def sync_alpinebox_skin(
         skin_dir / "xml" / "Includes_Home.xml",
         skin_dir / "xml" / "View_500_Wall.xml",
         skin_dir / "xml" / "Home.xml",
+        skin_dir / "language" / "resource.language.en_gb" / "strings.po",
+        skin_dir / "language" / "resource.language.pt_br" / "strings.po",
+        skin_dir / "language" / "resource.language.es_es" / "strings.po",
     ]
     for opt_name in ("VideoOSD.xml", "DialogSeekBar.xml"):
         if (base_skin_dir / "xml" / opt_name).is_file():
@@ -2540,7 +2800,7 @@ def sync_alpinebox_skin(
     skin_dir.mkdir(parents=True, exist_ok=True)
 
     for item in base_skin_dir.iterdir():
-        if item.name in ("xml", "colors", "addon.xml"):
+        if item.name in ("xml", "colors", "language", "addon.xml"):
             continue
         dst = skin_dir / item.name
         if item.is_dir():
@@ -2548,7 +2808,7 @@ def sync_alpinebox_skin(
         elif item.is_file():
             shutil.copy2(item, dst)
 
-    for copy_subdir in ("colors", "xml"):
+    for copy_subdir in ("colors", "xml", "language"):
         src_sub = base_skin_dir / copy_subdir
         dst_sub = skin_dir / copy_subdir
         if dst_sub.is_symlink():
@@ -2615,6 +2875,7 @@ def sync_alpinebox_skin(
     ET.fromstring(ALPINEBOX_HOME_XML)
     (skin_dir / "xml" / "Home.xml").write_text(ALPINEBOX_HOME_XML, encoding="utf-8", newline="\n")
 
+    sync_skin_languages(skin_dir)
     rev_file.write_text(f"{ALPINEBOX_SKIN_REV}\n", encoding="utf-8", newline="\n")
     return "updated" if existed_before else "written"
 
@@ -2845,8 +3106,11 @@ def _parse_edid_sink(edid_bytes: bytes) -> dict[str, object]:
     return info
 
 
-def _is_legacy_capture_sink(edid_info: dict[str, object]) -> bool:
-    """Identifica placas de captura antigas (ex.: Blackmagic BMD HDMI) sem DTD 1080p60."""
+def _is_legacy_capture_sink(
+    edid_info: dict[str, object],
+    max_pclk_khz: int = LEGACY_CAPTURE_MAX_DTD_PCLK_KHZ,
+) -> bool:
+    """Identify legacy capture cards (e.g. Blackmagic BMD HDMI) lacking 1080p60 DTDs."""
     mfg = str(edid_info.get("mfg", "")).upper()
     name = str(edid_info.get("monitor_name", "")).upper()
     max_pclk = int(edid_info.get("max_dtd_pclk_khz", 0) or 0)
@@ -2854,41 +3118,41 @@ def _is_legacy_capture_sink(edid_info: dict[str, object]) -> bool:
         mfg == "HXA"
         or "BMD" in name
         or "BLACKMAGIC" in name
-        or (0 < max_pclk <= LEGACY_CAPTURE_MAX_DTD_PCLK_KHZ)
+        or (0 < max_pclk <= max_pclk_khz)
     )
 
 
-def _read_runtime_hdmi_mode(runtime_env_path: Path = Path("/etc/btv/runtime.env")) -> str:
-    """Le override opcional BTV_HDMI_MODE (auto|720p60|1080p30|1080p60) do ambiente."""
-    env_val = os.environ.get("BTV_HDMI_MODE", "").strip().lower()
-    if env_val:
-        return env_val
-    if runtime_env_path.is_file():
-        try:
-            for raw in runtime_env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
-                line = raw.split("#", 1)[0].strip()
-                if line.startswith("BTV_HDMI_MODE="):
-                    val = line.split("=", 1)[1].strip().strip('"').strip("'").lower()
-                    if val:
-                        return val
-        except OSError:
-            pass
-    return "auto"
+def _read_runtime_hdmi_mode(runtime_env_path: Path = RUNTIME_ENV_DEFAULT_PATH) -> str:
+    """Read optional BTV_HDMI_MODE override (auto|720p60|1080p30|1080p60)."""
+    return _get_runtime_var("BTV_HDMI_MODE", "auto", runtime_env_path).lower()
 
 
 def _select_kodi_screenmode(
     drm_modes_paths: list[Path] | None = None,
     drm_connector_dirs: list[Path] | None = None,
     hdmi_mode_override: str | None = None,
+    runtime_env_path: Path = RUNTIME_ENV_DEFAULT_PATH,
 ) -> tuple[str | None, str]:
-    """Seleciona screenmode Kodi ideal via EDID: 720p60 em placas BMD antigas, 1080p60 em TVs."""
-    mode = (hdmi_mode_override if hdmi_mode_override is not None else _read_runtime_hdmi_mode()).strip().lower()
+    """Select ideal Kodi screenmode via EDID: 720p60 on legacy BMD cards, 1080p60 on TVs."""
+    mode = (
+        hdmi_mode_override
+        if hdmi_mode_override is not None
+        else _read_runtime_hdmi_mode(runtime_env_path)
+    ).strip().lower()
     if mode in ("720p", "720p60", "obs", "obs720p"):
         return (NATIVE_720P_SCREENMODE, "override_720p60")
     if mode in ("1080p30", "obs1080p30"):
         return (NATIVE_1080P30_SCREENMODE, "override_1080p30")
     if mode in ("1080p", "1080p60", "tv", "tv1080p"):
         return (NATIVE_1080P_SCREENMODE, "override_1080p60")
+
+    max_pclk_khz = _get_runtime_int(
+        "BTV_LEGACY_CAPTURE_MAX_PCLK_KHZ",
+        LEGACY_CAPTURE_MAX_DTD_PCLK_KHZ,
+        10000,
+        600000,
+        runtime_env_path,
+    )
 
     pairs: list[tuple[Path, Path]] = []
     if drm_connector_dirs is not None:
@@ -2924,7 +3188,7 @@ def _select_kodi_screenmode(
                 edid_bytes = edid_file.read_bytes()
             except OSError:
                 edid_bytes = b""
-        if edid_bytes and _is_legacy_capture_sink(_parse_edid_sink(edid_bytes)):
+        if edid_bytes and _is_legacy_capture_sink(_parse_edid_sink(edid_bytes), max_pclk_khz=max_pclk_khz):
             if not modes_lines or "1280x720" in modes_lines:
                 return (NATIVE_720P_SCREENMODE, "capture_720p")
         if "1920x1080" in modes_lines:
@@ -2933,13 +3197,44 @@ def _select_kodi_screenmode(
     return (None, "default")
 
 
+def _resolve_kodi_locale(
+    home_dir: Path,
+    runtime_env_path: Path = RUNTIME_ENV_DEFAULT_PATH,
+) -> tuple[str | None, str]:
+    """Resolve Kodi locale.language and locale.country from SSOT BTV_LOCALE + installed addons."""
+    def _addon_installed(aid: str) -> bool:
+        return (
+            (home_dir / ".kodi" / "addons" / aid / "addon.xml").is_file()
+            or (Path("/usr/share/kodi/addons") / aid / "addon.xml").is_file()
+        )
+
+    raw_loc = _get_runtime_var("BTV_LOCALE", "", runtime_env_path).lower()
+    if raw_loc:
+        if raw_loc.startswith("pt"):
+            lang = "resource.language.pt_br" if _addon_installed("resource.language.pt_br") else "resource.language.en_gb"
+            return (lang, "Brazil")
+        if raw_loc.startswith("es"):
+            lang = "resource.language.es_es" if _addon_installed("resource.language.es_es") else "resource.language.en_gb"
+            return (lang, "Spain")
+        if raw_loc.startswith("en_gb"):
+            return ("resource.language.en_gb", "UK (24h)")
+        return ("resource.language.en_gb", "USA (12h)")
+
+    if _addon_installed("resource.language.pt_br"):
+        return ("resource.language.pt_br", "Brazil")
+    if _addon_installed("resource.language.es_es"):
+        return ("resource.language.es_es", "Spain")
+    return (None, "USA (12h)")
+
+
 def patch_guisettings(
     home_dir: Path,
     drm_modes_paths: list[Path] | None = None,
     drm_connector_dirs: list[Path] | None = None,
     hdmi_mode_override: str | None = None,
+    runtime_env_path: Path = RUNTIME_ENV_DEFAULT_PATH,
 ) -> str:
-    """Atualiza configuracoes seguras no guisettings.xml gerado pelo Kodi (>= 4096 bytes)."""
+    """Safely update Kodi guisettings.xml (>= 4096 bytes) preserving OBS 48 kHz HDMI audio."""
     gui_path = home_dir / ".kodi" / "userdata" / "guisettings.xml"
     if not gui_path.is_file():
         return "absent"
@@ -2953,14 +3248,18 @@ def patch_guisettings(
             pass
         return "too_small"
 
+    alsa_device = _get_runtime_var("BTV_ALSA_HDMI_DEVICE", ALSA_HDMI_DEFAULT_DEVICE, runtime_env_path)
+    sample_rate = str(_get_runtime_int("BTV_AUDIO_SAMPLE_RATE", 48000, 44100, 192000, runtime_env_path))
+    kodi_lang, kodi_country = _resolve_kodi_locale(home_dir, runtime_env_path)
+
     desired: dict[str, str] = {
         "addons.unknownsources": "true",
         "lookandfeel.enablerssfeeds": "false",
-        "locale.country": "Brazil",
-        "audiooutput.audiodevice": ALSA_HDMI_DEFAULT_DEVICE,
+        "locale.country": kodi_country,
+        "audiooutput.audiodevice": alsa_device,
         "audiooutput.channels": "1",
         "audiooutput.config": "1",
-        "audiooutput.samplerate": "48000",
+        "audiooutput.samplerate": sample_rate,
         "audiooutput.passthrough": "false",
         "audiooutput.streamsilence": "1",
         "audiooutput.guisoundmode": "1",
@@ -2974,10 +3273,8 @@ def patch_guisettings(
         "services.webserverauthentication": "false",
         "services.esenabled": "true",
     }
-    pt_br_user = home_dir / ".kodi" / "addons" / "resource.language.pt_br" / "addon.xml"
-    pt_br_sys = Path("/usr/share/kodi/addons/resource.language.pt_br/addon.xml")
-    if pt_br_user.is_file() or pt_br_sys.is_file():
-        desired["locale.language"] = "resource.language.pt_br"
+    if kodi_lang:
+        desired["locale.language"] = kodi_lang
 
     alpine_skin = home_dir / ".kodi" / "addons" / "skin.alpinebox" / "addon.xml"
     if alpine_skin.is_file():
@@ -2987,6 +3284,7 @@ def patch_guisettings(
         drm_modes_paths=drm_modes_paths,
         drm_connector_dirs=drm_connector_dirs,
         hdmi_mode_override=hdmi_mode_override,
+        runtime_env_path=runtime_env_path,
     )
 
     tree = ET.parse(gui_path)
@@ -2996,7 +3294,10 @@ def patch_guisettings(
         sid = el.attrib.get("id", "")
         if sid == "audiooutput.audiodevice":
             cur_dev = (el.text or "").strip()
-            already_alsa_hdmi = cur_dev.startswith("ALSA:default|Default (HDMI") or cur_dev == desired[sid]
+            already_alsa_hdmi = (
+                desired[sid] == ALSA_HDMI_DEFAULT_DEVICE
+                and cur_dev.startswith("ALSA:default|Default (HDMI")
+            ) or cur_dev == desired[sid]
             if not already_alsa_hdmi or el.attrib.get("default") != "false":
                 if not already_alsa_hdmi:
                     el.text = desired[sid]
@@ -3113,6 +3414,8 @@ def _should_upgrade_existing(target: Path, userdata: Path, key: str, home_dir: P
             or "<algorithmdirtyregions>1</algorithmdirtyregions>" in txt
             or "<algorithmdirtyregions>2</algorithmdirtyregions>" in txt
             or "<nofliptimeout>" not in txt
+            or "<memorysize>31457280</memorysize>" in txt
+            or "<chunksize>" not in txt
         )
     if key == "inputstream.adaptive/settings.xml":
         return ">720p<" in txt
@@ -3137,8 +3440,9 @@ def init_userdata(
     base_skin_dir: Path = Path("/usr/share/kodi/addons/skin.estuary"),
     vpu_lib_dir: Path = Path("/usr/local/lib/btv-ffmpeg-v4l2request"),
     drm_modes_paths: list[Path] | None = None,
+    runtime_env_path: Path = RUNTIME_ENV_DEFAULT_PATH,
 ) -> dict[str, str]:
-    """Cria e sincroniza userdata XML, skin AlpineBox TV, SlyGuy, guisettings e Addons33.db."""
+    """Create and synchronize Kodi userdata XML, AlpineBox TV skin, SlyGuy, guisettings, and Addons33.db."""
     userdata = home_dir / ".kodi" / "userdata"
     cdm_dir = home_dir / ".kodi" / "cdm"
     keymaps_dir = userdata / "keymaps"
@@ -3149,9 +3453,10 @@ def init_userdata(
     for directory in (userdata, cdm_dir, keymaps_dir, ia_dir, yt_dir, videos_dir, music_dir):
         directory.mkdir(parents=True, exist_ok=True)
 
+    cache_mb = _get_runtime_int("BTV_KODI_CACHE_MB", 40, 16, 128, runtime_env_path)
     fav_target = userdata / "favourites.xml"
     files: dict[Path, str] = {
-        userdata / "advancedsettings.xml": ADVANCED_SETTINGS_XML,
+        userdata / "advancedsettings.xml": build_advanced_settings_xml(cache_mb),
         fav_target: build_favourites_xml(home_dir),
         userdata / "sources.xml": build_sources_xml(home_dir),
         keymaps_dir / "btv_remote.xml": REMOTE_KEYMAP_XML,
@@ -3172,7 +3477,11 @@ def init_userdata(
     status["estuary_settings"] = sync_estuary_fallback_settings(home_dir)
     status["slyguy_settings"] = sync_slyguy_settings(home_dir, vpu_lib_dir=vpu_lib_dir)
     status["netflix_settings"] = sync_netflix_settings(home_dir, vpu_lib_dir=vpu_lib_dir)
-    status["guisettings"] = patch_guisettings(home_dir, drm_modes_paths=drm_modes_paths)
+    status["guisettings"] = patch_guisettings(
+        home_dir,
+        drm_modes_paths=drm_modes_paths,
+        runtime_env_path=runtime_env_path,
+    )
     status["addons_db"] = sync_addons_db(home_dir)
 
     if _is_root() and home_dir.exists():
@@ -3251,10 +3560,18 @@ def sync_extlinux_boot_menu(
     cma_mb: int = 128,
     include_linuxtv: bool = True,
     default_mode_file: Path = Path("/etc/btv/default-mode"),
+    timeout_ds: int | None = None,
+    runtime_env_path: Path = RUNTIME_ENV_DEFAULT_PATH,
 ) -> dict[str, str]:
-    """Sincroniza cma=<cma_mb>M, TIMEOUT 10, HDMI 720p seguro e menu 3-entradas de forma idempotente."""
+    """Synchronize cma=<cma_mb>M, TIMEOUT, safe 720p HDMI, and 3-entry boot menu idempotently."""
     if paths is None:
         paths = [Path("/extlinux/extlinux.conf"), Path("/boot/extlinux/extlinux.conf")]
+
+    eff_timeout = (
+        int(timeout_ds)
+        if timeout_ds is not None
+        else _get_runtime_int("BTV_BOOT_TIMEOUT_DS", 10, 1, 100, runtime_env_path)
+    )
 
     results: dict[str, str] = {}
     for cfg_path in paths:
@@ -3277,12 +3594,12 @@ def sync_extlinux_boot_menu(
             updated_lines = [
                 _normalize_hdmi_mode_in_append(_set_cma_in_append(ln, cma_mb))
                 if re.match(r"^\s*append\s+", ln, re.IGNORECASE)
-                else _normalize_timeout_line(ln)
+                else _normalize_timeout_line(ln, timeout_ds=eff_timeout)
                 for ln in lines
             ]
             new_raw = "\n".join(updated_lines) + ("\n" if raw.endswith("\n") or updated_lines else "")
         else:
-            # Converte extlinux legado preservando kernel/fdt/initrd e root=UUID originais
+            # Convert legacy extlinux preserving original kernel/fdt/initrd and root=UUID
             entries: list[dict[str, str]] = []
             cur: dict[str, str] = {}
             for ln in lines:
@@ -3342,7 +3659,7 @@ def sync_extlinux_boot_menu(
             out_lines = [
                 "MENU TITLE AlpineBox / LinuxTV Boot Menu",
                 "PROMPT 1",
-                "TIMEOUT 10",
+                f"TIMEOUT {eff_timeout}",
                 f"DEFAULT {default_label}",
                 "",
                 *_fmt_entry("AlpineBox_Desktop", "AlpineBox Desktop (E16 + Hub)", primary_fdt, "desktop"),

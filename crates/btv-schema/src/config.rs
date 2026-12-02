@@ -137,11 +137,11 @@ impl LedBehaviorPreset {
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::Standard => "Padrao equilibrado: Power verde/lime/laranja e red_weak visivel em standby; Net diferencia Ethernet (verde) de Wi-Fi (lime) com blink TX/RX.",
-            Self::Cinema => "Sala/TV: remove piscadas TX/RX no Ethernet/Wi-Fi mantendo status continuo e standby red_weak.",
-            Self::Stealth => "Discreto/Quarto: apaga Power (online e standby) e Net em uso normal; acende apenas em busy, warning, falha de rede ou shutdown.",
-            Self::NightDim => "Noturno suave: sem piscadas e intensidade sugerida de 35% (mantendo standby red_weak legivel).",
-            Self::Diagnostic => "Diagnostico: destaca busy, warning, net_degraded e net_down com blink.",
+            Self::Standard => "Balanced default: green/lime/orange Power, subtle red_weak standby; Ethernet (green) vs Wi-Fi (lime) with TX/RX blink.",
+            Self::Cinema => "Living room / TV: disables TX/RX blinking while keeping solid status colors and red_weak standby.",
+            Self::Stealth => "Discreet / Bedroom: turns off Power (online & standby) and Net in normal use; illuminates only on busy, warning, link error, or shutdown.",
+            Self::NightDim => "Soft night mode: no blinking and 35% global intensity while keeping standby red_weak readable.",
+            Self::Diagnostic => "Diagnostic: highlights busy, warning, net_degraded, and net_down with blinking.",
         }
     }
 
@@ -310,26 +310,26 @@ impl LedSemanticsOverride {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct LedUserConfig {
-    /// Preset de comportamento semantico (standard, cinema, stealth, night_dim, diagnostic).
+    /// Semantic behavior preset (standard, cinema, stealth, night_dim, diagnostic).
     #[serde(default)]
     pub preset: LedBehaviorPreset,
     #[serde(default)]
     pub power_mode: PowerLedMode,
     #[serde(default)]
     pub net_mode: NetLedMode,
-    /// Dimmer global em regime normal (5..=100%).
+    /// Global perceptual dimmer during normal operation (5..=100%).
     #[serde(default = "default_intensity")]
     pub intensity_pct: u8,
-    /// Dimmer especifico durante standby (5..=100%). Quando definido, substitui `intensity_pct` no standby.
+    /// Standby-specific dimmer (5..=100%). Overrides `intensity_pct` in standby when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standby_intensity_pct: Option<u8>,
-    /// Efeito visual animado em wake/online (solid, breathe, heartbeat, dual_wave, warm_shift, candle).
+    /// Animated visual effect in wake/online (solid, breathe, heartbeat, dual_wave, warm_shift, candle).
     #[serde(default)]
     pub effect: LedEffect,
-    /// Velocidade dos efeitos visuais animados (slow, normal, fast).
+    /// Animation speed (slow, normal, fast).
     #[serde(default)]
     pub effect_speed: LedEffectSpeed,
-    /// Sobrescritas manuais por papel semantico (`[leds.semantics]`). Tem prioridade sobre `preset`.
+    /// Per-role semantic overrides (`[leds.semantics]`). Takes precedence over `preset`.
     #[serde(default)]
     pub semantics: LedSemanticsOverride,
 }
@@ -392,10 +392,10 @@ impl IrPowerAction {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct PowerUserConfig {
-    /// Acao ao pressionar Power no controle remoto IR (standby_3tap_poweroff, standby_toggle, poweroff).
+    /// Action when pressing Power on the IR remote (standby_3tap_poweroff, standby_toggle, poweroff).
     #[serde(default)]
     pub button_action: IrPowerAction,
-    /// Janela em ms entre toques no Power para confirmar desligamento em 3 toques.
+    /// Window in ms between consecutive Power taps to confirm shutdown on 3 taps.
     #[serde(default = "default_triple_tap_window_ms")]
     pub triple_tap_window_ms: u32,
 }
@@ -488,15 +488,15 @@ fn default_web_hub_port() -> u16 {
 }
 
 fn default_keymap_console() -> String {
-    "br-abnt2".to_string()
+    "us".to_string()
 }
 
 fn default_keymap_x11() -> String {
-    "br".to_string()
+    "us".to_string()
 }
 
 fn default_locale() -> String {
-    "pt_BR.UTF-8".to_string()
+    "en_US.UTF-8".to_string()
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]

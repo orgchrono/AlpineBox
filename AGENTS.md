@@ -1,38 +1,65 @@
-# AlpineBox — Regras Operacionais & Guardrails SSOT (RK322x / BTV E9)
+# AlpineBox — Operational Guardrails & SSOT Contract (RK322x / Multi-Board)
 
-Este repositório é gerenciado como **Single Source of Truth (SSOT)**. Mantenha estas regras sempre ativas em qualquer tarefa de código, documentação, calibração ou deploy.
+> Language: **English** · [Português (Brasil)](docs/i18n/pt-BR/README.md) · [Español](docs/i18n/es/README.md)
 
-## 1. Fluxo SSOT & Fontes Canônicas
-- **Hardware da placa**: `boards/<placa>.toml` (ex.: `boards/btv-e9-xt-mx5.toml`) define `[[protected_gpios]]`, `[[leds]]` (com `window`, `channel`, `off_state`, `default_duty`/`standby_duty`), `[led_semantics]` (14 papéis) e `[[led_states]]`. Presets de comportamento ficam em `boards/presets/led-behaviors.toml`.
-- **Perfis e máquina**: `profiles/*.toml`, `sources.toml` e `btv.example.toml` (`btv.toml` é local/ignorado; `[leds]`, `[leds.semantics]` e `[power]`). O manifesto [`sources.toml`](sources.toml) (`sources.toml` -> `schemas/sources.schema.json` -> `/etc/btv/sources.json`) é o SSOT único de todas as fontes upstream (Armbian, Nura/Alpine, LibreELEC/Kodi e Rockchip `rkbin`), validado por `validate_sources()` e documentado com matriz de proveniência e atribuições em [`docs/UPSTREAM-REFERENCES.md`](docs/UPSTREAM-REFERENCES.md).
-- **Schema & Renderização**: alterações em structs públicas de `crates/btv-schema/src/{board,config,profile,render,validate}.rs` EXIGEM regenerar `schemas/*.schema.json` via `btv schema export`.
-- **Assets na Box**: `assets/usr-local-bin/btv-led-ctl` é o único controlador ativo (`v0.9.1+`, atual `v0.9.4`); nunca reintroduzir escrita direta em `/dev/mem` ou edição manual em `legacy/btv.sh`. Na inicialização OpenRC, `btv-leds-early` (`sysinit`) inicia `booting` (`NET` apagado via `net_off`), `btv-boot-ready` (`default`) libera `online` + rede real, e o daemon aplica failsafe (`should_auto_finish_boot` em `40 s` / `/run/openrc/started/local`). Sempre reconstruir `/var/cache/rc/deptree` (`rc-update -u`, com timestamp `2025-01-01 00:00:01` acima dos init scripts em `2025-01-01 00:00:00`) ao alterar serviços OpenRC em RK3229 sem RTC. No kernel/U-Boot, `gmac/phy-pins` (`MUX 2` hardware EPHY) controla `gpiochip2:8` e `gpiochip2:14` até o Linux reivindicá-los via `gpio-leds` em `/rk322x-box-btv.dtb` (`default-state = "off"`).
+This repository is managed as a **Single Source of Truth (SSOT)**. Keep these rules active across all code changes, hardware tuning, documentation updates, and OTA/eMMC deployments.
 
-## 2. Guardrails Críticos de Hardware (RK3229 / BTV E9)
-- **Pinos proibidos em probe/calibração/LED**:
-  1. Todos os `[[protected_gpios]]` do SSOT (áudio `1:3`, IR `1:11`, SD card-detect `1:17`, HDMI PHY `2:11`, Wi-Fi reset `2:26`, USB Host/OTG `3:20`/`3:22`, botão reset `3:25`).
-  2. Todos os `RK322X_CRITICAL_BUS_PINS` em `btv-led-ctl` (SDMMC `1:16..21`, eMMC `1:22..31` + `2:7`, UART2 `1:10..11`).
-  3. **`gpiochip2:0..6`**: pinos próximos ao barramento eMMC/NAND (input-only 8 mA) — **NUNCA** testar em varreduras `free_unclaimed` / `--all-free`.
-  4. Pinos com `mux_owner != (MUX UNCLAIMED)` em `/sys/kernel/debug/pinctrl/pinctrl-rockchip-pinctrl/pinmux-pins` (I2S, HDMI I2C/CEC/HPD, `pwm1`, `pwm2`, SPDIF).
-- **Regra do Latch Hi-Z no RK3229**: fechar o file descriptor de `/dev/gpiochip*` NÃO restaura `SWPORTA_DDR` para input. Ao isolar ou liberar um pino, conduza na ordem `low -> high -> hiz` (ou use `hiz_others=true` no `--gpio-rpc`) antes de `release_pin()`.
-- **Não assumir pinagem apenas por `.dtbo`**: na `XT-MX5_V01`, apenas 4 pinos (`gpiochip3:21`, `gpiochip0:1`, `gpiochip2:8`, `gpiochip2:14`) atuam nos LEDs; `gpiochip0:0` e `gpiochip2:9` não produzem efeito óptico. Sempre validar alteração física visualmente.
+---
 
-## 3. Controlador de LEDs, PWM & Dimmer (`btv-led-ctl`)
-- `LedPinDrive.state` permanece restrito a `high | low | hiz` (compatível com `--verify-electrical` em `debugfs`); PWM é opcional via `duty: Some(1..=99)` (`high@<duty>` no `leds.conf`).
-- `PwmController` roda no daemon a 100 Hz com `time.sleep` puro (**proibido** busy-wait spin-loop; `0%` CPU quando todos os pinos são estáticos).
-- O dimmer global (`intensity_pct` `5..100`) e o dimmer específico de standby (`standby_intensity_pct` `5..100`) usam curva perceptual gamma 2.0 (`(pct/100)^2` para `pct < 100`) preservando a razão de mistura entre canais RGB/bicolores.
-- Em `btv-ir-mouse-daemon`, nunca disparar `--standby` ao entrar em `/sbin/poweroff`; aplicar sempre `btv-led-ctl --shutdown` conforme `BTV_IR_POWER_ACTION`.
-- Em `btv-led-ctl --gpio-rpc`, autentique com `sudo -n true 2>/dev/null || printf '%s\n' '<pw>' | sudo -S -v 2>/dev/null; exec sudo -n ...` para nunca vazar senha no `stdin` JSON-line.
+## 1. SSOT Source of Truth & Canonical Artifacts
 
-## 4. Ambiente Windows, Finais de Linha & Rede da Box
-- **Finais de linha**: todos os arquivos sob `assets/`, `boards/`, `docs/` e `schemas/` DEVEM usar **LF (`\n`)**.
-- **Cargo no Windows**: garantir `%USERPROFILE%\.cargo\bin` no `PATH` ou invocar `cargo.exe` pelo caminho completo; usar `PYTHONDONTWRITEBYTECODE=1` em execuções Python.
-- **Rede da Box (`192.168.100.44`)**: manter o cabo Ethernet conectado durante testes SSH/OTA e calibração.
+- **Board Hardware Definitions (`boards/<board>.toml`)**: defines `[storage]`, `[boot]`, `[audio]`, `[display]`, `[performance]`, `[wifi]`, `[memory]`, `[buttons]`, `[ir]`, `[[protected_gpios]]`, `[[leds]]`, `[led_semantics]` (14 semantic roles), and `[[led_states]]`. Behavior presets live in [`boards/presets/led-behaviors.toml`](boards/presets/led-behaviors.toml).
+- **Profiles & Local Configuration (`profiles/*.toml`, `sources.toml`, `btv.example.toml`)**: `btv.toml` is local/git-ignored (`btv init`). [`sources.toml`](sources.toml) (`sources.toml` -> `schemas/sources.schema.json` -> `/etc/btv/sources.json`) is the single upstream manifest for Armbian, Nura/Alpine, LibreELEC/Kodi, and Rockchip `rkbin`, verified by `validate_sources()` and documented in [`docs/UPSTREAM-REFERENCES.md`](docs/UPSTREAM-REFERENCES.md).
+- **Zero Hardcode Rule**: never hardcode board names (`RK3229`, `btv-e9`), UI copy, ALSA devices, capture ceilings, cache sizes, CPU/GPU governors, or thermal thresholds in scripts or skin XML when SSOT runtime env (`/etc/btv/runtime.env`) or Kodi `.po` localization applies.
+- **Schema Synchronization**: any public struct change in `crates/btv-schema/src/{board,config,profile,render,validate}.rs` **requires** regenerating `schemas/*.schema.json` via:
+  ```sh
+  cargo run -p btv-cli -- schema export --out schemas
+  ```
+- **Target Assets (`assets/`)**: `assets/usr-local-bin/btv-led-ctl` (`v0.9.4+`) is the sole active LED controller — never reintroduce raw `/dev/mem` writes or manual edits inside `legacy/btv.sh`.
+- **OpenRC Clockless RK322x Rule**: whenever OpenRC init scripts change on RTC-less RK322x boards, rebuild `/var/cache/rc/deptree` via `rc-update -u` ensuring `deptree` timestamp (`2025-01-01 00:00:01`) exceeds init scripts (`2025-01-01 00:00:00`).
 
-## 5. Gate de Verificação & Higiene Git
-Antes de qualquer commit, executar e observar aprovação integral de:
-1. `btv validate --config btv.example.toml`
-2. `cargo test --workspace` e `cargo clippy --workspace --all-targets -- -D warnings`
-3. `python -B -m unittest discover -s tests/python -v`
-4. `bash -n` em scripts POSIX de `scripts/` e `assets/`
-5. Remover `__pycache__/`, `.pyc` e temporários em `.btv/` antes de `git commit`; nunca commitar `target/`, `.btv/` ou artefatos de `scratch/`.
+---
+
+## 2. Critical Hardware Guardrails (RK3229 / BTV E9)
+
+- **Forbidden Pins in Probe / Calibration / LEDs**:
+  1. All `[[protected_gpios]]` in SSOT (`1:3` `spk-en`, `1:11` IR receiver, `1:17` SD card-detect, `2:11` `vdd-hdmi-phy-regulator`, `2:26` Wi-Fi reset, `3:20`/`3:22` USB Host/OTG 5V, `3:25` Reset/Maskrom button).
+  2. All `RK322X_CRITICAL_BUS_PINS` in `btv-led-ctl` (SDMMC `1:16..21`, eMMC `1:22..31` + `2:7`, UART2 `1:10..11`).
+  3. **`gpiochip2:0..6`**: input-only 8 mA pads adjacent to eMMC/NAND — **never** test in `free_unclaimed` / `--all-free` sweeps.
+  4. Any pin with `mux_owner != (MUX UNCLAIMED)` in `/sys/kernel/debug/pinctrl/pinctrl-rockchip-pinctrl/pinmux-pins` (I2S, HDMI I2C/CEC/HPD, PWM1/PWM2, SPDIF).
+- **RK3229 Hi-Z Latch Rule**: closing `/dev/gpiochip*` does **not** revert `SWPORTA_DDR` back to input. Always transition `low -> high -> hiz` (or `hiz_others=true` in `--gpio-rpc`) before `release_pin()`.
+- **U-Boot FIT Cold-Boot `NET` LED Patch Guardrails (`builder/patch-dtb.py --uboot-fdt`)**:
+  - Back up the first 4 MiB of `/dev/mmcblk2` both on the box (`/var/backups/btv/emmc_bootloader_4mb_orig.img`) and locally (`.btv/backups/`) before writing any U-Boot FIT sectors.
+  - Validate updated FIT header exact byte length (`== 1536`) and `dtc` recompile of `fdt-1` (`<= 65536` bytes) before `dd` to `0x40000` / `0x184200`.
+  - Disable `ethernet@30200000` **only** inside U-Boot `fdt-1` — never disable Ethernet in Linux's `/boot/rk322x-box-btv.dtb`.
+
+---
+
+## 3. LinuxTV, Streaming Sessions & Audio Invariants
+
+- **Never wipe user streaming logins**: `btv-linuxtv-init` and deploy scripts must **never** delete or reset Disney+ (`script.module.slyguy/settings.db` `userdata_*`) or Netflix (`plugin.video.netflix/database/nf_*.sqlite3`) tokens/sessions.
+- **Preserve OBS 48 kHz ALSA HDMI Audio**: LinuxTV mode kills `pulseaudio`, launches `kodi-gbm --audio-backend=alsa`, and enforces `48000 Hz`, `channels=1` (2.0), `config=1` (Fixed), `passthrough=false`, `streamsilence=1`.
+- **Governor Safety**: never force `performance` unconditionally on Mali-400 GPU; keep `simple_ondemand` with fast `BTV_GPU_POLLING_MS=50` scaling to `500 MHz` under load.
+
+---
+
+## 4. LED Controller, PWM & Dimmer (`btv-led-ctl`)
+
+- `LedPinDrive.state` stays strictly `high | low | hiz` (verified electrically via `debugfs`); PWM is `duty: Some(1..=99)` (`high@<duty>` in `/etc/btv/leds.conf`).
+- `PwmController` runs at 100 Hz using pure `time.sleep` (zero busy-wait loops; `0%` CPU on static pins).
+- Global dimmer (`intensity_pct` `5..100`) and standby dimmer (`standby_intensity_pct` `5..100`) use perceptual gamma 2.0 (`(pct/100)^2` for `pct < 100`).
+- `btv-ir-mouse-daemon` must call `btv-led-ctl --shutdown` (never `--standby`) right before `/sbin/poweroff`.
+- For `btv-led-ctl --gpio-rpc`, validate `sudo` ahead of `exec` so passwords never enter JSON-line `stdin`.
+
+---
+
+## 5. Line Endings, Windows Build Env & Verification Gates
+
+- **Pure LF (`\n`)**: every file under `assets/`, `boards/`, `crates/`, `docs/`, `profiles/`, `schemas/`, `tests/`, `builder/`, `README.md`, and `AGENTS.md` **must** use `\n`.
+- **Windows Cargo**: keep `%USERPROFILE%\.cargo\bin` in `PATH` or invoke `cargo.exe` directly; set `PYTHONDONTWRITEBYTECODE=1` for Python runs.
+- **Mandatory Pre-Commit Checks**:
+  1. `btv validate --config btv.example.toml`
+  2. `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`
+  3. `python -B -m unittest discover -s tests/python -v`
+  4. `bash -n` on POSIX scripts under `scripts/` and `assets/`
+  5. Remove `__pycache__/`, `.pyc`, and temporary files in `.btv/` (`target/`, `.btv/`, `btv.toml` are never committed).

@@ -1,19 +1,19 @@
 # ==============================================================================
-# AlpineBox — Catalogo SSOT de Presets de Comportamento (LEDs & Botao Power IR)
-# Sincronizado com crates/btv-schema/src/config.rs (`LedBehaviorPreset`, `IrPowerAction`)
+# AlpineBox — SSOT Behavior Presets Catalog (LEDs & IR Power Button)
+# Synchronized with crates/btv-schema/src/config.rs (`LedBehaviorPreset`, `IrPowerAction`)
 # ==============================================================================
 
 [power_actions.standby_3tap_poweroff]
-description = "Padrao: 1 toque alterna Wake <-> Standby (HDMI off + LED standby); 3 toques rapidos na janela desliga (/sbin/poweroff + shutdown red_strong)."
+description = "Default: 1 press toggles Wake <-> Standby (HDMI off + LED standby); 3 rapid taps within the window power off (/sbin/poweroff + shutdown red_strong)."
 
 [power_actions.standby_toggle]
-description = "Alterna exclusivamente entre Wake e Standby em cada toque do Power IR (nao desliga por 3 toques)."
+description = "Toggles strictly between Wake and Standby on each IR Power press (never powers off on 3 taps)."
 
 [power_actions.poweroff]
-description = "Desligamento imediato ao pressionar Power no controle IR (aplica estado semantico shutdown red_strong e chama /sbin/poweroff)."
+description = "Immediate shutdown on IR Power press (applies shutdown red_strong LED state and runs /sbin/poweroff)."
 
 [presets.standard]
-description = "Padrao equilibrado: Power verde/lime/laranja e red_weak visivel em standby; Net diferencia Ethernet (verde) de Wi-Fi (lime) com blink TX/RX."
+description = "Balanced default: green/lime/orange Power, subtle red_weak standby; Ethernet (green) vs Wi-Fi (lime) with TX/RX blink."
 booting = "blink:green"
 online = "green"
 busy = "lime"
@@ -30,7 +30,7 @@ net_down = "net_red_strong"
 net_off = "net_off"
 
 [presets.cinema]
-description = "Sala/TV: remove piscadas TX/RX no Ethernet/Wi-Fi mantendo status continuo e standby red_weak."
+description = "Living room / TV: disables TX/RX blinking while keeping solid status colors and red_weak standby."
 booting = "green"
 online = "green"
 busy = "lime"
@@ -47,7 +47,7 @@ net_down = "net_red_strong"
 net_off = "net_off"
 
 [presets.stealth]
-description = "Discreto/Quarto: apaga Power (online e standby) e Net em uso normal; acende apenas em busy, warning, falha de rede ou shutdown."
+description = "Discreet / Bedroom: turns off Power (online & standby) and Net in normal use; illuminates only on busy, warning, link error, or shutdown."
 booting = "green"
 online = "off"
 busy = "lime"
@@ -64,7 +64,7 @@ net_down = "net_red_strong"
 net_off = "net_off"
 
 [presets.night_dim]
-description = "Noturno suave: sem piscadas e intensidade sugerida de 35% (mantendo standby red_weak legivel)."
+description = "Soft night mode: no blinking and 35% global intensity while keeping standby red_weak readable."
 suggested_intensity_pct = 35
 suggested_standby_intensity_pct = 100
 booting = "green"
@@ -83,7 +83,7 @@ net_down = "net_red_strong"
 net_off = "net_off"
 
 [presets.diagnostic]
-description = "Diagnostico: destaca busy, warning, net_degraded e net_down com blink."
+description = "Diagnostic: highlights busy, warning, net_degraded, and net_down with blinking."
 booting = "blink:green"
 online = "green"
 busy = "blink:lime"

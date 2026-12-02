@@ -31,8 +31,39 @@ PINCONF_FILE = "/sys/kernel/debug/pinctrl/pinctrl-rockchip-pinctrl/pinconf-pins"
 DEBUG_GPIO_FILE = "/sys/kernel/debug/gpio"
 LEDS_GPIO_DRIVER_DIR = "/sys/bus/platform/drivers/leds-gpio"
 THERMAL_ZONE_GLOB = "/sys/class/thermal/thermal_zone*/temp"
-THERMAL_WARN_HIGH_MC = 88000
-THERMAL_WARN_CLEAR_MC = 82000
+
+
+def _read_thermal_thresholds_mc(runtime_env_path="/etc/btv/runtime.env"):
+    """Reads SSOT thermal warning hysteresis thresholds (millidegrees Celsius)."""
+    high_c, clear_c = 88, 82
+    vals = {}
+    if os.path.exists(runtime_env_path):
+        try:
+            with open(runtime_env_path, "r", encoding="utf-8", errors="ignore") as fh:
+                for raw in fh:
+                    ln = raw.split("#", 1)[0].strip()
+                    if "=" in ln:
+                        k, v = ln.split("=", 1)
+                        vals[k.strip()] = v.strip().strip('"').strip("'")
+        except OSError:
+            pass
+    for key, env_key, default_val in (
+        ("high", "BTV_THERMAL_WARN_HIGH_C", 88),
+        ("clear", "BTV_THERMAL_WARN_CLEAR_C", 82),
+    ):
+        raw = os.environ.get(env_key, "") or vals.get(env_key, "")
+        try:
+            num = int(raw) if raw else default_val
+        except ValueError:
+            num = default_val
+        if key == "high":
+            high_c = max(60, min(105, num))
+        else:
+            clear_c = max(50, min(high_c - 2, num))
+    return high_c * 1000, clear_c * 1000
+
+
+THERMAL_WARN_HIGH_MC, THERMAL_WARN_CLEAR_MC = _read_thermal_thresholds_mc()
 VIRTUAL_NET_PREFIXES = (
     "br-",
     "docker",
@@ -135,11 +166,11 @@ SEMANTIC_ROLE_ORDER = (
 
 DEFAULT_PRESETS = {
     "standard": {
-        "description": "Padrao equilibrado: Power verde/lime/laranja e red_weak visivel em standby; Net diferencia Ethernet (verde) de Wi-Fi (lime) com blink TX/RX.",
+        "description": "Balanced default: green/lime/orange Power, subtle red_weak standby; Ethernet (green) vs Wi-Fi (lime) with TX/RX blink.",
         "semantics": dict(DEFAULT_SEMANTICS),
     },
     "cinema": {
-        "description": "Sala/TV: remove piscadas TX/RX no Ethernet/Wi-Fi mantendo status continuo e standby red_weak.",
+        "description": "Living room / TV: disables TX/RX blinking while keeping solid status colors and red_weak standby.",
         "semantics": {
             **DEFAULT_SEMANTICS,
             "booting": "green",
@@ -148,7 +179,7 @@ DEFAULT_PRESETS = {
         },
     },
     "stealth": {
-        "description": "Discreto/Quarto: apaga Power (online e standby) e Net em uso normal; acende apenas em busy, warning, falha de rede ou shutdown.",
+        "description": "Discreet / Bedroom: turns off Power (online & standby) and Net in normal use; illuminates only on busy, warning, link error, or shutdown.",
         "semantics": {
             **DEFAULT_SEMANTICS,
             "booting": "green",
@@ -161,7 +192,7 @@ DEFAULT_PRESETS = {
         },
     },
     "night_dim": {
-        "description": "Noturno suave: sem piscadas e intensidade sugerida de 35% (mantendo standby red_weak legivel).",
+        "description": "Soft night mode: no blinking and 35% global intensity while keeping standby red_weak readable.",
         "intensity_pct": 35,
         "standby_intensity_pct": 100,
         "semantics": {
@@ -173,7 +204,7 @@ DEFAULT_PRESETS = {
         },
     },
     "diagnostic": {
-        "description": "Diagnostico: destaca busy, warning, net_degraded e net_down com blink.",
+        "description": "Diagnostic: highlights busy, warning, net_degraded, and net_down with blinking.",
         "semantics": {
             **DEFAULT_SEMANTICS,
             "busy": "blink:lime",

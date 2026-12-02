@@ -27,34 +27,50 @@ unset KODI_HOME
 LOG_FILE="/tmp/btv-linuxtv.log"
 
 tune_linuxtv_hw() {
+    _cpu_gov="${BTV_CPU_GOVERNOR:-schedutil}"
+    _gpu_gov="${BTV_GPU_GOVERNOR:-simple_ondemand}"
+    _gpu_poll="${BTV_GPU_POLLING_MS:-50}"
     _hw_cmd='
 modprobe cpufreq-dt 2>/dev/null || true
 for gov in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do
-    [ -w "$gov" ] && echo "ondemand" > "$gov" 2>/dev/null || true
+    if [ -w "$gov" ]; then
+        echo "$1" > "$gov" 2>/dev/null || echo "ondemand" > "$gov" 2>/dev/null || true
+    fi
 done
 [ -w /sys/devices/system/cpu/cpufreq/ondemand/up_threshold ] && echo 55 > /sys/devices/system/cpu/cpufreq/ondemand/up_threshold 2>/dev/null || true
 [ -w /sys/devices/system/cpu/cpufreq/ondemand/sampling_down_factor ] && echo 2 > /sys/devices/system/cpu/cpufreq/ondemand/sampling_down_factor 2>/dev/null || true
 for gpu_gov in /sys/class/devfreq/*gpu*/governor; do
-    [ -w "$gpu_gov" ] && echo "simple_ondemand" > "$gpu_gov" 2>/dev/null || true
+    [ -w "$gpu_gov" ] && echo "$2" > "$gpu_gov" 2>/dev/null || true
 done
+if [ -n "$3" ]; then
+    for gpu_poll in /sys/class/devfreq/*gpu*/polling_interval; do
+        [ -w "$gpu_poll" ] && echo "$3" > "$gpu_poll" 2>/dev/null || true
+    done
+fi
 '
     if [ "$(id -u)" -eq 0 ]; then
-        sh -c "$_hw_cmd"
+        sh -c "$_hw_cmd" _ "$_cpu_gov" "$_gpu_gov" "$_gpu_poll"
     else
-        sudo -n sh -c "$_hw_cmd" 2>/dev/null || true
+        sudo -n sh -c "$_hw_cmd" _ "$_cpu_gov" "$_gpu_gov" "$_gpu_poll" 2>/dev/null || true
     fi
 }
 
 restore_desktop_hw() {
+    _gpu_poll="${BTV_GPU_POLLING_MS:-50}"
     _rst_cmd='
 for gpu_gov in /sys/class/devfreq/*gpu*/governor; do
     [ -w "$gpu_gov" ] && echo "simple_ondemand" > "$gpu_gov" 2>/dev/null || true
 done
+if [ -n "$1" ]; then
+    for gpu_poll in /sys/class/devfreq/*gpu*/polling_interval; do
+        [ -w "$gpu_poll" ] && echo "$1" > "$gpu_poll" 2>/dev/null || true
+    done
+fi
 '
     if [ "$(id -u)" -eq 0 ]; then
-        sh -c "$_rst_cmd"
+        sh -c "$_rst_cmd" _ "$_gpu_poll"
     else
-        sudo -n sh -c "$_rst_cmd" 2>/dev/null || true
+        sudo -n sh -c "$_rst_cmd" _ "$_gpu_poll" 2>/dev/null || true
     fi
 }
 
@@ -65,17 +81,18 @@ else
 fi
 tune_linuxtv_hw
 
-if [ -f /etc/rc_keymaps/btv_e9.toml ] && [ -x /usr/bin/python3 ] && [ -f /usr/local/bin/btv-ir-mouse-daemon ]; then
+IR_KEYMAP="${BTV_IR_KEYMAP:-/etc/rc_keymaps/btv_e9.toml}"
+if [ -n "$IR_KEYMAP" ] && [ -f "$IR_KEYMAP" ] && [ -x /usr/bin/python3 ] && [ -f /usr/local/bin/btv-ir-mouse-daemon ]; then
     if [ "$(id -u)" -eq 0 ]; then
-        /usr/bin/python3 /usr/local/bin/btv-ir-mouse-daemon --load-keymap /etc/rc_keymaps/btv_e9.toml >/dev/null 2>&1 || true
+        /usr/bin/python3 /usr/local/bin/btv-ir-mouse-daemon --load-keymap "$IR_KEYMAP" >/dev/null 2>&1 || true
     else
-        sudo -n /usr/bin/python3 /usr/local/bin/btv-ir-mouse-daemon --load-keymap /etc/rc_keymaps/btv_e9.toml >/dev/null 2>&1 || true
+        sudo -n /usr/bin/python3 /usr/local/bin/btv-ir-mouse-daemon --load-keymap "$IR_KEYMAP" >/dev/null 2>&1 || true
     fi
 fi
 
 set_session_mode "linuxtv"
 
-# Aguarda o Xorg liberar DRM master (/dev/dri/card0) antes de subir o Kodi GBM
+# Wait for Xorg to release DRM master (/dev/dri/card0) before launching Kodi GBM
 i=0
 while [ "$i" -lt 10 ]; do
     pgrep -x Xorg >/dev/null 2>&1 || break
@@ -125,11 +142,19 @@ if [ -r /usr/local/lib/btv-ffmpeg-v4l2request/libavcodec.so.60 ]; then
     printf '%s\n' "INFO: FFmpeg V4L2-Request VPU ativo (/usr/local/lib/btv-ffmpeg-v4l2request)" >>"$LOG_FILE"
 fi
 
-printf '%s\n' "INFO: iniciando $KODI_BIN --audio-backend=alsa $KODI_EXTRA (HOME=$HOME)" >>"$LOG_FILE"
+PRIO_PREFIX=""
+if command -v ionice >/dev/null 2>&1 && ionice -c 2 -n 0 true 2>/dev/null; then
+    PRIO_PREFIX="ionice -c 2 -n 0"
+fi
+if command -v nice >/dev/null 2>&1 && nice -n -5 true 2>/dev/null; then
+    PRIO_PREFIX="${PRIO_PREFIX:+$PRIO_PREFIX }nice -n -5"
+fi
+
+printf '%s\n' "INFO: iniciando $PRIO_PREFIX $KODI_BIN --audio-backend=alsa $KODI_EXTRA (HOME=$HOME)" >>"$LOG_FILE"
 if [ -n "$KODI_EXTRA" ]; then
-    "$KODI_BIN" --audio-backend=alsa "$KODI_EXTRA" "$@" >>"$LOG_FILE" 2>&1
+    $PRIO_PREFIX "$KODI_BIN" --audio-backend=alsa "$KODI_EXTRA" "$@" >>"$LOG_FILE" 2>&1
 else
-    "$KODI_BIN" --audio-backend=alsa "$@" >>"$LOG_FILE" 2>&1
+    $PRIO_PREFIX "$KODI_BIN" --audio-backend=alsa "$@" >>"$LOG_FILE" 2>&1
 fi
 RC=$?
 
