@@ -13,14 +13,14 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
-ALPINEBOX_SKIN_REV = "4"
+ALPINEBOX_SKIN_REV = "5"
 
 ADVANCED_SETTINGS_XML = """<advancedsettings version="1.0">
-  <imageres>540</imageres>
-  <fanartres>720</fanartres>
+  <imageres>720</imageres>
+  <fanartres>1080</fanartres>
   <cache>
     <buffermode>1</buffermode>
-    <memorysize>20971520</memorysize>
+    <memorysize>31457280</memorysize>
     <readfactor>4.0</readfactor>
   </cache>
   <network>
@@ -71,6 +71,7 @@ REMOTE_KEYMAP_XML = """<keymap>
       <escape>Back</escape>
       <menu>ContextMenu</menu>
       <config>ActivateWindow(Settings)</config>
+      <info>Info</info>
       <f7>ActivateWindow(Settings)</f7>
       <f12>Info</f12>
       <play_pause>PlayPause</play_pause>
@@ -93,6 +94,7 @@ REMOTE_KEYMAP_XML = """<keymap>
     <keyboard>
       <play_pause>PlayPause</play_pause>
       <menu>OSD</menu>
+      <info>PlayerProcessInfo</info>
       <f12>PlayerProcessInfo</f12>
       <volume_up>VolumeUp</volume_up>
       <volume_down>VolumeDown</volume_down>
@@ -130,15 +132,15 @@ ESTUARY_HIDE_EMPTY_SETTINGS: tuple[str, ...] = (
 
 ALPINEBOX_COLORS_DEFAULTS_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <colors>
-\t<color name="primary_background">FF0B101B</color>
-\t<color name="secondary_background">33142038</color>
-\t<color name="dialog_tint">FF121826</color>
-\t<color name="background">FF070A10</color>
-\t<color name="bg_image">FF68748B</color>
-\t<color name="bg_overlay">48FFFFFF</color>
+\t<color name="primary_background">FF070A10</color>
+\t<color name="secondary_background">33121A2B</color>
+\t<color name="dialog_tint">FF0D1322</color>
+\t<color name="background">FF05080E</color>
+\t<color name="bg_image">FF5A657A</color>
+\t<color name="bg_overlay">38FFFFFF</color>
 \t<color name="black">FF000000</color>
-\t<color name="white">FFF2F5F9</color>
-\t<color name="grey">FFA4B0C0</color>
+\t<color name="white">FFF4F7FB</color>
+\t<color name="grey">FF9AA7B8</color>
 \t<color name="blue">FF7ACAFE</color>
 \t<color name="red">FFCE4421</color>
 \t<color name="button_focus">FF00A8E8</color>
@@ -146,9 +148,11 @@ ALPINEBOX_COLORS_DEFAULTS_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t<color name="disney_accent">FF00A8E8</color>
 \t<color name="netflix_accent">FFE50914</color>
 \t<color name="youtube_accent">FFFF2626</color>
-\t<color name="card_surface">F0141B2D</color>
-\t<color name="card_surface_focus">FF1B253E</color>
-\t<color name="hero_glass">D80A0F1A</color>
+\t<color name="card_surface">F2121828</color>
+\t<color name="card_surface_focus">FF1A243C</color>
+\t<color name="card_border">24FFFFFF</color>
+\t<color name="hero_glass">E0090E1A</color>
+\t<color name="topbar_glass">EB070A10</color>
 \t<color name="text_shadow">33000000</color>
 \t<color name="border_alpha">60FFFFFF</color>
 \t<color name="disabled">40FFFFFF</color>
@@ -186,13 +190,27 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t<param name="focused">false</param>
 \t\t<definition>
 \t\t\t<control type="image">
+\t\t\t\t<left>10</left>
+\t\t\t\t<top>10</top>
+\t\t\t\t<width>426</width>
+\t\t\t\t<height>336</height>
+\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
+\t\t\t\t<visible>!$PARAM[focused]</visible>
+\t\t\t</control>
+\t\t\t<control type="image">
+\t\t\t\t<left>11</left>
+\t\t\t\t<top>11</top>
+\t\t\t\t<width>424</width>
+\t\t\t\t<height>334</height>
+\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
+\t\t\t\t<visible>!$PARAM[focused]</visible>
+\t\t\t</control>
+\t\t\t<control type="image">
 \t\t\t\t<left>7</left>
 \t\t\t\t<top>7</top>
 \t\t\t\t<width>432</width>
 \t\t\t\t<height>342</height>
 \t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
-\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t<bordersize>8</bordersize>
 \t\t\t\t<visible>$PARAM[focused] + String.Contains(Container.PluginName,netflix)</visible>
 \t\t\t\t<include condition="$PARAM[focused]">Animation_FocusTextureFade</include>
 \t\t\t</control>
@@ -202,8 +220,6 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<width>432</width>
 \t\t\t\t<height>342</height>
 \t\t\t\t<texture colordiffuse="youtube_accent">colors/white.png</texture>
-\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t<bordersize>8</bordersize>
 \t\t\t\t<visible>$PARAM[focused] + String.Contains(Container.PluginName,youtube)</visible>
 \t\t\t\t<include condition="$PARAM[focused]">Animation_FocusTextureFade</include>
 \t\t\t</control>
@@ -213,8 +229,6 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<width>432</width>
 \t\t\t\t<height>342</height>
 \t\t\t\t<texture colordiffuse="button_focus">colors/white.png</texture>
-\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t<bordersize>8</bordersize>
 \t\t\t\t<visible>$PARAM[focused] + !String.Contains(Container.PluginName,netflix) + !String.Contains(Container.PluginName,youtube)</visible>
 \t\t\t\t<include condition="$PARAM[focused]">Animation_FocusTextureFade</include>
 \t\t\t</control>
@@ -223,9 +237,8 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<top>11</top>
 \t\t\t\t<width>424</width>
 \t\t\t\t<height>334</height>
-\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
-\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t<bordersize>4</bordersize>
+\t\t\t\t<texture colordiffuse="card_surface_focus">colors/white.png</texture>
+\t\t\t\t<visible>$PARAM[focused]</visible>
 \t\t\t</control>
 \t\t\t<control type="image">
 \t\t\t\t<left>15</left>
@@ -348,7 +361,7 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<top>0</top>
 \t\t\t\t<width>1920</width>
 \t\t\t\t<height>1080</height>
-\t\t\t\t<texture colordiffuse="CC070A10">colors/black.png</texture>
+\t\t\t\t<texture colordiffuse="CC05080E">colors/black.png</texture>
 \t\t\t\t<visible>!String.IsEmpty(ListItem.Art(fanart)) + !Container.Content(images)</visible>
 \t\t\t</control>
 \t\t</control>
@@ -368,9 +381,14 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<top>0</top>
 \t\t\t\t\t<width>1800</width>
 \t\t\t\t\t<height>162</height>
+\t\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
+\t\t\t\t</control>
+\t\t\t\t<control type="image">
+\t\t\t\t\t<left>1</left>
+\t\t\t\t\t<top>1</top>
+\t\t\t\t\t<width>1798</width>
+\t\t\t\t\t<height>160</height>
 \t\t\t\t\t<texture colordiffuse="hero_glass">colors/black.png</texture>
-\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t<bordersize>4</bordersize>
 \t\t\t\t</control>
 \t\t\t\t<control type="image">
 \t\t\t\t\t<left>0</left>
@@ -582,20 +600,6 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t<defaultcontrol>9000</defaultcontrol>
 \t<backgroundcolor>background</backgroundcolor>
 \t<controls>
-\t\t<control type="button" id="20000">
-\t\t\t<include>HiddenObject</include>
-\t\t\t<animation effect="fade" time="200" start="100" end="0">Focus</animation>
-\t\t\t<onfocus>SetFocus(2000)</onfocus>
-\t\t\t<onclick>noop</onclick>
-\t\t\t<visible allowhiddenfocus="true">Control.HasFocus(20000)</visible>
-\t\t</control>
-\t\t<control type="button" id="20001">
-\t\t\t<include>HiddenObject</include>
-\t\t\t<animation effect="fade" time="200" start="100" end="0">Focus</animation>
-\t\t\t<onfocus>SetFocus(2000)</onfocus>
-\t\t\t<onclick>noop</onclick>
-\t\t\t<visible allowhiddenfocus="true">Control.HasFocus(20001)</visible>
-\t\t</control>
 \t\t<include>DefaultBackground</include>
 \t\t<control type="multiimage">
 \t\t\t<depth>DepthBackground</depth>
@@ -609,18 +613,18 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t<imagepath background="true" colordiffuse="bg_overlay">$VAR[HomeFanartVar]</imagepath>
 \t\t\t<visible>!Player.HasMedia</visible>
 \t\t</control>
+\t\t<control type="image">
+\t\t\t<include>FullScreenDimensions</include>
+\t\t\t<texture colordiffuse="CC05080E">colors/black.png</texture>
+\t\t\t<visible>!Player.HasMedia</visible>
+\t\t</control>
 \t\t<control type="group">
 \t\t\t<animation effect="fade" start="100" end="0" time="180" tween="sine" condition="$EXP[infodialog_active]">Conditional</animation>
 \t\t\t<control type="group" id="2000">
-\t\t\t\t<left>462</left>
-\t\t\t\t<animation type="Conditional" condition="Control.IsVisible(20000)" reversible="false">
-\t\t\t\t\t<effect type="slide" end="0,20" time="60" tween="sine" />
-\t\t\t\t\t<effect type="slide" end="0,-20" time="120" tween="sine" delay="60" />
-\t\t\t\t</animation>
-\t\t\t\t<animation type="Conditional" condition="Control.IsVisible(20001)" reversible="false">
-\t\t\t\t\t<effect type="slide" end="0,-20" time="60" tween="sine" />
-\t\t\t\t\t<effect type="slide" end="0,20" time="120" tween="sine" delay="60" />
-\t\t\t\t</animation>
+\t\t\t\t<left>0</left>
+\t\t\t\t<top>98</top>
+\t\t\t\t<width>1920</width>
+\t\t\t\t<height>982</height>
 \t\t\t\t<include>OpenClose_Right</include>
 \t\t\t\t<control type="group" id="19000">
 \t\t\t\t\t<visible>String.IsEqual(Container(9000).ListItem.Property(id),streaming)</visible>
@@ -628,90 +632,237 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t<param name="id" value="streaming"/>
 \t\t\t\t\t</include>
 \t\t\t\t\t<control type="group">
-\t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t<height>460</height>
-\t\t\t\t\t\t<control type="grouplist" id="19001">
-\t\t\t\t\t\t\t<include>WidgetGroupListCommon</include>
-\t\t\t\t\t\t\t<ondown>19200</ondown>
-\t\t\t\t\t\t\t<pagecontrol>19010</pagecontrol>
-\t\t\t\t\t\t\t<include content="WidgetListSquare">
-\t\t\t\t\t\t\t\t<param name="content_path" value="addons://sources/video/"/>
-\t\t\t\t\t\t\t\t<param name="widget_header" value="Apps de Streaming"/>
-\t\t\t\t\t\t\t\t<param name="widget_target" value="videos"/>
-\t\t\t\t\t\t\t\t<param name="sortby" value="lastused"/>
-\t\t\t\t\t\t\t\t<param name="sortorder" value="descending"/>
-\t\t\t\t\t\t\t\t<param name="list_id" value="19100"/>
-\t\t\t\t\t\t\t\t<param name="fallback_icon" value="DefaultAddon.png"/>
-\t\t\t\t\t\t\t</include>
+\t\t\t\t\t\t<left>64</left>
+\t\t\t\t\t\t<top>14</top>
+\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t<height>150</height>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>0</left>
+\t\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t\t<height>150</height>
+\t\t\t\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>1</left>
+\t\t\t\t\t\t\t<top>1</top>
+\t\t\t\t\t\t\t<width>1790</width>
+\t\t\t\t\t\t\t<height>148</height>
+\t\t\t\t\t\t\t<texture colordiffuse="hero_glass">colors/black.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>0</left>
+\t\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t\t<width>6</width>
+\t\t\t\t\t\t\t<height>150</height>
+\t\t\t\t\t\t\t<texture colordiffuse="button_focus">colors/white.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>32</left>
+\t\t\t\t\t\t\t<top>16</top>
+\t\t\t\t\t\t\t<width>1400</width>
+\t\t\t\t\t\t\t<height>46</height>
+\t\t\t\t\t\t\t<font>font36_title</font>
+\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t<label>AlpineBox TV • Cinema Full HD</label>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>32</left>
+\t\t\t\t\t\t\t<top>68</top>
+\t\t\t\t\t\t\t<width>1500</width>
+\t\t\t\t\t\t\t<height>32</height>
+\t\t\t\t\t\t\t<font>font12</font>
+\t\t\t\t\t\t\t<textcolor>blue</textcolor>
+\t\t\t\t\t\t\t<label>1080p 60 Hz • VPU Hardware RK3229 • Widevine L3 • Áudio HDMI 48 kHz</label>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>32</left>
+\t\t\t\t\t\t\t<top>104</top>
+\t\t\t\t\t\t\t<width>1500</width>
+\t\t\t\t\t\t\t<height>28</height>
+\t\t\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t\t\t\t<label>Setas navegam • OK abre • Menu exibe opções/legenda • Voltar retorna</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="group">
-\t\t\t\t\t\t<left>50</left>
-\t\t\t\t\t\t<top>470</top>
-\t\t\t\t\t\t<right>30</right>
-\t\t\t\t\t\t<bottom>75</bottom>
+\t\t\t\t\t\t<left>64</left>
+\t\t\t\t\t\t<top>184</top>
+\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t<height>260</height>
 \t\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t\t<left>12</left>
+\t\t\t\t\t\t\t<left>4</left>
+\t\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t\t<width>900</width>
+\t\t\t\t\t\t\t<height>34</height>
+\t\t\t\t\t\t\t<font>font25_title</font>
+\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t<label>Apps de Streaming</label>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="panel" id="19100">
+\t\t\t\t\t\t\t<left>0</left>
+\t\t\t\t\t\t\t<top>40</top>
+\t\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t\t<height>220</height>
+\t\t\t\t\t\t\t<orientation>horizontal</orientation>
+\t\t\t\t\t\t\t<onup>9000</onup>
+\t\t\t\t\t\t\t<ondown>19200</ondown>
+\t\t\t\t\t\t\t<onleft>19100</onleft>
+\t\t\t\t\t\t\t<onright>19100</onright>
+\t\t\t\t\t\t\t<preloaditems>2</preloaditems>
+\t\t\t\t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
+\t\t\t\t\t\t\t<itemlayout width="256" height="216">
+\t\t\t\t\t\t\t\t<control type="group">
+\t\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t\t<left>8</left>
+\t\t\t\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t\t\t\t<width>240</width>
+\t\t\t\t\t\t\t\t\t\t<height>200</height>
+\t\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t\t<left>9</left>
+\t\t\t\t\t\t\t\t\t\t<top>9</top>
+\t\t\t\t\t\t\t\t\t\t<width>238</width>
+\t\t\t\t\t\t\t\t\t\t<height>198</height>
+\t\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t\t<left>56</left>
+\t\t\t\t\t\t\t\t\t\t<top>22</top>
+\t\t\t\t\t\t\t\t\t\t<width>144</width>
+\t\t\t\t\t\t\t\t\t\t<height>120</height>
+\t\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t\t\t\t<texture fallback="DefaultAddon.png" background="true">$INFO[ListItem.Icon]</texture>
+\t\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t\t\t\t<left>16</left>
+\t\t\t\t\t\t\t\t\t\t<top>152</top>
+\t\t\t\t\t\t\t\t\t\t<width>224</width>
+\t\t\t\t\t\t\t\t\t\t<height>42</height>
+\t\t\t\t\t\t\t\t\t\t<font>font12</font>
+\t\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t</itemlayout>
+\t\t\t\t\t\t\t<focusedlayout width="256" height="216">
+\t\t\t\t\t\t\t\t<control type="group">
+\t\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="104" time="120" tween="sine" easing="inout" center="128,108">Focus</animation>
+\t\t\t\t\t\t\t\t\t<animation effect="zoom" start="104" end="100" time="120" tween="sine" easing="inout" center="128,108">UnFocus</animation>
+\t\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t\t<left>4</left>
+\t\t\t\t\t\t\t\t\t\t<top>4</top>
+\t\t\t\t\t\t\t\t\t\t<width>248</width>
+\t\t\t\t\t\t\t\t\t\t<height>208</height>
+\t\t\t\t\t\t\t\t\t\t<texture colordiffuse="button_focus">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t\t<left>8</left>
+\t\t\t\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t\t\t\t<width>240</width>
+\t\t\t\t\t\t\t\t\t\t<height>200</height>
+\t\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface_focus">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t\t<left>56</left>
+\t\t\t\t\t\t\t\t\t\t<top>22</top>
+\t\t\t\t\t\t\t\t\t\t<width>144</width>
+\t\t\t\t\t\t\t\t\t\t<height>120</height>
+\t\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t\t\t\t<texture fallback="DefaultAddon.png" background="true">$INFO[ListItem.Icon]</texture>
+\t\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t\t\t\t<left>16</left>
+\t\t\t\t\t\t\t\t\t\t<top>152</top>
+\t\t\t\t\t\t\t\t\t\t<width>224</width>
+\t\t\t\t\t\t\t\t\t\t<height>42</height>
+\t\t\t\t\t\t\t\t\t\t<font>font12</font>
+\t\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t</focusedlayout>
+\t\t\t\t\t\t\t<content target="videos" sortby="lastused" sortorder="descending">addons://sources/video/</content>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t</control>
+\t\t\t\t\t<control type="group">
+\t\t\t\t\t\t<left>64</left>
+\t\t\t\t\t\t<top>462</top>
+\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t<height>494</height>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>4</left>
 \t\t\t\t\t\t\t<top>0</top>
 \t\t\t\t\t\t\t<width>1100</width>
-\t\t\t\t\t\t\t<height>44</height>
-\t\t\t\t\t\t\t<font>font30_title</font>
+\t\t\t\t\t\t\t<height>36</height>
+\t\t\t\t\t\t\t<font>font25_title</font>
 \t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t<label>Acesso Rápido • Disney+ &amp; Netflix</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="panel" id="19200">
 \t\t\t\t\t\t\t<left>0</left>
-\t\t\t\t\t\t\t<top>50</top>
-\t\t\t\t\t\t\t<width>1370</width>
-\t\t\t\t\t\t\t<height>450</height>
+\t\t\t\t\t\t\t<top>42</top>
+\t\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t\t<height>452</height>
 \t\t\t\t\t\t\t<orientation>vertical</orientation>
 \t\t\t\t\t\t\t<onleft>9000</onleft>
 \t\t\t\t\t\t\t<onright>9000</onright>
-\t\t\t\t\t\t\t<onup>19100</onup>
+\t\t\t\t\t\t\t<onup condition="Integer.IsGreater(Container(19100).NumItems,0)">19100</onup>
+\t\t\t\t\t\t\t<onup condition="!Integer.IsGreater(Container(19100).NumItems,0)">9000</onup>
 \t\t\t\t\t\t\t<ondown>19200</ondown>
 \t\t\t\t\t\t\t<preloaditems>2</preloaditems>
 \t\t\t\t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
-\t\t\t\t\t\t\t<itemlayout width="336" height="218">
+\t\t\t\t\t\t\t<itemlayout width="448" height="224">
 \t\t\t\t\t\t\t\t<control type="group">
 \t\t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t\t<left>6</left>
-\t\t\t\t\t\t\t\t\t\t<top>6</top>
-\t\t\t\t\t\t\t\t\t\t<width>320</width>
-\t\t\t\t\t\t\t\t\t\t<height>204</height>
-\t\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
-\t\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t\t\t\t<bordersize>4</bordersize>
+\t\t\t\t\t\t\t\t\t\t<left>8</left>
+\t\t\t\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t\t\t\t<width>432</width>
+\t\t\t\t\t\t\t\t\t\t<height>208</height>
+\t\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t\t<left>10</left>
-\t\t\t\t\t\t\t\t\t\t<top>10</top>
-\t\t\t\t\t\t\t\t\t\t<width>312</width>
+\t\t\t\t\t\t\t\t\t\t<left>9</left>
+\t\t\t\t\t\t\t\t\t\t<top>9</top>
+\t\t\t\t\t\t\t\t\t\t<width>430</width>
+\t\t\t\t\t\t\t\t\t\t<height>206</height>
+\t\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t\t<left>9</left>
+\t\t\t\t\t\t\t\t\t\t<top>9</top>
+\t\t\t\t\t\t\t\t\t\t<width>430</width>
 \t\t\t\t\t\t\t\t\t\t<height>4</height>
 \t\t\t\t\t\t\t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
 \t\t\t\t\t\t\t\t\t\t<visible>String.IsEqual(ListItem.Property(brand),netflix)</visible>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t\t<left>10</left>
-\t\t\t\t\t\t\t\t\t\t<top>10</top>
-\t\t\t\t\t\t\t\t\t\t<width>312</width>
+\t\t\t\t\t\t\t\t\t\t<left>9</left>
+\t\t\t\t\t\t\t\t\t\t<top>9</top>
+\t\t\t\t\t\t\t\t\t\t<width>430</width>
 \t\t\t\t\t\t\t\t\t\t<height>4</height>
 \t\t\t\t\t\t\t\t\t\t<texture colordiffuse="disney_accent">colors/white.png</texture>
 \t\t\t\t\t\t\t\t\t\t<visible>!String.IsEqual(ListItem.Property(brand),netflix)</visible>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t\t<left>92</left>
+\t\t\t\t\t\t\t\t\t\t<left>140</left>
 \t\t\t\t\t\t\t\t\t\t<top>26</top>
-\t\t\t\t\t\t\t\t\t\t<width>148</width>
-\t\t\t\t\t\t\t\t\t\t<height>92</height>
+\t\t\t\t\t\t\t\t\t\t<width>168</width>
+\t\t\t\t\t\t\t\t\t\t<height>94</height>
 \t\t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
 \t\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="textbox">
 \t\t\t\t\t\t\t\t\t\t<left>20</left>
-\t\t\t\t\t\t\t\t\t\t<top>124</top>
-\t\t\t\t\t\t\t\t\t\t<width>292</width>
-\t\t\t\t\t\t\t\t\t\t<height>46</height>
-\t\t\t\t\t\t\t\t\t\t<font>font12</font>
+\t\t\t\t\t\t\t\t\t\t<top>126</top>
+\t\t\t\t\t\t\t\t\t\t<width>408</width>
+\t\t\t\t\t\t\t\t\t\t<height>44</height>
+\t\t\t\t\t\t\t\t\t\t<font>font13</font>
 \t\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t\t\t\t<align>center</align>
 \t\t\t\t\t\t\t\t\t\t<aligny>center</aligny>
@@ -720,8 +871,8 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t\t\t\t<left>20</left>
 \t\t\t\t\t\t\t\t\t\t<top>170</top>
-\t\t\t\t\t\t\t\t\t\t<width>292</width>
-\t\t\t\t\t\t\t\t\t\t<height>28</height>
+\t\t\t\t\t\t\t\t\t\t<width>408</width>
+\t\t\t\t\t\t\t\t\t\t<height>30</height>
 \t\t\t\t\t\t\t\t\t\t<font>font10</font>
 \t\t\t\t\t\t\t\t\t\t<textcolor>grey</textcolor>
 \t\t\t\t\t\t\t\t\t\t<align>center</align>
@@ -729,49 +880,47 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t</itemlayout>
-\t\t\t\t\t\t\t<focusedlayout width="336" height="218">
+\t\t\t\t\t\t\t<focusedlayout width="448" height="224">
 \t\t\t\t\t\t\t\t<control type="group">
-\t\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="105" time="120" tween="sine" easing="inout" center="166,108">Focus</animation>
-\t\t\t\t\t\t\t\t\t<animation effect="zoom" start="105" end="100" time="120" tween="sine" easing="inout" center="166,108">UnFocus</animation>
+\t\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="104" time="120" tween="sine" easing="inout" center="224,112">Focus</animation>
+\t\t\t\t\t\t\t\t\t<animation effect="zoom" start="104" end="100" time="120" tween="sine" easing="inout" center="224,112">UnFocus</animation>
 \t\t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t\t<left>2</left>
-\t\t\t\t\t\t\t\t\t\t<top>2</top>
-\t\t\t\t\t\t\t\t\t\t<width>328</width>
-\t\t\t\t\t\t\t\t\t\t<height>212</height>
+\t\t\t\t\t\t\t\t\t\t<left>4</left>
+\t\t\t\t\t\t\t\t\t\t<top>4</top>
+\t\t\t\t\t\t\t\t\t\t<width>440</width>
+\t\t\t\t\t\t\t\t\t\t<height>216</height>
 \t\t\t\t\t\t\t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
 \t\t\t\t\t\t\t\t\t\t<visible>String.IsEqual(ListItem.Property(brand),netflix)</visible>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t\t<left>2</left>
-\t\t\t\t\t\t\t\t\t\t<top>2</top>
-\t\t\t\t\t\t\t\t\t\t<width>328</width>
-\t\t\t\t\t\t\t\t\t\t<height>212</height>
+\t\t\t\t\t\t\t\t\t\t<left>4</left>
+\t\t\t\t\t\t\t\t\t\t<top>4</top>
+\t\t\t\t\t\t\t\t\t\t<width>440</width>
+\t\t\t\t\t\t\t\t\t\t<height>216</height>
 \t\t\t\t\t\t\t\t\t\t<texture colordiffuse="disney_accent">colors/white.png</texture>
 \t\t\t\t\t\t\t\t\t\t<visible>!String.IsEqual(ListItem.Property(brand),netflix)</visible>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t\t<left>6</left>
-\t\t\t\t\t\t\t\t\t\t<top>6</top>
-\t\t\t\t\t\t\t\t\t\t<width>320</width>
-\t\t\t\t\t\t\t\t\t\t<height>204</height>
+\t\t\t\t\t\t\t\t\t\t<left>8</left>
+\t\t\t\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t\t\t\t<width>432</width>
+\t\t\t\t\t\t\t\t\t\t<height>208</height>
 \t\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface_focus">colors/white.png</texture>
-\t\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t\t\t\t<bordersize>4</bordersize>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t\t<left>92</left>
+\t\t\t\t\t\t\t\t\t\t<left>140</left>
 \t\t\t\t\t\t\t\t\t\t<top>26</top>
-\t\t\t\t\t\t\t\t\t\t<width>148</width>
-\t\t\t\t\t\t\t\t\t\t<height>92</height>
+\t\t\t\t\t\t\t\t\t\t<width>168</width>
+\t\t\t\t\t\t\t\t\t\t<height>94</height>
 \t\t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
 \t\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="textbox">
 \t\t\t\t\t\t\t\t\t\t<left>20</left>
-\t\t\t\t\t\t\t\t\t\t<top>124</top>
-\t\t\t\t\t\t\t\t\t\t<width>292</width>
-\t\t\t\t\t\t\t\t\t\t<height>46</height>
-\t\t\t\t\t\t\t\t\t\t<font>font12</font>
+\t\t\t\t\t\t\t\t\t\t<top>126</top>
+\t\t\t\t\t\t\t\t\t\t<width>408</width>
+\t\t\t\t\t\t\t\t\t\t<height>44</height>
+\t\t\t\t\t\t\t\t\t\t<font>font13</font>
 \t\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t\t\t\t<align>center</align>
 \t\t\t\t\t\t\t\t\t\t<aligny>center</aligny>
@@ -780,8 +929,8 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t\t\t\t<left>20</left>
 \t\t\t\t\t\t\t\t\t\t<top>170</top>
-\t\t\t\t\t\t\t\t\t\t<width>292</width>
-\t\t\t\t\t\t\t\t\t\t<height>28</height>
+\t\t\t\t\t\t\t\t\t\t<width>408</width>
+\t\t\t\t\t\t\t\t\t\t<height>30</height>
 \t\t\t\t\t\t\t\t\t\t<font>font10</font>
 \t\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t\t\t\t<align>center</align>
@@ -858,63 +1007,68 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<control type="image">
 \t\t\t\t\t\t<left>0</left>
 \t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t<width>1458</width>
-\t\t\t\t\t\t<height>1080</height>
+\t\t\t\t\t\t<width>1920</width>
+\t\t\t\t\t\t<height>982</height>
 \t\t\t\t\t\t<aspectratio>scale</aspectratio>
-\t\t\t\t\t\t<colordiffuse>34FFFFFF</colordiffuse>
+\t\t\t\t\t\t<colordiffuse>2EFFFFFF</colordiffuse>
 \t\t\t\t\t\t<texture background="true">special://home/addons/slyguy.disney.plus/fanart.jpg</texture>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="group">
-\t\t\t\t\t\t<left>56</left>
-\t\t\t\t\t\t<top>92</top>
-\t\t\t\t\t\t<width>1340</width>
-\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t<left>64</left>
+\t\t\t\t\t\t<top>14</top>
+\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t<height>172</height>
 \t\t\t\t\t\t<control type="image">
 \t\t\t\t\t\t\t<left>0</left>
 \t\t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t\t<width>1340</width>
-\t\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t\t<height>172</height>
+\t\t\t\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>1</left>
+\t\t\t\t\t\t\t<top>1</top>
+\t\t\t\t\t\t\t<width>1790</width>
+\t\t\t\t\t\t\t<height>170</height>
 \t\t\t\t\t\t\t<texture colordiffuse="hero_glass">colors/black.png</texture>
-\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t<bordersize>4</bordersize>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
 \t\t\t\t\t\t\t<left>0</left>
 \t\t\t\t\t\t\t<top>0</top>
 \t\t\t\t\t\t\t<width>6</width>
-\t\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t\t<height>172</height>
 \t\t\t\t\t\t\t<texture colordiffuse="disney_accent">colors/white.png</texture>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t<left>24</left>
-\t\t\t\t\t\t\t<top>22</top>
-\t\t\t\t\t\t\t<width>116</width>
-\t\t\t\t\t\t\t<height>116</height>
+\t\t\t\t\t\t\t<left>28</left>
+\t\t\t\t\t\t\t<top>24</top>
+\t\t\t\t\t\t\t<width>124</width>
+\t\t\t\t\t\t\t<height>124</height>
 \t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">special://home/addons/slyguy.disney.plus/icon.png</texture>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t\t<left>164</left>
-\t\t\t\t\t\t\t<top>22</top>
-\t\t\t\t\t\t\t<width>1140</width>
+\t\t\t\t\t\t\t<left>176</left>
+\t\t\t\t\t\t\t<top>24</top>
+\t\t\t\t\t\t\t<width>1400</width>
 \t\t\t\t\t\t\t<height>48</height>
 \t\t\t\t\t\t\t<font>font36_title</font>
 \t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t<label>Disney+ • Catálogo &amp; Streaming</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t\t<left>164</left>
-\t\t\t\t\t\t\t<top>76</top>
-\t\t\t\t\t\t\t<width>1140</width>
+\t\t\t\t\t\t\t<left>176</left>
+\t\t\t\t\t\t\t<top>80</top>
+\t\t\t\t\t\t\t<width>1400</width>
 \t\t\t\t\t\t\t<height>34</height>
 \t\t\t\t\t\t\t<font>font12</font>
 \t\t\t\t\t\t\t<textcolor>grey</textcolor>
 \t\t\t\t\t\t\t<label>1080p • VPU Hardware RK3229 • Widevine L3 • Áudio HDMI 48 kHz</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t\t<left>164</left>
-\t\t\t\t\t\t\t<top>112</top>
-\t\t\t\t\t\t\t<width>1140</width>
+\t\t\t\t\t\t\t<left>176</left>
+\t\t\t\t\t\t\t<top>118</top>
+\t\t\t\t\t\t\t<width>1400</width>
 \t\t\t\t\t\t\t<height>30</height>
 \t\t\t\t\t\t\t<font>font10</font>
 \t\t\t\t\t\t\t<textcolor>disney_accent</textcolor>
@@ -922,48 +1076,53 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="panel" id="19510">
-\t\t\t\t\t\t<left>50</left>
-\t\t\t\t\t\t<top>274</top>
-\t\t\t\t\t\t<right>30</right>
-\t\t\t\t\t\t<bottom>80</bottom>
+\t\t\t\t\t\t<left>64</left>
+\t\t\t\t\t\t<top>210</top>
+\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t<height>680</height>
 \t\t\t\t\t\t<orientation>vertical</orientation>
 \t\t\t\t\t\t<onleft>9000</onleft>
 \t\t\t\t\t\t<onright>9000</onright>
-\t\t\t\t\t\t<onup>19510</onup>
+\t\t\t\t\t\t<onup>9000</onup>
 \t\t\t\t\t\t<ondown>19510</ondown>
 \t\t\t\t\t\t<preloaditems>2</preloaditems>
 \t\t\t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
-\t\t\t\t\t\t<itemlayout width="336" height="292">
+\t\t\t\t\t\t<itemlayout width="448" height="310">
 \t\t\t\t\t\t\t<control type="group">
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>6</left>
-\t\t\t\t\t\t\t\t\t<top>6</top>
-\t\t\t\t\t\t\t\t\t<width>320</width>
-\t\t\t\t\t\t\t\t\t<height>272</height>
-\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
-\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t\t\t<bordersize>4</bordersize>
+\t\t\t\t\t\t\t\t\t<left>8</left>
+\t\t\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t\t\t<width>432</width>
+\t\t\t\t\t\t\t\t\t<height>292</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>10</left>
-\t\t\t\t\t\t\t\t\t<top>10</top>
-\t\t\t\t\t\t\t\t\t<width>312</width>
+\t\t\t\t\t\t\t\t\t<left>9</left>
+\t\t\t\t\t\t\t\t\t<top>9</top>
+\t\t\t\t\t\t\t\t\t<width>430</width>
+\t\t\t\t\t\t\t\t\t<height>290</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>9</left>
+\t\t\t\t\t\t\t\t\t<top>9</top>
+\t\t\t\t\t\t\t\t\t<width>430</width>
 \t\t\t\t\t\t\t\t\t<height>4</height>
 \t\t\t\t\t\t\t\t\t<texture colordiffuse="disney_accent">colors/white.png</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>82</left>
-\t\t\t\t\t\t\t\t\t<top>38</top>
-\t\t\t\t\t\t\t\t\t<width>168</width>
-\t\t\t\t\t\t\t\t\t<height>110</height>
+\t\t\t\t\t\t\t\t\t<left>134</left>
+\t\t\t\t\t\t\t\t\t<top>42</top>
+\t\t\t\t\t\t\t\t\t<width>180</width>
+\t\t\t\t\t\t\t\t\t<height>122</height>
 \t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
 \t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="textbox">
 \t\t\t\t\t\t\t\t\t<left>22</left>
-\t\t\t\t\t\t\t\t\t<top>160</top>
-\t\t\t\t\t\t\t\t\t<width>288</width>
-\t\t\t\t\t\t\t\t\t<height>50</height>
+\t\t\t\t\t\t\t\t\t<top>174</top>
+\t\t\t\t\t\t\t\t\t<width>404</width>
+\t\t\t\t\t\t\t\t\t<height>52</height>
 \t\t\t\t\t\t\t\t\t<font>font13</font>
 \t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t\t\t<align>center</align>
@@ -972,8 +1131,8 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t\t\t<left>22</left>
-\t\t\t\t\t\t\t\t\t<top>216</top>
-\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<top>232</top>
+\t\t\t\t\t\t\t\t\t<width>404</width>
 \t\t\t\t\t\t\t\t\t<height>32</height>
 \t\t\t\t\t\t\t\t\t<font>font10</font>
 \t\t\t\t\t\t\t\t\t<textcolor>grey</textcolor>
@@ -982,39 +1141,37 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t</itemlayout>
-\t\t\t\t\t\t<focusedlayout width="336" height="292">
+\t\t\t\t\t\t<focusedlayout width="448" height="310">
 \t\t\t\t\t\t\t<control type="group">
-\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="105" time="120" tween="sine" easing="inout" center="166,142">Focus</animation>
-\t\t\t\t\t\t\t\t<animation effect="zoom" start="105" end="100" time="120" tween="sine" easing="inout" center="166,142">UnFocus</animation>
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="104" time="120" tween="sine" easing="inout" center="224,155">Focus</animation>
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="104" end="100" time="120" tween="sine" easing="inout" center="224,155">UnFocus</animation>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>2</left>
-\t\t\t\t\t\t\t\t\t<top>2</top>
-\t\t\t\t\t\t\t\t\t<width>328</width>
-\t\t\t\t\t\t\t\t\t<height>280</height>
+\t\t\t\t\t\t\t\t\t<left>4</left>
+\t\t\t\t\t\t\t\t\t<top>4</top>
+\t\t\t\t\t\t\t\t\t<width>440</width>
+\t\t\t\t\t\t\t\t\t<height>300</height>
 \t\t\t\t\t\t\t\t\t<texture colordiffuse="disney_accent">colors/white.png</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>6</left>
-\t\t\t\t\t\t\t\t\t<top>6</top>
-\t\t\t\t\t\t\t\t\t<width>320</width>
-\t\t\t\t\t\t\t\t\t<height>272</height>
+\t\t\t\t\t\t\t\t\t<left>8</left>
+\t\t\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t\t\t<width>432</width>
+\t\t\t\t\t\t\t\t\t<height>292</height>
 \t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface_focus">colors/white.png</texture>
-\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t\t\t<bordersize>4</bordersize>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>82</left>
-\t\t\t\t\t\t\t\t\t<top>38</top>
-\t\t\t\t\t\t\t\t\t<width>168</width>
-\t\t\t\t\t\t\t\t\t<height>110</height>
+\t\t\t\t\t\t\t\t\t<left>134</left>
+\t\t\t\t\t\t\t\t\t<top>42</top>
+\t\t\t\t\t\t\t\t\t<width>180</width>
+\t\t\t\t\t\t\t\t\t<height>122</height>
 \t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
 \t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="textbox">
 \t\t\t\t\t\t\t\t\t<left>22</left>
-\t\t\t\t\t\t\t\t\t<top>160</top>
-\t\t\t\t\t\t\t\t\t<width>288</width>
-\t\t\t\t\t\t\t\t\t<height>50</height>
+\t\t\t\t\t\t\t\t\t<top>174</top>
+\t\t\t\t\t\t\t\t\t<width>404</width>
+\t\t\t\t\t\t\t\t\t<height>52</height>
 \t\t\t\t\t\t\t\t\t<font>font13</font>
 \t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t\t\t<align>center</align>
@@ -1023,8 +1180,8 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t\t\t<left>22</left>
-\t\t\t\t\t\t\t\t\t<top>216</top>
-\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<top>232</top>
+\t\t\t\t\t\t\t\t\t<width>404</width>
 \t\t\t\t\t\t\t\t\t<height>32</height>
 \t\t\t\t\t\t\t\t\t<font>font10</font>
 \t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
@@ -1093,63 +1250,68 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<control type="image">
 \t\t\t\t\t\t<left>0</left>
 \t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t<width>1458</width>
-\t\t\t\t\t\t<height>1080</height>
+\t\t\t\t\t\t<width>1920</width>
+\t\t\t\t\t\t<height>982</height>
 \t\t\t\t\t\t<aspectratio>scale</aspectratio>
-\t\t\t\t\t\t<colordiffuse>34FFFFFF</colordiffuse>
+\t\t\t\t\t\t<colordiffuse>2EFFFFFF</colordiffuse>
 \t\t\t\t\t\t<texture background="true">special://home/addons/plugin.video.netflix/resources/media/fanart.jpg</texture>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="group">
-\t\t\t\t\t\t<left>56</left>
-\t\t\t\t\t\t<top>92</top>
-\t\t\t\t\t\t<width>1340</width>
-\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t<left>64</left>
+\t\t\t\t\t\t<top>14</top>
+\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t<height>172</height>
 \t\t\t\t\t\t<control type="image">
 \t\t\t\t\t\t\t<left>0</left>
 \t\t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t\t<width>1340</width>
-\t\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t\t<height>172</height>
+\t\t\t\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>1</left>
+\t\t\t\t\t\t\t<top>1</top>
+\t\t\t\t\t\t\t<width>1790</width>
+\t\t\t\t\t\t\t<height>170</height>
 \t\t\t\t\t\t\t<texture colordiffuse="hero_glass">colors/black.png</texture>
-\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t<bordersize>4</bordersize>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
 \t\t\t\t\t\t\t<left>0</left>
 \t\t\t\t\t\t\t<top>0</top>
 \t\t\t\t\t\t\t<width>6</width>
-\t\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t\t<height>172</height>
 \t\t\t\t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t<left>24</left>
-\t\t\t\t\t\t\t<top>22</top>
-\t\t\t\t\t\t\t<width>116</width>
-\t\t\t\t\t\t\t<height>116</height>
+\t\t\t\t\t\t\t<left>28</left>
+\t\t\t\t\t\t\t<top>24</top>
+\t\t\t\t\t\t\t<width>124</width>
+\t\t\t\t\t\t\t<height>124</height>
 \t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">special://home/addons/plugin.video.netflix/resources/media/icon.png</texture>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t\t<left>164</left>
-\t\t\t\t\t\t\t<top>22</top>
-\t\t\t\t\t\t\t<width>1140</width>
+\t\t\t\t\t\t\t<left>176</left>
+\t\t\t\t\t\t\t<top>24</top>
+\t\t\t\t\t\t\t<width>1400</width>
 \t\t\t\t\t\t\t<height>48</height>
 \t\t\t\t\t\t\t<font>font36_title</font>
 \t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t<label>Netflix • Catálogo &amp; Streaming</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t\t<left>164</left>
-\t\t\t\t\t\t\t<top>76</top>
-\t\t\t\t\t\t\t<width>1140</width>
+\t\t\t\t\t\t\t<left>176</left>
+\t\t\t\t\t\t\t<top>80</top>
+\t\t\t\t\t\t\t<width>1400</width>
 \t\t\t\t\t\t\t<height>34</height>
 \t\t\t\t\t\t\t<font>font12</font>
 \t\t\t\t\t\t\t<textcolor>grey</textcolor>
 \t\t\t\t\t\t\t<label>1080p • VP9 / HEVC VPU RK3229 • Widevine L3 • Áudio HDMI 48 kHz</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t\t<left>164</left>
-\t\t\t\t\t\t\t<top>112</top>
-\t\t\t\t\t\t\t<width>1140</width>
+\t\t\t\t\t\t\t<left>176</left>
+\t\t\t\t\t\t\t<top>118</top>
+\t\t\t\t\t\t\t<width>1400</width>
 \t\t\t\t\t\t\t<height>30</height>
 \t\t\t\t\t\t\t<font>font10</font>
 \t\t\t\t\t\t\t<textcolor>netflix_accent</textcolor>
@@ -1157,48 +1319,53 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="panel" id="19610">
-\t\t\t\t\t\t<left>50</left>
-\t\t\t\t\t\t<top>274</top>
-\t\t\t\t\t\t<right>30</right>
-\t\t\t\t\t\t<bottom>80</bottom>
+\t\t\t\t\t\t<left>64</left>
+\t\t\t\t\t\t<top>210</top>
+\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t<height>680</height>
 \t\t\t\t\t\t<orientation>vertical</orientation>
 \t\t\t\t\t\t<onleft>9000</onleft>
 \t\t\t\t\t\t<onright>9000</onright>
-\t\t\t\t\t\t<onup>19610</onup>
+\t\t\t\t\t\t<onup>9000</onup>
 \t\t\t\t\t\t<ondown>19610</ondown>
 \t\t\t\t\t\t<preloaditems>2</preloaditems>
 \t\t\t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
-\t\t\t\t\t\t<itemlayout width="336" height="292">
+\t\t\t\t\t\t<itemlayout width="448" height="310">
 \t\t\t\t\t\t\t<control type="group">
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>6</left>
-\t\t\t\t\t\t\t\t\t<top>6</top>
-\t\t\t\t\t\t\t\t\t<width>320</width>
-\t\t\t\t\t\t\t\t\t<height>272</height>
-\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
-\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t\t\t<bordersize>4</bordersize>
+\t\t\t\t\t\t\t\t\t<left>8</left>
+\t\t\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t\t\t<width>432</width>
+\t\t\t\t\t\t\t\t\t<height>292</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>10</left>
-\t\t\t\t\t\t\t\t\t<top>10</top>
-\t\t\t\t\t\t\t\t\t<width>312</width>
+\t\t\t\t\t\t\t\t\t<left>9</left>
+\t\t\t\t\t\t\t\t\t<top>9</top>
+\t\t\t\t\t\t\t\t\t<width>430</width>
+\t\t\t\t\t\t\t\t\t<height>290</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>9</left>
+\t\t\t\t\t\t\t\t\t<top>9</top>
+\t\t\t\t\t\t\t\t\t<width>430</width>
 \t\t\t\t\t\t\t\t\t<height>4</height>
 \t\t\t\t\t\t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>82</left>
-\t\t\t\t\t\t\t\t\t<top>38</top>
-\t\t\t\t\t\t\t\t\t<width>168</width>
-\t\t\t\t\t\t\t\t\t<height>110</height>
+\t\t\t\t\t\t\t\t\t<left>134</left>
+\t\t\t\t\t\t\t\t\t<top>42</top>
+\t\t\t\t\t\t\t\t\t<width>180</width>
+\t\t\t\t\t\t\t\t\t<height>122</height>
 \t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
 \t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="textbox">
 \t\t\t\t\t\t\t\t\t<left>22</left>
-\t\t\t\t\t\t\t\t\t<top>160</top>
-\t\t\t\t\t\t\t\t\t<width>288</width>
-\t\t\t\t\t\t\t\t\t<height>50</height>
+\t\t\t\t\t\t\t\t\t<top>174</top>
+\t\t\t\t\t\t\t\t\t<width>404</width>
+\t\t\t\t\t\t\t\t\t<height>52</height>
 \t\t\t\t\t\t\t\t\t<font>font13</font>
 \t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t\t\t<align>center</align>
@@ -1207,8 +1374,8 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t\t\t<left>22</left>
-\t\t\t\t\t\t\t\t\t<top>216</top>
-\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<top>232</top>
+\t\t\t\t\t\t\t\t\t<width>404</width>
 \t\t\t\t\t\t\t\t\t<height>32</height>
 \t\t\t\t\t\t\t\t\t<font>font10</font>
 \t\t\t\t\t\t\t\t\t<textcolor>grey</textcolor>
@@ -1217,39 +1384,37 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t</itemlayout>
-\t\t\t\t\t\t<focusedlayout width="336" height="292">
+\t\t\t\t\t\t<focusedlayout width="448" height="310">
 \t\t\t\t\t\t\t<control type="group">
-\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="105" time="120" tween="sine" easing="inout" center="166,142">Focus</animation>
-\t\t\t\t\t\t\t\t<animation effect="zoom" start="105" end="100" time="120" tween="sine" easing="inout" center="166,142">UnFocus</animation>
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="104" time="120" tween="sine" easing="inout" center="224,155">Focus</animation>
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="104" end="100" time="120" tween="sine" easing="inout" center="224,155">UnFocus</animation>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>2</left>
-\t\t\t\t\t\t\t\t\t<top>2</top>
-\t\t\t\t\t\t\t\t\t<width>328</width>
-\t\t\t\t\t\t\t\t\t<height>280</height>
+\t\t\t\t\t\t\t\t\t<left>4</left>
+\t\t\t\t\t\t\t\t\t<top>4</top>
+\t\t\t\t\t\t\t\t\t<width>440</width>
+\t\t\t\t\t\t\t\t\t<height>300</height>
 \t\t\t\t\t\t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>6</left>
-\t\t\t\t\t\t\t\t\t<top>6</top>
-\t\t\t\t\t\t\t\t\t<width>320</width>
-\t\t\t\t\t\t\t\t\t<height>272</height>
+\t\t\t\t\t\t\t\t\t<left>8</left>
+\t\t\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t\t\t<width>432</width>
+\t\t\t\t\t\t\t\t\t<height>292</height>
 \t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface_focus">colors/white.png</texture>
-\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t\t\t<bordersize>4</bordersize>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>82</left>
-\t\t\t\t\t\t\t\t\t<top>38</top>
-\t\t\t\t\t\t\t\t\t<width>168</width>
-\t\t\t\t\t\t\t\t\t<height>110</height>
+\t\t\t\t\t\t\t\t\t<left>134</left>
+\t\t\t\t\t\t\t\t\t<top>42</top>
+\t\t\t\t\t\t\t\t\t<width>180</width>
+\t\t\t\t\t\t\t\t\t<height>122</height>
 \t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
 \t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="textbox">
 \t\t\t\t\t\t\t\t\t<left>22</left>
-\t\t\t\t\t\t\t\t\t<top>160</top>
-\t\t\t\t\t\t\t\t\t<width>288</width>
-\t\t\t\t\t\t\t\t\t<height>50</height>
+\t\t\t\t\t\t\t\t\t<top>174</top>
+\t\t\t\t\t\t\t\t\t<width>404</width>
+\t\t\t\t\t\t\t\t\t<height>52</height>
 \t\t\t\t\t\t\t\t\t<font>font13</font>
 \t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t\t\t<align>center</align>
@@ -1258,8 +1423,8 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t\t\t<left>22</left>
-\t\t\t\t\t\t\t\t\t<top>216</top>
-\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<top>232</top>
+\t\t\t\t\t\t\t\t\t<width>404</width>
 \t\t\t\t\t\t\t\t\t<height>32</height>
 \t\t\t\t\t\t\t\t\t<font>font10</font>
 \t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
@@ -1328,54 +1493,59 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<control type="image">
 \t\t\t\t\t\t<left>0</left>
 \t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t<width>1458</width>
-\t\t\t\t\t\t<height>1080</height>
+\t\t\t\t\t\t<width>1920</width>
+\t\t\t\t\t\t<height>982</height>
 \t\t\t\t\t\t<aspectratio>scale</aspectratio>
-\t\t\t\t\t\t<colordiffuse>34FFFFFF</colordiffuse>
+\t\t\t\t\t\t<colordiffuse>2EFFFFFF</colordiffuse>
 \t\t\t\t\t\t<texture background="true">special://home/addons/plugin.video.youtube/resources/media/fanart.jpg</texture>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="group">
-\t\t\t\t\t\t<left>56</left>
-\t\t\t\t\t\t<top>92</top>
-\t\t\t\t\t\t<width>1340</width>
-\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t<left>64</left>
+\t\t\t\t\t\t<top>14</top>
+\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t<height>172</height>
 \t\t\t\t\t\t<control type="image">
 \t\t\t\t\t\t\t<left>0</left>
 \t\t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t\t<width>1340</width>
-\t\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t\t<height>172</height>
+\t\t\t\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>1</left>
+\t\t\t\t\t\t\t<top>1</top>
+\t\t\t\t\t\t\t<width>1790</width>
+\t\t\t\t\t\t\t<height>170</height>
 \t\t\t\t\t\t\t<texture colordiffuse="hero_glass">colors/black.png</texture>
-\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t<bordersize>4</bordersize>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
 \t\t\t\t\t\t\t<left>0</left>
 \t\t\t\t\t\t\t<top>0</top>
 \t\t\t\t\t\t\t<width>6</width>
-\t\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t\t<height>172</height>
 \t\t\t\t\t\t\t<texture colordiffuse="youtube_accent">colors/white.png</texture>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t<left>24</left>
-\t\t\t\t\t\t\t<top>22</top>
-\t\t\t\t\t\t\t<width>116</width>
-\t\t\t\t\t\t\t<height>116</height>
+\t\t\t\t\t\t\t<left>28</left>
+\t\t\t\t\t\t\t<top>24</top>
+\t\t\t\t\t\t\t<width>124</width>
+\t\t\t\t\t\t\t<height>124</height>
 \t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">special://home/addons/plugin.video.youtube/resources/media/icon.png</texture>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t\t<left>164</left>
-\t\t\t\t\t\t\t<top>22</top>
-\t\t\t\t\t\t\t<width>1140</width>
+\t\t\t\t\t\t\t<left>176</left>
+\t\t\t\t\t\t\t<top>24</top>
+\t\t\t\t\t\t\t<width>1400</width>
 \t\t\t\t\t\t\t<height>48</height>
 \t\t\t\t\t\t\t<font>font36_title</font>
 \t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t<label>YouTube • Vídeos &amp; Ao Vivo</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t\t<left>164</left>
-\t\t\t\t\t\t\t<top>76</top>
-\t\t\t\t\t\t\t<width>1140</width>
+\t\t\t\t\t\t\t<left>176</left>
+\t\t\t\t\t\t\t<top>80</top>
+\t\t\t\t\t\t\t<width>1400</width>
 \t\t\t\t\t\t\t<height>34</height>
 \t\t\t\t\t\t\t<font>font12</font>
 \t\t\t\t\t\t\t<textcolor>grey</textcolor>
@@ -1383,48 +1553,53 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="panel" id="19710">
-\t\t\t\t\t\t<left>50</left>
-\t\t\t\t\t\t<top>274</top>
-\t\t\t\t\t\t<right>30</right>
-\t\t\t\t\t\t<bottom>80</bottom>
+\t\t\t\t\t\t<left>64</left>
+\t\t\t\t\t\t<top>210</top>
+\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t<height>680</height>
 \t\t\t\t\t\t<orientation>horizontal</orientation>
 \t\t\t\t\t\t<onleft>9000</onleft>
 \t\t\t\t\t\t<onright>9000</onright>
-\t\t\t\t\t\t<onup>19710</onup>
+\t\t\t\t\t\t<onup>9000</onup>
 \t\t\t\t\t\t<ondown>19710</ondown>
 \t\t\t\t\t\t<preloaditems>2</preloaditems>
 \t\t\t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
-\t\t\t\t\t\t<itemlayout width="336" height="292">
+\t\t\t\t\t\t<itemlayout width="448" height="310">
 \t\t\t\t\t\t\t<control type="group">
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>6</left>
-\t\t\t\t\t\t\t\t\t<top>6</top>
-\t\t\t\t\t\t\t\t\t<width>320</width>
-\t\t\t\t\t\t\t\t\t<height>272</height>
-\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
-\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t\t\t<bordersize>4</bordersize>
+\t\t\t\t\t\t\t\t\t<left>8</left>
+\t\t\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t\t\t<width>432</width>
+\t\t\t\t\t\t\t\t\t<height>292</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>10</left>
-\t\t\t\t\t\t\t\t\t<top>10</top>
-\t\t\t\t\t\t\t\t\t<width>312</width>
+\t\t\t\t\t\t\t\t\t<left>9</left>
+\t\t\t\t\t\t\t\t\t<top>9</top>
+\t\t\t\t\t\t\t\t\t<width>430</width>
+\t\t\t\t\t\t\t\t\t<height>290</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>9</left>
+\t\t\t\t\t\t\t\t\t<top>9</top>
+\t\t\t\t\t\t\t\t\t<width>430</width>
 \t\t\t\t\t\t\t\t\t<height>4</height>
 \t\t\t\t\t\t\t\t\t<texture colordiffuse="youtube_accent">colors/white.png</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>82</left>
-\t\t\t\t\t\t\t\t\t<top>38</top>
-\t\t\t\t\t\t\t\t\t<width>168</width>
-\t\t\t\t\t\t\t\t\t<height>110</height>
+\t\t\t\t\t\t\t\t\t<left>134</left>
+\t\t\t\t\t\t\t\t\t<top>42</top>
+\t\t\t\t\t\t\t\t\t<width>180</width>
+\t\t\t\t\t\t\t\t\t<height>122</height>
 \t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
 \t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="textbox">
 \t\t\t\t\t\t\t\t\t<left>22</left>
-\t\t\t\t\t\t\t\t\t<top>160</top>
-\t\t\t\t\t\t\t\t\t<width>288</width>
-\t\t\t\t\t\t\t\t\t<height>50</height>
+\t\t\t\t\t\t\t\t\t<top>174</top>
+\t\t\t\t\t\t\t\t\t<width>404</width>
+\t\t\t\t\t\t\t\t\t<height>52</height>
 \t\t\t\t\t\t\t\t\t<font>font13</font>
 \t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t\t\t<align>center</align>
@@ -1433,8 +1608,8 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t\t\t<left>22</left>
-\t\t\t\t\t\t\t\t\t<top>216</top>
-\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<top>232</top>
+\t\t\t\t\t\t\t\t\t<width>404</width>
 \t\t\t\t\t\t\t\t\t<height>32</height>
 \t\t\t\t\t\t\t\t\t<font>font10</font>
 \t\t\t\t\t\t\t\t\t<textcolor>grey</textcolor>
@@ -1443,39 +1618,37 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t</itemlayout>
-\t\t\t\t\t\t<focusedlayout width="336" height="292">
+\t\t\t\t\t\t<focusedlayout width="448" height="310">
 \t\t\t\t\t\t\t<control type="group">
-\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="105" time="120" tween="sine" easing="inout" center="166,142">Focus</animation>
-\t\t\t\t\t\t\t\t<animation effect="zoom" start="105" end="100" time="120" tween="sine" easing="inout" center="166,142">UnFocus</animation>
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="104" time="120" tween="sine" easing="inout" center="224,155">Focus</animation>
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="104" end="100" time="120" tween="sine" easing="inout" center="224,155">UnFocus</animation>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>2</left>
-\t\t\t\t\t\t\t\t\t<top>2</top>
-\t\t\t\t\t\t\t\t\t<width>328</width>
-\t\t\t\t\t\t\t\t\t<height>280</height>
+\t\t\t\t\t\t\t\t\t<left>4</left>
+\t\t\t\t\t\t\t\t\t<top>4</top>
+\t\t\t\t\t\t\t\t\t<width>440</width>
+\t\t\t\t\t\t\t\t\t<height>300</height>
 \t\t\t\t\t\t\t\t\t<texture colordiffuse="youtube_accent">colors/white.png</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>6</left>
-\t\t\t\t\t\t\t\t\t<top>6</top>
-\t\t\t\t\t\t\t\t\t<width>320</width>
-\t\t\t\t\t\t\t\t\t<height>272</height>
+\t\t\t\t\t\t\t\t\t<left>8</left>
+\t\t\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t\t\t<width>432</width>
+\t\t\t\t\t\t\t\t\t<height>292</height>
 \t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface_focus">colors/white.png</texture>
-\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t\t\t<bordersize>4</bordersize>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>82</left>
-\t\t\t\t\t\t\t\t\t<top>38</top>
-\t\t\t\t\t\t\t\t\t<width>168</width>
-\t\t\t\t\t\t\t\t\t<height>110</height>
+\t\t\t\t\t\t\t\t\t<left>134</left>
+\t\t\t\t\t\t\t\t\t<top>42</top>
+\t\t\t\t\t\t\t\t\t<width>180</width>
+\t\t\t\t\t\t\t\t\t<height>122</height>
 \t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
 \t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="textbox">
 \t\t\t\t\t\t\t\t\t<left>22</left>
-\t\t\t\t\t\t\t\t\t<top>160</top>
-\t\t\t\t\t\t\t\t\t<width>288</width>
-\t\t\t\t\t\t\t\t\t<height>50</height>
+\t\t\t\t\t\t\t\t\t<top>174</top>
+\t\t\t\t\t\t\t\t\t<width>404</width>
+\t\t\t\t\t\t\t\t\t<height>52</height>
 \t\t\t\t\t\t\t\t\t<font>font13</font>
 \t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t\t\t<align>center</align>
@@ -1484,8 +1657,8 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t\t\t<left>22</left>
-\t\t\t\t\t\t\t\t\t<top>216</top>
-\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<top>232</top>
+\t\t\t\t\t\t\t\t\t<width>404</width>
 \t\t\t\t\t\t\t\t\t<height>32</height>
 \t\t\t\t\t\t\t\t\t<font>font10</font>
 \t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
@@ -1521,39 +1694,102 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<include content="Visible_Right_Delayed">
 \t\t\t\t\t\t<param name="id" value="favorites"/>
 \t\t\t\t\t</include>
+\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t<left>68</left>
+\t\t\t\t\t\t<top>18</top>
+\t\t\t\t\t\t<width>1200</width>
+\t\t\t\t\t\t<height>42</height>
+\t\t\t\t\t\t<font>font30_title</font>
+\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t<label>$LOCALIZE[10134]</label>
+\t\t\t\t\t</control>
 \t\t\t\t\t<control type="panel" id="14100">
-\t\t\t\t\t\t<left>65</left>
-\t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t<right>0</right>
-\t\t\t\t\t\t<bottom>0</bottom>
+\t\t\t\t\t\t<left>64</left>
+\t\t\t\t\t\t<top>76</top>
+\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t<height>820</height>
 \t\t\t\t\t\t<onleft>9000</onleft>
 \t\t\t\t\t\t<onright>9000</onright>
-\t\t\t\t\t\t<onup>14100</onup>
+\t\t\t\t\t\t<onup>9000</onup>
 \t\t\t\t\t\t<ondown>14100</ondown>
 \t\t\t\t\t\t<preloaditems>2</preloaditems>
 \t\t\t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
 \t\t\t\t\t\t<orientation>vertical</orientation>
-\t\t\t\t\t\t<pagecontrol>14010</pagecontrol>
 \t\t\t\t\t\t<visible>Integer.IsGreater(Container(14100).NumItems,0) | Container(14100).IsUpdating</visible>
-\t\t\t\t\t\t<itemlayout width="330" height="401">
+\t\t\t\t\t\t<itemlayout width="358" height="320">
 \t\t\t\t\t\t\t<control type="group">
-\t\t\t\t\t\t\t\t<top>130</top>
-\t\t\t\t\t\t\t\t<include content="InfoWallMusicLayout">
-\t\t\t\t\t\t\t\t\t<param name="fallback_image" value="DefaultFavourites.png" />
-\t\t\t\t\t\t\t\t\t<param name="focused" value="false" />
-\t\t\t\t\t\t\t\t</include>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>8</left>
+\t\t\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t\t\t<width>342</width>
+\t\t\t\t\t\t\t\t\t<height>302</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>9</left>
+\t\t\t\t\t\t\t\t\t<top>9</top>
+\t\t\t\t\t\t\t\t\t<width>340</width>
+\t\t\t\t\t\t\t\t\t<height>300</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>89</left>
+\t\t\t\t\t\t\t\t\t<top>32</top>
+\t\t\t\t\t\t\t\t\t<width>180</width>
+\t\t\t\t\t\t\t\t\t<height>180</height>
+\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFavourites.png" background="true">$INFO[ListItem.Icon]</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="textbox">
+\t\t\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t\t\t<top>228</top>
+\t\t\t\t\t\t\t\t\t<width>314</width>
+\t\t\t\t\t\t\t\t\t<height>60</height>
+\t\t\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t</itemlayout>
-\t\t\t\t\t\t<focusedlayout width="330" height="401">
+\t\t\t\t\t\t<focusedlayout width="358" height="320">
 \t\t\t\t\t\t\t<control type="group">
-\t\t\t\t\t\t\t\t<depth>DepthContentPopout</depth>
-\t\t\t\t\t\t\t\t<top>130</top>
-\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="106" time="120" tween="sine" easing="inout" center="170,320">Focus</animation>
-\t\t\t\t\t\t\t\t<animation effect="zoom" start="106" end="100" time="120" tween="sine" easing="inout" center="170,320">UnFocus</animation>
-\t\t\t\t\t\t\t\t<include content="InfoWallMusicLayout">
-\t\t\t\t\t\t\t\t\t<param name="fallback_image" value="DefaultFavourites.png" />
-\t\t\t\t\t\t\t\t\t<param name="focused" value="true" />
-\t\t\t\t\t\t\t\t</include>
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="104" time="120" tween="sine" easing="inout" center="179,160">Focus</animation>
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="104" end="100" time="120" tween="sine" easing="inout" center="179,160">UnFocus</animation>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>4</left>
+\t\t\t\t\t\t\t\t\t<top>4</top>
+\t\t\t\t\t\t\t\t\t<width>350</width>
+\t\t\t\t\t\t\t\t\t<height>310</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="button_focus">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>8</left>
+\t\t\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t\t\t<width>342</width>
+\t\t\t\t\t\t\t\t\t<height>302</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface_focus">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>89</left>
+\t\t\t\t\t\t\t\t\t<top>32</top>
+\t\t\t\t\t\t\t\t\t<width>180</width>
+\t\t\t\t\t\t\t\t\t<height>180</height>
+\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFavourites.png" background="true">$INFO[ListItem.Icon]</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="textbox">
+\t\t\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t\t\t<top>228</top>
+\t\t\t\t\t\t\t\t\t<width>314</width>
+\t\t\t\t\t\t\t\t\t<height>60</height>
+\t\t\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t</focusedlayout>
 \t\t\t\t\t\t<content>favourites://</content>
@@ -1567,27 +1803,114 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t<param name="visible_1" value="false" />
 \t\t\t\t\t\t<param name="visible_2" value="false" />
 \t\t\t\t\t</include>
-\t\t\t\t\t<include content="WidgetScrollbar" condition="Skin.HasSetting(touchmode)">
-\t\t\t\t\t\t<param name="scrollbar_id" value="14010"/>
-\t\t\t\t\t</include>
 \t\t\t\t</control>
 \t\t\t\t<control type="group" id="11000">
 \t\t\t\t\t<visible>String.IsEqual(Container(9000).ListItem.Property(id),video)</visible>
 \t\t\t\t\t<include content="Visible_Right_Delayed">
 \t\t\t\t\t\t<param name="id" value="video"/>
 \t\t\t\t\t</include>
-\t\t\t\t\t<control type="grouplist" id="11001">
-\t\t\t\t\t\t<include>WidgetGroupListCommon</include>
-\t\t\t\t\t\t<pagecontrol>11010</pagecontrol>
-\t\t\t\t\t\t<include content="WidgetListCategories">
-\t\t\t\t\t\t\t<param name="content_path" value="sources://video/"/>
-\t\t\t\t\t\t\t<param name="widget_header" value="Arquivos e USB"/>
-\t\t\t\t\t\t\t<param name="widget_target" value="videos"/>
-\t\t\t\t\t\t\t<param name="list_id" value="11100"/>
-\t\t\t\t\t\t</include>
+\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t<left>68</left>
+\t\t\t\t\t\t<top>18</top>
+\t\t\t\t\t\t<width>1200</width>
+\t\t\t\t\t\t<height>42</height>
+\t\t\t\t\t\t<font>font30_title</font>
+\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t<label>Arquivos e USB (/mnt)</label>
+\t\t\t\t\t</control>
+\t\t\t\t\t<control type="panel" id="11100">
+\t\t\t\t\t\t<left>64</left>
+\t\t\t\t\t\t<top>76</top>
+\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t<height>820</height>
+\t\t\t\t\t\t<onleft>9000</onleft>
+\t\t\t\t\t\t<onright>9000</onright>
+\t\t\t\t\t\t<onup>9000</onup>
+\t\t\t\t\t\t<ondown>11100</ondown>
+\t\t\t\t\t\t<preloaditems>2</preloaditems>
+\t\t\t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
+\t\t\t\t\t\t<orientation>vertical</orientation>
+\t\t\t\t\t\t<visible>Integer.IsGreater(Container(11100).NumItems,0) | Container(11100).IsUpdating</visible>
+\t\t\t\t\t\t<itemlayout width="448" height="290">
+\t\t\t\t\t\t\t<control type="group">
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>8</left>
+\t\t\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t\t\t<width>432</width>
+\t\t\t\t\t\t\t\t\t<height>272</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>9</left>
+\t\t\t\t\t\t\t\t\t<top>9</top>
+\t\t\t\t\t\t\t\t\t<width>430</width>
+\t\t\t\t\t\t\t\t\t<height>270</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>154</left>
+\t\t\t\t\t\t\t\t\t<top>36</top>
+\t\t\t\t\t\t\t\t\t<width>140</width>
+\t\t\t\t\t\t\t\t\t<height>130</height>
+\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFolder.png" background="true">$INFO[ListItem.Icon]</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="textbox">
+\t\t\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t\t\t<top>180</top>
+\t\t\t\t\t\t\t\t\t<width>404</width>
+\t\t\t\t\t\t\t\t\t<height>68</height>
+\t\t\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t</itemlayout>
+\t\t\t\t\t\t<focusedlayout width="448" height="290">
+\t\t\t\t\t\t\t<control type="group">
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="104" time="120" tween="sine" easing="inout" center="224,145">Focus</animation>
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="104" end="100" time="120" tween="sine" easing="inout" center="224,145">UnFocus</animation>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>4</left>
+\t\t\t\t\t\t\t\t\t<top>4</top>
+\t\t\t\t\t\t\t\t\t<width>440</width>
+\t\t\t\t\t\t\t\t\t<height>280</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="button_focus">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>8</left>
+\t\t\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t\t\t<width>432</width>
+\t\t\t\t\t\t\t\t\t<height>272</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface_focus">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>154</left>
+\t\t\t\t\t\t\t\t\t<top>36</top>
+\t\t\t\t\t\t\t\t\t<width>140</width>
+\t\t\t\t\t\t\t\t\t<height>130</height>
+\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFolder.png" background="true">$INFO[ListItem.Icon]</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="textbox">
+\t\t\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t\t\t<top>180</top>
+\t\t\t\t\t\t\t\t\t<width>404</width>
+\t\t\t\t\t\t\t\t\t<height>68</height>
+\t\t\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t</focusedlayout>
+\t\t\t\t\t\t<content target="videos">sources://video/</content>
 \t\t\t\t\t</control>
 \t\t\t\t\t<include content="ImageWidget">
-\t\t\t\t\t\t<param name="text_label" value="Fontes de Video e USB (/mnt)" />
+\t\t\t\t\t\t<param name="text_label" value="Fontes de Vídeo e USB (/mnt)" />
 \t\t\t\t\t\t<param name="button_label" value="Abrir Arquivos" />
 \t\t\t\t\t\t<param name="button_onclick" value="ActivateWindow(Videos,sources://video/,return)" />
 \t\t\t\t\t\t<param name="button_id" value="11200" />
@@ -1600,96 +1923,198 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<include content="Visible_Right_Delayed">
 \t\t\t\t\t\t<param name="id" value="desktop"/>
 \t\t\t\t\t</include>
-\t\t\t\t\t<include content="ImageWidget">
-\t\t\t\t\t\t<param name="text_label" value="Alternar para o modo Desktop AlpineBox (E16 + Navegador + Web Hub) — Atalho: botão TV do controle" />
-\t\t\t\t\t\t<param name="button_label" value="Voltar ao Desktop AlpineBox (E16)" />
-\t\t\t\t\t\t<param name="button_onclick" value="Quit()" />
-\t\t\t\t\t\t<param name="button_id" value="19810" />
-\t\t\t\t\t\t<param name="visible_2" value="false" />
-\t\t\t\t\t</include>
+\t\t\t\t\t<control type="group">
+\t\t\t\t\t\t<left>360</left>
+\t\t\t\t\t\t<top>220</top>
+\t\t\t\t\t\t<width>1200</width>
+\t\t\t\t\t\t<height>380</height>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>0</left>
+\t\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t\t<width>1200</width>
+\t\t\t\t\t\t\t<height>380</height>
+\t\t\t\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>1</left>
+\t\t\t\t\t\t\t<top>1</top>
+\t\t\t\t\t\t\t<width>1198</width>
+\t\t\t\t\t\t\t<height>378</height>
+\t\t\t\t\t\t\t<texture colordiffuse="hero_glass">colors/black.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>0</left>
+\t\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t\t<width>1200</width>
+\t\t\t\t\t\t\t<height>5</height>
+\t\t\t\t\t\t\t<texture colordiffuse="button_focus">colors/white.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>60</left>
+\t\t\t\t\t\t\t<top>48</top>
+\t\t\t\t\t\t\t<width>1080</width>
+\t\t\t\t\t\t\t<height>52</height>
+\t\t\t\t\t\t\t<font>font36_title</font>
+\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t<label>Alternar para o modo Desktop AlpineBox (E16 + Hub)</label>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>60</left>
+\t\t\t\t\t\t\t<top>116</top>
+\t\t\t\t\t\t\t<width>1080</width>
+\t\t\t\t\t\t\t<height>38</height>
+\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t<label>Navegador, AlpineBox Web Hub (:8080), AdBlock, Jukebox e Terminal</label>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="button" id="19810">
+\t\t\t\t\t\t\t<left>330</left>
+\t\t\t\t\t\t\t<top>214</top>
+\t\t\t\t\t\t\t<width>540</width>
+\t\t\t\t\t\t\t<height>88</height>
+\t\t\t\t\t\t\t<font>font25_title</font>
+\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t<focusedcolor>white</focusedcolor>
+\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t\t\t<texturefocus colordiffuse="button_focus">colors/white.png</texturefocus>
+\t\t\t\t\t\t\t<texturenofocus colordiffuse="card_surface">colors/white.png</texturenofocus>
+\t\t\t\t\t\t\t<onup>9000</onup>
+\t\t\t\t\t\t\t<ondown>9000</ondown>
+\t\t\t\t\t\t\t<onleft>9000</onleft>
+\t\t\t\t\t\t\t<onright>9000</onright>
+\t\t\t\t\t\t\t<label>Voltar ao Desktop AlpineBox (E16)</label>
+\t\t\t\t\t\t\t<onclick>Quit()</onclick>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t</control>
 \t\t\t\t</control>
 \t\t\t</control>
 \t\t\t<control type="group">
-\t\t\t\t<depth>DepthContentPanel</depth>
-\t\t\t\t<include>OpenClose_Left</include>
-\t\t\t\t<include content="ContentPanel">
-\t\t\t\t\t<param name="width" value="522" />
-\t\t\t\t</include>
-\t\t\t\t<control type="fixedlist" id="9000">
+\t\t\t\t<depth>DepthBars</depth>
+\t\t\t\t<animation effect="fade" start="100" end="0" time="180" condition="$EXP[infodialog_active]">conditional</animation>
+\t\t\t\t<left>0</left>
+\t\t\t\t<top>0</top>
+\t\t\t\t<width>1920</width>
+\t\t\t\t<height>94</height>
+\t\t\t\t<control type="image">
 \t\t\t\t\t<left>0</left>
-\t\t\t\t\t<top>240</top>
-\t\t\t\t\t<width>462</width>
-\t\t\t\t\t<bottom>-10</bottom>
-\t\t\t\t\t<movement>7</movement>
+\t\t\t\t\t<top>0</top>
+\t\t\t\t\t<width>1920</width>
+\t\t\t\t\t<height>94</height>
+\t\t\t\t\t<texture colordiffuse="topbar_glass">colors/black.png</texture>
+\t\t\t\t</control>
+\t\t\t\t<control type="image">
+\t\t\t\t\t<left>0</left>
+\t\t\t\t\t<top>93</top>
+\t\t\t\t\t<width>1920</width>
+\t\t\t\t\t<height>1</height>
+\t\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
+\t\t\t\t</control>
+\t\t\t\t<control type="image">
+\t\t\t\t\t<left>48</left>
+\t\t\t\t\t<top>25</top>
+\t\t\t\t\t<width>5</width>
+\t\t\t\t\t<height>44</height>
+\t\t\t\t\t<texture colordiffuse="button_focus">colors/white.png</texture>
+\t\t\t\t</control>
+\t\t\t\t<control type="label">
+\t\t\t\t\t<left>64</left>
+\t\t\t\t\t<top>18</top>
+\t\t\t\t\t<width>190</width>
+\t\t\t\t\t<height>34</height>
+\t\t\t\t\t<font>font25_title</font>
+\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t<label>ALPINEBOX</label>
+\t\t\t\t</control>
+\t\t\t\t<control type="label">
+\t\t\t\t\t<left>64</left>
+\t\t\t\t\t<top>52</top>
+\t\t\t\t\t<width>190</width>
+\t\t\t\t\t<height>24</height>
+\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t<textcolor>button_focus</textcolor>
+\t\t\t\t\t<label>TV • FULL HD</label>
+\t\t\t\t</control>
+\t\t\t\t<control type="list" id="9000">
+\t\t\t\t\t<left>276</left>
+\t\t\t\t\t<top>11</top>
+\t\t\t\t\t<width>1260</width>
+\t\t\t\t\t<height>72</height>
+\t\t\t\t\t<orientation>horizontal</orientation>
+\t\t\t\t\t<movement>6</movement>
 \t\t\t\t\t<focusposition>0</focusposition>
 \t\t\t\t\t<onfocus>ClearProperty(listposition,home)</onfocus>
-\t\t\t\t\t<onright>SetFocus($INFO[Container(9000).ListItem.Property(menu_id)])</onright>
+\t\t\t\t\t<onleft>9000</onleft>
+\t\t\t\t\t<onright>700</onright>
 \t\t\t\t\t<onup>700</onup>
-\t\t\t\t\t<ondown>700</ondown>
+\t\t\t\t\t<ondown>SetFocus($INFO[Container(9000).ListItem.Property(menu_id)])</ondown>
 \t\t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
-\t\t\t\t\t<focusedlayout height="95">
-\t\t\t\t\t\t<control type="group">
-\t\t\t\t\t\t\t<animation effect="fade" start="100" end="0" time="0">UnFocus</animation>
-\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t<left>0</left>
-\t\t\t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t\t\t<width>462</width>
-\t\t\t\t\t\t\t\t<height>95</height>
-\t\t\t\t\t\t\t\t<texture colordiffuse="button_focus">lists/focus.png</texture>
-\t\t\t\t\t\t\t\t<animation effect="fade" start="100" end="0" time="0" condition="[!Control.HasFocus(9000) + !ControlGroup(700).HasFocus] | System.HasActiveModalDialog">Conditional</animation>
-\t\t\t\t\t\t\t</control>
-\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t<left>-3</left>
-\t\t\t\t\t\t\t\t<top>1</top>
-\t\t\t\t\t\t\t\t<width>95</width>
-\t\t\t\t\t\t\t\t<height>95</height>
-\t\t\t\t\t\t\t\t<texture colordiffuse="button_focus">$INFO[ListItem.Art(thumb)]</texture>
-\t\t\t\t\t\t\t\t<animation effect="fade" start="0" end="100" time="150" reversible="false">Focus</animation>
-\t\t\t\t\t\t\t</control>
-\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t<left>0</left>
-\t\t\t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t\t\t<width>95</width>
-\t\t\t\t\t\t\t\t<height>95</height>
-\t\t\t\t\t\t\t\t<texture colordiffuse="51FFFFFF">colors/black.png</texture>
-\t\t\t\t\t\t\t\t<animation effect="fade" start="100" end="0" time="0" condition="[!Control.HasFocus(9000) + !ControlGroup(700).HasFocus] | System.HasActiveModalDialog">Conditional</animation>
-\t\t\t\t\t\t\t</control>
+\t\t\t\t\t<focusedlayout width="180" height="72">
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>6</left>
+\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t<width>168</width>
+\t\t\t\t\t\t\t<height>56</height>
+\t\t\t\t\t\t\t<texture colordiffuse="16FFFFFF">colors/white.png</texture>
+\t\t\t\t\t\t\t<visible>!Control.HasFocus(9000)</visible>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t<left>-3</left>
-\t\t\t\t\t\t\t<top>1</top>
-\t\t\t\t\t\t\t<width>95</width>
-\t\t\t\t\t\t\t<height>95</height>
-\t\t\t\t\t\t\t<texture>$INFO[ListItem.Art(thumb)]</texture>
+\t\t\t\t\t\t\t<left>6</left>
+\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t<width>168</width>
+\t\t\t\t\t\t\t<height>56</height>
+\t\t\t\t\t\t\t<texture colordiffuse="2CFFFFFF">colors/white.png</texture>
+\t\t\t\t\t\t\t<visible>Control.HasFocus(9000)</visible>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>18</left>
+\t\t\t\t\t\t\t<top>60</top>
+\t\t\t\t\t\t\t<width>144</width>
+\t\t\t\t\t\t\t<height>4</height>
+\t\t\t\t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
+\t\t\t\t\t\t\t<visible>String.IsEqual(ListItem.Property(id),netflix)</visible>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>18</left>
+\t\t\t\t\t\t\t<top>60</top>
+\t\t\t\t\t\t\t<width>144</width>
+\t\t\t\t\t\t\t<height>4</height>
+\t\t\t\t\t\t\t<texture colordiffuse="youtube_accent">colors/white.png</texture>
+\t\t\t\t\t\t\t<visible>String.IsEqual(ListItem.Property(id),youtube)</visible>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>18</left>
+\t\t\t\t\t\t\t<top>60</top>
+\t\t\t\t\t\t\t<width>144</width>
+\t\t\t\t\t\t\t<height>4</height>
+\t\t\t\t\t\t\t<texture colordiffuse="button_focus">colors/white.png</texture>
+\t\t\t\t\t\t\t<visible>!String.IsEqual(ListItem.Property(id),netflix) + !String.IsEqual(ListItem.Property(id),youtube)</visible>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t\t<left>104</left>
-\t\t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t\t<height>95</height>
-\t\t\t\t\t\t\t<width>345</width>
+\t\t\t\t\t\t\t<left>6</left>
+\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t<width>168</width>
+\t\t\t\t\t\t\t<height>52</height>
+\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t<align>center</align>
 \t\t\t\t\t\t\t<aligny>center</aligny>
-\t\t\t\t\t\t\t<font>font37</font>
 \t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
-\t\t\t\t\t\t\t<shadowcolor>text_shadow</shadowcolor>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t</focusedlayout>
-\t\t\t\t\t<itemlayout height="95">
-\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t<left>-3</left>
-\t\t\t\t\t\t\t<top>1</top>
-\t\t\t\t\t\t\t<width>95</width>
-\t\t\t\t\t\t\t<height>95</height>
-\t\t\t\t\t\t\t<texture colordiffuse="44FFFFFF">$INFO[ListItem.Art(thumb)]</texture>
-\t\t\t\t\t\t</control>
+\t\t\t\t\t<itemlayout width="180" height="72">
 \t\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t\t<left>104</left>
-\t\t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t\t<height>95</height>
-\t\t\t\t\t\t\t<width>345</width>
+\t\t\t\t\t\t\t<left>6</left>
+\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t<width>168</width>
+\t\t\t\t\t\t\t<height>52</height>
+\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t\t\t\t<align>center</align>
 \t\t\t\t\t\t\t<aligny>center</aligny>
-\t\t\t\t\t\t\t<font>font37</font>
 \t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
-\t\t\t\t\t\t\t<shadowcolor>text_shadow</shadowcolor>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t</itemlayout>
 \t\t\t\t\t<content>
@@ -1746,67 +2171,112 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t</control>
 \t\t\t\t<control type="grouplist" id="700">
 \t\t\t\t\t<orientation>horizontal</orientation>
-\t\t\t\t\t<itemgap>0</itemgap>
-\t\t\t\t\t<left>-8</left>
-\t\t\t\t\t<width>480</width>
-\t\t\t\t\t<height>110</height>
-\t\t\t\t\t<top>100</top>
-\t\t\t\t\t<onup>SetFocus(9000,99,absolute)</onup>
-\t\t\t\t\t<ondown>SetFocus(9000,0,absolute)</ondown>
-\t\t\t\t\t<onright>2000</onright>
-\t\t\t\t\t<align>justify</align>
-\t\t\t\t\t<include content="IconButton">
-\t\t\t\t\t\t<param name="control_id" value="804" />
-\t\t\t\t\t\t<param name="onclick" value="ActivateWindow(shutdownmenu)" />
-\t\t\t\t\t\t<param name="icon" value="icons/power.png" />
-\t\t\t\t\t\t<param name="label" value="$LOCALIZE[33060]" />
-\t\t\t\t\t</include>
-\t\t\t\t\t<include content="IconButton">
-\t\t\t\t\t\t<param name="control_id" value="802" />
-\t\t\t\t\t\t<param name="onclick" value="ActivateWindow(settings)" />
-\t\t\t\t\t\t<param name="icon" value="icons/settings.png" />
-\t\t\t\t\t\t<param name="label" value="$LOCALIZE[21417]" />
-\t\t\t\t\t</include>
-\t\t\t\t\t<include content="IconButton">
-\t\t\t\t\t\t<param name="control_id" value="801" />
-\t\t\t\t\t\t<param name="onclick" value="ActivateWindow(1107)" />
-\t\t\t\t\t\t<param name="icon" value="icons/search.png" />
-\t\t\t\t\t\t<param name="label" value="$LOCALIZE[137]" />
-\t\t\t\t\t</include>
-\t\t\t\t\t<include content="IconButton">
-\t\t\t\t\t\t<param name="control_id" value="803" />
-\t\t\t\t\t\t<param name="onclick" value="Fullscreen" />
-\t\t\t\t\t\t<param name="icon" value="icons/now-playing/fullscreen.png" />
-\t\t\t\t\t\t<param name="label" value="$LOCALIZE[31000]" />
-\t\t\t\t\t\t<param name="visible" value="Player.HasMedia + !Player.IsRemote" />
-\t\t\t\t\t</include>
-\t\t\t\t\t<include content="IconButton">
-\t\t\t\t\t\t<param name="control_id" value="805" />
-\t\t\t\t\t\t<param name="onclick" value="ActivateWindow(playercontrols)" />
-\t\t\t\t\t\t<param name="icon" value="icons/now-playing/fullscreen.png" />
-\t\t\t\t\t\t<param name="label" value="$LOCALIZE[31000]" />
-\t\t\t\t\t\t<param name="visible" value="Player.HasMedia + Player.IsRemote + !Player.HasAudio" />
-\t\t\t\t\t</include>
+\t\t\t\t\t<itemgap>4</itemgap>
+\t\t\t\t\t<left>1544</left>
+\t\t\t\t\t<top>20</top>
+\t\t\t\t\t<width>224</width>
+\t\t\t\t\t<height>54</height>
+\t\t\t\t\t<align>right</align>
+\t\t\t\t\t<onleft>9000</onleft>
+\t\t\t\t\t<ondown>9000</ondown>
+\t\t\t\t\t<control type="radiobutton" id="803">
+\t\t\t\t\t\t<width>52</width>
+\t\t\t\t\t\t<height>52</height>
+\t\t\t\t\t\t<font></font>
+\t\t\t\t\t\t<label>$LOCALIZE[31000]</label>
+\t\t\t\t\t\t<onclick>Fullscreen</onclick>
+\t\t\t\t\t\t<texturefocus colordiffuse="button_focus">buttons/roundbutton-fo.png</texturefocus>
+\t\t\t\t\t\t<texturenofocus />
+\t\t\t\t\t\t<radioposx>11</radioposx>
+\t\t\t\t\t\t<radioposy>11</radioposy>
+\t\t\t\t\t\t<radiowidth>30</radiowidth>
+\t\t\t\t\t\t<radioheight>30</radioheight>
+\t\t\t\t\t\t<textureradioonfocus>icons/now-playing/fullscreen.png</textureradioonfocus>
+\t\t\t\t\t\t<textureradioonnofocus colordiffuse="grey">icons/now-playing/fullscreen.png</textureradioonnofocus>
+\t\t\t\t\t\t<textureradioofffocus>icons/now-playing/fullscreen.png</textureradioofffocus>
+\t\t\t\t\t\t<textureradiooffnofocus colordiffuse="grey">icons/now-playing/fullscreen.png</textureradiooffnofocus>
+\t\t\t\t\t\t<visible>Player.HasMedia + !Player.IsRemote</visible>
+\t\t\t\t\t</control>
+\t\t\t\t\t<control type="radiobutton" id="805">
+\t\t\t\t\t\t<width>52</width>
+\t\t\t\t\t\t<height>52</height>
+\t\t\t\t\t\t<font></font>
+\t\t\t\t\t\t<label>$LOCALIZE[31000]</label>
+\t\t\t\t\t\t<onclick>ActivateWindow(playercontrols)</onclick>
+\t\t\t\t\t\t<texturefocus colordiffuse="button_focus">buttons/roundbutton-fo.png</texturefocus>
+\t\t\t\t\t\t<texturenofocus />
+\t\t\t\t\t\t<radioposx>11</radioposx>
+\t\t\t\t\t\t<radioposy>11</radioposy>
+\t\t\t\t\t\t<radiowidth>30</radiowidth>
+\t\t\t\t\t\t<radioheight>30</radioheight>
+\t\t\t\t\t\t<textureradioonfocus>icons/now-playing/fullscreen.png</textureradioonfocus>
+\t\t\t\t\t\t<textureradioonnofocus colordiffuse="grey">icons/now-playing/fullscreen.png</textureradioonnofocus>
+\t\t\t\t\t\t<textureradioofffocus>icons/now-playing/fullscreen.png</textureradioofffocus>
+\t\t\t\t\t\t<textureradiooffnofocus colordiffuse="grey">icons/now-playing/fullscreen.png</textureradiooffnofocus>
+\t\t\t\t\t\t<visible>Player.HasMedia + Player.IsRemote + !Player.HasAudio</visible>
+\t\t\t\t\t</control>
+\t\t\t\t\t<control type="radiobutton" id="801">
+\t\t\t\t\t\t<width>52</width>
+\t\t\t\t\t\t<height>52</height>
+\t\t\t\t\t\t<font></font>
+\t\t\t\t\t\t<label>$LOCALIZE[137]</label>
+\t\t\t\t\t\t<onclick>ActivateWindow(1107)</onclick>
+\t\t\t\t\t\t<texturefocus colordiffuse="button_focus">buttons/roundbutton-fo.png</texturefocus>
+\t\t\t\t\t\t<texturenofocus />
+\t\t\t\t\t\t<radioposx>11</radioposx>
+\t\t\t\t\t\t<radioposy>11</radioposy>
+\t\t\t\t\t\t<radiowidth>30</radiowidth>
+\t\t\t\t\t\t<radioheight>30</radioheight>
+\t\t\t\t\t\t<textureradioonfocus>icons/search.png</textureradioonfocus>
+\t\t\t\t\t\t<textureradioonnofocus colordiffuse="grey">icons/search.png</textureradioonnofocus>
+\t\t\t\t\t\t<textureradioofffocus>icons/search.png</textureradioofffocus>
+\t\t\t\t\t\t<textureradiooffnofocus colordiffuse="grey">icons/search.png</textureradiooffnofocus>
+\t\t\t\t\t</control>
+\t\t\t\t\t<control type="radiobutton" id="802">
+\t\t\t\t\t\t<width>52</width>
+\t\t\t\t\t\t<height>52</height>
+\t\t\t\t\t\t<font></font>
+\t\t\t\t\t\t<label>$LOCALIZE[21417]</label>
+\t\t\t\t\t\t<onclick>ActivateWindow(settings)</onclick>
+\t\t\t\t\t\t<texturefocus colordiffuse="button_focus">buttons/roundbutton-fo.png</texturefocus>
+\t\t\t\t\t\t<texturenofocus />
+\t\t\t\t\t\t<radioposx>11</radioposx>
+\t\t\t\t\t\t<radioposy>11</radioposy>
+\t\t\t\t\t\t<radiowidth>30</radiowidth>
+\t\t\t\t\t\t<radioheight>30</radioheight>
+\t\t\t\t\t\t<textureradioonfocus>icons/settings.png</textureradioonfocus>
+\t\t\t\t\t\t<textureradioonnofocus colordiffuse="grey">icons/settings.png</textureradioonnofocus>
+\t\t\t\t\t\t<textureradioofffocus>icons/settings.png</textureradioofffocus>
+\t\t\t\t\t\t<textureradiooffnofocus colordiffuse="grey">icons/settings.png</textureradiooffnofocus>
+\t\t\t\t\t</control>
+\t\t\t\t\t<control type="radiobutton" id="804">
+\t\t\t\t\t\t<width>52</width>
+\t\t\t\t\t\t<height>52</height>
+\t\t\t\t\t\t<font></font>
+\t\t\t\t\t\t<label>$LOCALIZE[33060]</label>
+\t\t\t\t\t\t<onclick>ActivateWindow(shutdownmenu)</onclick>
+\t\t\t\t\t\t<texturefocus colordiffuse="button_focus">buttons/roundbutton-fo.png</texturefocus>
+\t\t\t\t\t\t<texturenofocus />
+\t\t\t\t\t\t<radioposx>11</radioposx>
+\t\t\t\t\t\t<radioposy>11</radioposy>
+\t\t\t\t\t\t<radiowidth>30</radiowidth>
+\t\t\t\t\t\t<radioheight>30</radioheight>
+\t\t\t\t\t\t<textureradioonfocus>icons/power.png</textureradioonfocus>
+\t\t\t\t\t\t<textureradioonnofocus colordiffuse="grey">icons/power.png</textureradioonnofocus>
+\t\t\t\t\t\t<textureradioofffocus>icons/power.png</textureradioofffocus>
+\t\t\t\t\t\t<textureradiooffnofocus colordiffuse="grey">icons/power.png</textureradiooffnofocus>
+\t\t\t\t\t</control>
 \t\t\t\t</control>
-\t\t\t</control>
-\t\t\t<include>BottomBar</include>
-\t\t\t<include content="TopBar">
-\t\t\t\t<param name="breadcrumbs_label" value="" />
-\t\t\t</include>
-\t\t\t<control type="group">
-\t\t\t\t<depth>DepthBars</depth>
-\t\t\t\t<animation effect="slide" end="0,-90" time="200" tween="sine" easing="inout" condition="$EXP[infodialog_active]">conditional</animation>
-\t\t\t\t<animation effect="fade" start="0" end="100" time="200">WindowOpen</animation>
-\t\t\t\t<animation effect="fade" start="100" end="0" time="150">WindowClose</animation>
-\t\t\t\t<top>30</top>
-\t\t\t\t<left>90</left>
-\t\t\t\t<control type="image">
-\t\t\t\t\t<left>4</left>
-\t\t\t\t\t<top>0</top>
-\t\t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t\t<width>192</width>
-\t\t\t\t\t<height>56</height>
-\t\t\t\t\t<texture>special://xbmc/media/vendor_logo.png</texture>
+\t\t\t\t<control type="label">
+\t\t\t\t\t<left>1776</left>
+\t\t\t\t\t<top>26</top>
+\t\t\t\t\t<width>96</width>
+\t\t\t\t\t<height>42</height>
+\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t<align>right</align>
+\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t<label>$INFO[System.Time]</label>
 \t\t\t\t</control>
 \t\t\t</control>
 \t\t</control>
@@ -2012,6 +2482,27 @@ def _patch_view54_infowall_xml(xml_text: str) -> str:
     return out
 
 
+def _patch_video_osd_xml(xml_text: str) -> str:
+    """Agiliza transicoes do VideoOSD preservando todos os control IDs do Estuary."""
+    return xml_text.replace('time="300"', 'time="180"')
+
+
+def _patch_dialog_seekbar_xml(xml_text: str) -> str:
+    """Aplica estilo cinema escuro e barra fina no DialogSeekBar do player."""
+    out = xml_text.replace('time="300" delay="250"', 'time="180" delay="120"')
+    out = out.replace('time="300"', 'time="180"')
+    out = out.replace(
+        '<texture flipy="true">frame/osdfade.png</texture>',
+        '<texture colordiffuse="D805080E">colors/black.png</texture>',
+    )
+    out = out.replace(
+        '<texture>dialogs/dialog-bg-nobo.png</texture>',
+        '<texture colordiffuse="E6070A10">colors/black.png</texture>',
+    )
+    out = out.replace('<height>16</height>', '<height>10</height>')
+    return out
+
+
 def sync_alpinebox_skin(
     home_dir: Path,
     base_skin_dir: Path = Path("/usr/share/kodi/addons/skin.estuary"),
@@ -2024,7 +2515,7 @@ def sync_alpinebox_skin(
 
     skin_dir = home_dir / ".kodi" / "addons" / "skin.alpinebox"
     rev_file = skin_dir / ".alpinebox_skin_rev"
-    required_files = (
+    required_files = [
         skin_dir / "addon.xml",
         skin_dir / "colors" / "defaults.xml",
         skin_dir / "xml" / "Variables.xml",
@@ -2033,7 +2524,10 @@ def sync_alpinebox_skin(
         skin_dir / "xml" / "Includes_Home.xml",
         skin_dir / "xml" / "View_500_Wall.xml",
         skin_dir / "xml" / "Home.xml",
-    )
+    ]
+    for opt_name in ("VideoOSD.xml", "DialogSeekBar.xml"):
+        if (base_skin_dir / "xml" / opt_name).is_file():
+            required_files.append(skin_dir / "xml" / opt_name)
     if (
         not force
         and rev_file.is_file()
@@ -2102,6 +2596,18 @@ def sync_alpinebox_skin(
         )
         ET.fromstring(patched_inc_home)
         inc_home_path.write_text(patched_inc_home, encoding="utf-8", newline="\n")
+
+    video_osd_path = skin_dir / "xml" / "VideoOSD.xml"
+    if video_osd_path.is_file():
+        patched_osd = _patch_video_osd_xml(video_osd_path.read_text(encoding="utf-8", errors="replace"))
+        ET.fromstring(patched_osd)
+        video_osd_path.write_text(patched_osd, encoding="utf-8", newline="\n")
+
+    seekbar_path = skin_dir / "xml" / "DialogSeekBar.xml"
+    if seekbar_path.is_file():
+        patched_seekbar = _patch_dialog_seekbar_xml(seekbar_path.read_text(encoding="utf-8", errors="replace"))
+        ET.fromstring(patched_seekbar)
+        seekbar_path.write_text(patched_seekbar, encoding="utf-8", newline="\n")
 
     ET.fromstring(ALPINEBOX_VIEW_500_WALL_XML)
     (skin_dir / "xml" / "View_500_Wall.xml").write_text(ALPINEBOX_VIEW_500_WALL_XML, encoding="utf-8", newline="\n")
@@ -2270,9 +2776,31 @@ def sync_netflix_settings(
 
 
 ALSA_HDMI_DEFAULT_DEVICE = "ALSA:default|Default (HDMI 100c0000.i2s0-i2s-hifi i2s-hifi-0)"
+NATIVE_1080P_SCREENMODE = "0192001080060.00000pstd"
 
 
-def patch_guisettings(home_dir: Path) -> str:
+def _hdmi_supports_1080p(drm_modes_paths: list[Path] | None = None) -> bool:
+    """Verifica via sysfs DRM se o conector HDMI suporta 1920x1080 nativo."""
+    if drm_modes_paths is None:
+        drm_root = Path("/sys/class/drm")
+        try:
+            paths = sorted(drm_root.glob("card*-HDMI-A-*/modes")) if drm_root.is_dir() else []
+        except OSError:
+            paths = []
+    else:
+        paths = list(drm_modes_paths)
+
+    for mode_file in paths:
+        try:
+            lines = {ln.strip() for ln in mode_file.read_text(encoding="utf-8", errors="ignore").splitlines()}
+        except OSError:
+            continue
+        if "1920x1080" in lines:
+            return True
+    return False
+
+
+def patch_guisettings(home_dir: Path, drm_modes_paths: list[Path] | None = None) -> str:
     """Atualiza configuracoes seguras no guisettings.xml gerado pelo Kodi (>= 4096 bytes)."""
     gui_path = home_dir / ".kodi" / "userdata" / "guisettings.xml"
     if not gui_path.is_file():
@@ -2301,6 +2829,8 @@ def patch_guisettings(home_dir: Path) -> str:
         "videoplayer.useprimedecoder": "true",
         "videoplayer.useprimedecoderforhw": "true",
         "videoplayer.useprimerenderer": "0",
+        "videoplayer.hqscalers": "20",
+        "videoscreen.hwscalingfilter": "true",
         "services.webserver": "true",
         "services.webserverport": "8085",
         "services.webserverauthentication": "false",
@@ -2315,6 +2845,8 @@ def patch_guisettings(home_dir: Path) -> str:
     if alpine_skin.is_file():
         desired["lookandfeel.skin"] = "skin.alpinebox"
 
+    supports_1080p = _hdmi_supports_1080p(drm_modes_paths)
+
     tree = ET.parse(gui_path)
     root = tree.getroot()
     changed = False
@@ -2326,6 +2858,12 @@ def patch_guisettings(home_dir: Path) -> str:
             if not already_alsa_hdmi or el.attrib.get("default") != "false":
                 if not already_alsa_hdmi:
                     el.text = desired[sid]
+                el.attrib["default"] = "false"
+                changed = True
+        elif sid == "videoscreen.screenmode":
+            cur_sm = (el.text or "").strip()
+            if supports_1080p and (cur_sm == "DESKTOP" or cur_sm.startswith("0128000720")):
+                el.text = NATIVE_1080P_SCREENMODE
                 el.attrib["default"] = "false"
                 changed = True
         elif sid in desired:
@@ -2421,6 +2959,8 @@ def _should_upgrade_existing(target: Path, userdata: Path, key: str, home_dir: P
     if key == "advancedsettings.xml":
         return (
             "<imageres>" not in txt
+            or "<imageres>540</imageres>" in txt
+            or "<fanartres>720</fanartres>" in txt
             or "<algorithmdirtyregions>1</algorithmdirtyregions>" in txt
             or "<algorithmdirtyregions>2</algorithmdirtyregions>" in txt
             or "<nofliptimeout>" not in txt
@@ -2435,6 +2975,9 @@ def _should_upgrade_existing(target: Path, userdata: Path, key: str, home_dir: P
             or has_kb_back
             or "<VirtualKeyboard>" not in txt
             or "<config>" not in txt
+            or "<info>" not in txt
+            or "<setup>" in txt
+            or "<video>" in txt
         )
     return False
 
@@ -2444,6 +2987,7 @@ def init_userdata(
     force: bool = False,
     base_skin_dir: Path = Path("/usr/share/kodi/addons/skin.estuary"),
     vpu_lib_dir: Path = Path("/usr/local/lib/btv-ffmpeg-v4l2request"),
+    drm_modes_paths: list[Path] | None = None,
 ) -> dict[str, str]:
     """Cria e sincroniza userdata XML, skin AlpineBox TV, SlyGuy, guisettings e Addons33.db."""
     userdata = home_dir / ".kodi" / "userdata"
@@ -2479,7 +3023,7 @@ def init_userdata(
     status["estuary_settings"] = sync_estuary_fallback_settings(home_dir)
     status["slyguy_settings"] = sync_slyguy_settings(home_dir, vpu_lib_dir=vpu_lib_dir)
     status["netflix_settings"] = sync_netflix_settings(home_dir, vpu_lib_dir=vpu_lib_dir)
-    status["guisettings"] = patch_guisettings(home_dir)
+    status["guisettings"] = patch_guisettings(home_dir, drm_modes_paths=drm_modes_paths)
     status["addons_db"] = sync_addons_db(home_dir)
 
     if _is_root() and home_dir.exists():
@@ -2530,13 +3074,27 @@ def _strip_btv_mode_in_append(line: str) -> str:
     return prefix + " ".join(tokens)
 
 
+def _normalize_hdmi_mode_in_append(line: str) -> str:
+    """Normaliza video=HDMI-A-1:1280x720@60(e) legado para video=HDMI-A-1:e (SSOT 1080p auto)."""
+    m = re.match(r"^(\s*append\s+)(.*)$", line, re.IGNORECASE)
+    if not m:
+        return line
+    prefix, rest = m.group(1), m.group(2).strip()
+    tokens = [
+        "video=HDMI-A-1:e" if re.match(r"^video=HDMI-A-1:1280x720(?:@\d+)?e?$", tok, re.IGNORECASE) else tok
+        for tok in rest.split()
+        if tok
+    ]
+    return prefix + " ".join(tokens)
+
+
 def sync_extlinux_boot_menu(
     paths: list[Path] | None = None,
     cma_mb: int = 128,
     include_linuxtv: bool = True,
     default_mode_file: Path = Path("/etc/btv/default-mode"),
 ) -> dict[str, str]:
-    """Sincroniza cma=<cma_mb>M e menu de boot 3-entradas de forma idempotente e segura."""
+    """Sincroniza cma=<cma_mb>M, HDMI auto e menu de boot 3-entradas de forma idempotente."""
     if paths is None:
         paths = [Path("/extlinux/extlinux.conf"), Path("/boot/extlinux/extlinux.conf")]
 
@@ -2559,7 +3117,9 @@ def sync_extlinux_boot_menu(
         has_linuxtv_label = any(re.match(r"^\s*label\s+LinuxTV_Kodi\b", ln, re.IGNORECASE) for ln in lines)
         if has_linuxtv_label or not include_linuxtv:
             updated_lines = [
-                _set_cma_in_append(ln, cma_mb) if re.match(r"^\s*append\s+", ln, re.IGNORECASE) else ln
+                _normalize_hdmi_mode_in_append(_set_cma_in_append(ln, cma_mb))
+                if re.match(r"^\s*append\s+", ln, re.IGNORECASE)
+                else ln
                 for ln in lines
             ]
             new_raw = "\n".join(updated_lines) + ("\n" if raw.endswith("\n") or updated_lines else "")
@@ -2595,7 +3155,9 @@ def sync_extlinux_boot_menu(
                 primary_fdt,
             )
             initrd_val = primary.get("initrd", "/initramfs")
-            base_append_full = _set_cma_in_append(_strip_btv_mode_in_append("append " + primary.get("append", "")), cma_mb)
+            base_append_full = _normalize_hdmi_mode_in_append(
+                _set_cma_in_append(_strip_btv_mode_in_append("append " + primary.get("append", "")), cma_mb)
+            )
             base_append = base_append_full[len("append "):]
 
             default_label = "AlpineBox_Desktop"

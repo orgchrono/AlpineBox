@@ -200,6 +200,40 @@ class TestBtvIrMouseDaemon(unittest.TestCase):
             self.assertTrue(mod.adjust_desktop_volume("mute"))
         self.assertEqual(popens[0], ["/usr/sbin/amixer", "-c", "HDMI", "sset", "Master", "toggle"])
 
+    def test_linuxtv_standby_pauses_mutes_and_poweroff_quits_kodi(self):
+        mod = self._load_daemon_with_env({})
+        rpc_calls = []
+        popens = []
+
+        def fake_rpc(method, params=None, timeout=1.5):
+            rpc_calls.append((method, params))
+            if method == "Player.GetActivePlayers":
+                return {"id": 1, "jsonrpc": "2.0", "result": [{"playerid": 1, "type": "video"}]}
+            return {"id": 1, "jsonrpc": "2.0", "result": "OK"}
+
+        with mock.patch.object(mod, "is_linuxtv_mode", return_value=True), \
+             mock.patch.object(mod, "_kodi_jsonrpc", side_effect=fake_rpc), \
+             mock.patch.object(mod.subprocess, "Popen", side_effect=lambda cmd, **k: popens.append(list(cmd))), \
+             mock.patch.object(mod.glob, "glob", return_value=[]):
+            mod.set_hdmi_and_leds(False)
+            self.assertEqual(
+                rpc_calls,
+                [
+                    ("Player.GetActivePlayers", None),
+                    ("Player.PlayPause", {"playerid": 1, "play": False}),
+                    ("Application.SetMute", {"mute": True}),
+                ],
+            )
+            rpc_calls.clear()
+            mod.set_hdmi_and_leds(True)
+            self.assertEqual(rpc_calls, [("Application.SetMute", {"mute": False})])
+
+            rpc_calls.clear()
+            mod._trigger_poweroff()
+            self.assertEqual(rpc_calls, [("Application.Quit", None)])
+            self.assertIn(["/usr/local/bin/btv-led-ctl", "--shutdown"], popens)
+            self.assertIn(["/sbin/poweroff"], popens)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -35,7 +35,7 @@ done
 [ -w /sys/devices/system/cpu/cpufreq/ondemand/up_threshold ] && echo 55 > /sys/devices/system/cpu/cpufreq/ondemand/up_threshold 2>/dev/null || true
 [ -w /sys/devices/system/cpu/cpufreq/ondemand/sampling_down_factor ] && echo 2 > /sys/devices/system/cpu/cpufreq/ondemand/sampling_down_factor 2>/dev/null || true
 for gpu_gov in /sys/class/devfreq/*gpu*/governor; do
-    [ -w "$gpu_gov" ] && echo "performance" > "$gpu_gov" 2>/dev/null || true
+    [ -w "$gpu_gov" ] && echo "simple_ondemand" > "$gpu_gov" 2>/dev/null || true
 done
 '
     if [ "$(id -u)" -eq 0 ]; then

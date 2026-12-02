@@ -11,9 +11,6 @@ start() {
     if [ ! -f /run/btv_boot_done ]; then
         printf "booting\n" > /run/btv_power_state 2>/dev/null || true
     fi
-    if [ -e /sys/bus/platform/drivers/leds-gpio/gpio-leds ] && ! ls /sys/class/leds/btv:* >/dev/null 2>&1; then
-        printf "gpio-leds" > /sys/bus/platform/drivers/leds-gpio/unbind 2>/dev/null || true
-    fi
     if [ -x /usr/bin/python3 ] && [ -x /usr/local/bin/btv-led-ctl ]; then
         if ls /sys/class/leds/btv:* >/dev/null 2>&1; then
             /usr/bin/python3 /usr/local/bin/btv-led-ctl --booting >/dev/null 2>&1 || true

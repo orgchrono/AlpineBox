@@ -111,7 +111,9 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(km_root.findtext("./global/keyboard/home"), "ActivateWindow(Home)")
             self.assertEqual(km_root.findtext("./global/keyboard/browser_back"), "Back")
             self.assertEqual(km_root.findtext("./global/keyboard/config"), "ActivateWindow(Settings)")
+            self.assertEqual(km_root.findtext("./global/keyboard/info"), "Info")
             self.assertEqual(km_root.findtext("./FullscreenVideo/keyboard/menu"), "OSD")
+            self.assertEqual(km_root.findtext("./FullscreenVideo/keyboard/info"), "PlayerProcessInfo")
             self.assertEqual(km_root.findtext("./VirtualKeyboard/keyboard/backspace"), "BackSpace")
             self.assertIsNone(km_root.find("./global/keyboard/back"))
             self.assertEqual(km_root.findtext("./global/remote/back"), "Back")
@@ -146,20 +148,22 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(yt_settings["kodion.setup_wizard"], "false")
 
             adv = ET.parse(userdata / "advancedsettings.xml").getroot()
-            self.assertEqual(adv.findtext("./imageres"), "540")
-            self.assertEqual(adv.findtext("./fanartres"), "720")
-            self.assertEqual(adv.findtext("./cache/memorysize"), "20971520")
+            self.assertEqual(adv.findtext("./imageres"), "720")
+            self.assertEqual(adv.findtext("./fanartres"), "1080")
+            self.assertEqual(adv.findtext("./cache/memorysize"), "31457280")
             self.assertEqual(adv.findtext("./gui/algorithmdirtyregions"), "3")
             self.assertEqual(adv.findtext("./gui/nofliptimeout"), "1000")
 
-            # Legado algorithmdirtyregions=1 deve atualizar automaticamente para 3
+            # Legado algorithmdirtyregions=1 e 540/720 deve atualizar automaticamente para 720/1080/3
             (userdata / "advancedsettings.xml").write_text(
-                "<advancedsettings><imageres>540</imageres><gui><algorithmdirtyregions>1</algorithmdirtyregions></gui></advancedsettings>\n",
+                "<advancedsettings><imageres>540</imageres><fanartres>720</fanartres><gui><algorithmdirtyregions>1</algorithmdirtyregions></gui></advancedsettings>\n",
                 encoding="utf-8",
             )
             adv_upgraded = mod.init_userdata(home, force=False)
             self.assertEqual(adv_upgraded["advancedsettings.xml"], "written")
             adv_after = ET.parse(userdata / "advancedsettings.xml").getroot()
+            self.assertEqual(adv_after.findtext("./imageres"), "720")
+            self.assertEqual(adv_after.findtext("./fanartres"), "1080")
             self.assertEqual(adv_after.findtext("./gui/algorithmdirtyregions"), "3")
             self.assertEqual(adv_after.findtext("./gui/nofliptimeout"), "1000")
 
@@ -261,6 +265,19 @@ class TestLinuxTV(unittest.TestCase):
                 '<includes><include name="WidgetListCommon"><scrolltime tween="cubic" easing="out">500</scrolltime></include></includes>\n',
                 encoding="utf-8",
             )
+            (base_skin / "xml" / "VideoOSD.xml").write_text(
+                '<window><controls><animation effect="fade" start="0" end="100" time="300"/></controls></window>\n',
+                encoding="utf-8",
+            )
+            (base_skin / "xml" / "DialogSeekBar.xml").write_text(
+                '<window><controls>'
+                '<animation effect="fade" start="0" end="100" time="300" delay="250">Visible</animation>'
+                '<control type="image"><texture flipy="true">frame/osdfade.png</texture></control>'
+                '<control type="image"><texture>dialogs/dialog-bg-nobo.png</texture></control>'
+                '<control type="progress"><height>16</height></control>'
+                '</controls></window>\n',
+                encoding="utf-8",
+            )
             (base_skin / "xml" / "View_500_Wall.xml").write_text("<includes/>\n", encoding="utf-8")
             (base_skin / "xml" / "Home.xml").write_text("<window><defaultcontrol>9000</defaultcontrol></window>\n", encoding="utf-8")
 
@@ -310,6 +327,9 @@ class TestLinuxTV(unittest.TestCase):
             )
             (userdata / "guisettings.xml").write_text(gui_xml, encoding="utf-8")
 
+            drm_modes_1080 = root_dir / "drm_modes_1080.txt"
+            drm_modes_1080.write_text("1920x1080\n1280x720\n720x480\n", encoding="utf-8")
+
             add_db = db_dir / "Addons33.db"
             con = sqlite3.connect(str(add_db))
             con.execute("CREATE TABLE installed (id INTEGER PRIMARY KEY, addonID TEXT, enabled BOOLEAN, installDate TEXT, lastUpdated TEXT, lastUsed TEXT, origin TEXT NOT NULL DEFAULT '', disabledReason INTEGER NOT NULL DEFAULT 0)")
@@ -317,7 +337,13 @@ class TestLinuxTV(unittest.TestCase):
             con.close()
 
             missing_vpu = root_dir / "no_vpu_libs"
-            res1 = mod.init_userdata(home, force=False, base_skin_dir=base_skin, vpu_lib_dir=missing_vpu)
+            res1 = mod.init_userdata(
+                home,
+                force=False,
+                base_skin_dir=base_skin,
+                vpu_lib_dir=missing_vpu,
+                drm_modes_paths=[drm_modes_1080],
+            )
             self.assertEqual(res1["skin"], "written")
             self.assertEqual(res1["estuary_settings"], "written")
             self.assertEqual(res1["slyguy_settings"], "ok(ins=3,upd=1)")
@@ -328,10 +354,18 @@ class TestLinuxTV(unittest.TestCase):
             skin_addon = ET.parse(skin_dir / "addon.xml").getroot()
             self.assertEqual(skin_addon.attrib["id"], "skin.alpinebox")
             self.assertEqual(skin_addon.attrib["name"], "AlpineBox TV")
-            self.assertEqual((skin_dir / ".alpinebox_skin_rev").read_text(encoding="utf-8").strip(), "4")
+            self.assertEqual((skin_dir / ".alpinebox_skin_rev").read_text(encoding="utf-8").strip(), "5")
 
-            for xml_rel in ("addon.xml", "colors/defaults.xml", "xml/Variables.xml", "xml/MyVideoNav.xml", "xml/View_54_InfoWall.xml", "xml/Includes_Home.xml", "xml/View_500_Wall.xml", "xml/Home.xml"):
+            for xml_rel in ("addon.xml", "colors/defaults.xml", "xml/Variables.xml", "xml/MyVideoNav.xml", "xml/View_54_InfoWall.xml", "xml/Includes_Home.xml", "xml/VideoOSD.xml", "xml/DialogSeekBar.xml", "xml/View_500_Wall.xml", "xml/Home.xml"):
                 ET.parse(skin_dir / xml_rel)
+
+            osd_txt = (skin_dir / "xml" / "VideoOSD.xml").read_text(encoding="utf-8")
+            self.assertIn('time="180"', osd_txt)
+            self.assertNotIn('time="300"', osd_txt)
+            seek_txt = (skin_dir / "xml" / "DialogSeekBar.xml").read_text(encoding="utf-8")
+            self.assertIn('colordiffuse="D805080E"', seek_txt)
+            self.assertIn('<height>10</height>', seek_txt)
+            self.assertNotIn('frame/osdfade.png', seek_txt)
 
             vars_txt = (skin_dir / "xml" / "Variables.xml").read_text(encoding="utf-8")
             self.assertIn("AlpineCardThumbVar", vars_txt)
@@ -351,11 +385,14 @@ class TestLinuxTV(unittest.TestCase):
             self.assertIn("ListItem.Plot", v500_txt)
             self.assertIn("ListItem.Art(clearlogo)", v500_txt)
             self.assertIn("netflix_accent", v500_txt)
+            self.assertNotIn("overlays/shadow.png", v500_txt)
 
             home_txt = (skin_dir / "xml" / "Home.xml").read_text(encoding="utf-8")
             self.assertNotIn('content_path="plugin://', home_txt)
             self.assertNotIn("<content>plugin://", home_txt)
             self.assertNotIn("720p", home_txt)
+            self.assertNotIn("WidgetListSquare", home_txt)
+            self.assertNotIn("overlays/shadow.png", home_txt)
             for route in ("?_=brands", "?_=movies", "?_=series", "?_=originals", "?_=continue_watching", "?_=watchlist", "?_=search"):
                 self.assertIn(route, home_txt)
             for nf_route in (
@@ -370,6 +407,9 @@ class TestLinuxTV(unittest.TestCase):
                 self.assertIn(nf_route, home_txt)
 
             home_root = ET.parse(skin_dir / "xml" / "Home.xml").getroot()
+            nav_ctrl = home_root.find(".//control[@id='9000']")
+            self.assertIsNotNone(nav_ctrl)
+            self.assertEqual(nav_ctrl.findtext("orientation"), "horizontal")
             menu_items = [el.findtext("label") for el in home_root.findall(".//control[@id='9000']/content/item")]
             self.assertEqual(len(menu_items), 7)
             self.assertIn("Início", menu_items)
@@ -410,10 +450,33 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(en_map["skin.alpinebox"], 1)
 
             # Segunda execucao idempotente (sem VPU)
-            res2 = mod.init_userdata(home, force=False, base_skin_dir=base_skin, vpu_lib_dir=missing_vpu)
+            res2 = mod.init_userdata(
+                home,
+                force=False,
+                base_skin_dir=base_skin,
+                vpu_lib_dir=missing_vpu,
+                drm_modes_paths=[drm_modes_1080],
+            )
             self.assertEqual(res2["skin"], "kept")
             self.assertEqual(res2["slyguy_settings"], "kept")
             self.assertEqual(res2["guisettings"], "ok")
+
+            # Promove videoscreen.screenmode para 1080p60 somente quando DRM reporta 1920x1080
+            drm_modes_720 = root_dir / "drm_modes_720.txt"
+            drm_modes_720.write_text("1280x720\n720x480\n", encoding="utf-8")
+            gui_screen = (
+                '<settings version="2">\n'
+                '  <setting id="videoscreen.screenmode" default="true">DESKTOP</setting>\n'
+                f'  <!-- {"y" * 4096} -->\n'
+                '</settings>\n'
+            )
+            (userdata / "guisettings.xml").write_text(gui_screen, encoding="utf-8")
+            self.assertEqual(mod.patch_guisettings(home, drm_modes_paths=[drm_modes_720]), "ok")
+            sm_720 = ET.parse(userdata / "guisettings.xml").findtext("./setting[@id='videoscreen.screenmode']")
+            self.assertEqual(sm_720, "DESKTOP")
+            self.assertEqual(mod.patch_guisettings(home, drm_modes_paths=[drm_modes_1080]), "patched")
+            sm_1080 = ET.parse(userdata / "guisettings.xml").findtext("./setting[@id='videoscreen.screenmode']")
+            self.assertEqual(sm_1080, mod.NATIVE_1080P_SCREENMODE)
 
             # Quando VPU FFmpeg v4l2-request esta presente, atualiza 720->1080 e h265 false->true sem tocar em tokens
             fake_vpu = root_dir / "vpu_libs"
@@ -555,7 +618,7 @@ class TestLinuxTV(unittest.TestCase):
         self.assertIn("--load-keymap /etc/rc_keymaps/btv_e9.toml", text)
         self.assertIn("cpufreq-dt", text)
         self.assertIn("devfreq/*gpu*/governor", text)
-        self.assertIn("performance", text)
+        self.assertNotIn('echo "performance" > "$gpu_gov"', text)
         self.assertIn("simple_ondemand", text)
         self.assertIn("pgrep -x Xorg", text)
         self.assertIn("/run/btv-session-mode", text)
@@ -726,8 +789,9 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(res[str(p_modern)], "updated")
             txt = p_modern.read_text(encoding="utf-8")
             self.assertIn("fdt /rk322x-box-btv.dtb", txt)
-            self.assertIn("video=HDMI-A-1:1280x720@60e cma=128M fbcon=map:0 btv.mode=desktop", txt)
-            self.assertIn("video=HDMI-A-1:1280x720@60e cma=128M fbcon=map:0 btv.mode=linuxtv", txt)
+            self.assertIn("video=HDMI-A-1:e cma=128M fbcon=map:0 btv.mode=desktop", txt)
+            self.assertIn("video=HDMI-A-1:e cma=128M fbcon=map:0 btv.mode=linuxtv", txt)
+            self.assertNotIn("1280x720@60e", txt)
             self.assertEqual(mod.sync_extlinux_boot_menu([p_modern], cma_mb=128)[str(p_modern)], "unchanged")
             self.assertEqual(mod.sync_extlinux_boot_menu([p_modern], cma_mb=64)[str(p_modern)], "updated")
             self.assertIn("cma=64M", p_modern.read_text(encoding="utf-8"))

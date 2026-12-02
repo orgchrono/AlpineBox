@@ -1363,6 +1363,98 @@ net_off = net_off
         finally:
             os.unlink(tmp_path)
 
+    def test_linuxtv_lime_power_and_thermal_orange_thresholds(self):
+        self.assertEqual(btv_led_ctl.THERMAL_WARN_HIGH_MC, 88000)
+        self.assertEqual(btv_led_ctl.THERMAL_WARN_CLEAR_MC, 82000)
+        ini = """
+[global]
+preset = standard
+power_mode = green_pure
+net_mode = activity
+intensity_pct = 100
+
+[led.power_ok]
+label = btv:green:power
+chip = gpiochip3
+line = 21
+active_low = false
+default_duty = 35
+
+[led.power_standby]
+label = btv:red:standby
+chip = gpiochip0
+line = 1
+active_low = false
+standby_duty = 18
+
+[led.net_link]
+label = btv:green:net
+chip = gpiochip2
+line = 8
+active_low = false
+default_duty = 25
+
+[led.net_err]
+label = btv:red:net
+chip = gpiochip2
+line = 14
+active_low = false
+
+[state.green]
+group = power
+color = green
+pins = gpiochip3:21=high@35,gpiochip0:1=low
+
+[state.lime]
+group = power
+color = lime
+pins = gpiochip3:21=high@35,gpiochip0:1=high
+
+[state.orange]
+group = power
+color = orange
+pins = gpiochip3:21=high@12,gpiochip0:1=high
+
+[state.net_green]
+group = net
+color = green
+pins = gpiochip2:8=high@25,gpiochip2:14=low
+
+[semantics]
+online = green
+busy = lime
+warning = orange
+net_eth_idle = net_green
+"""
+        with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as tmp:
+            tmp.write(ini)
+            tmp_path = tmp.name
+        try:
+            cfg = btv_led_ctl.load_config(tmp_path)
+            recorded = []
+            fake_pwm = types.SimpleNamespace(set_targets=lambda t: recorded.append(dict(t)))
+            fg = types.SimpleNamespace(set_state=lambda *a: True)
+
+            btv_led_ctl.apply_snapshot(
+                cfg, fg, state_override="wake", carrier=True, has_ipv4=True, transport="wired", net_status="ok", pwm_ctrl=fake_pwm, linuxtv_active=False
+            )
+            self.assertEqual(recorded[-1][("gpiochip3", 21)], ("high", 35))
+            self.assertEqual(recorded[-1][("gpiochip0", 1)], ("low", None))
+
+            btv_led_ctl.apply_snapshot(
+                cfg, fg, state_override="wake", carrier=True, has_ipv4=True, transport="wired", net_status="ok", pwm_ctrl=fake_pwm, linuxtv_active=True
+            )
+            self.assertEqual(recorded[-1][("gpiochip3", 21)], ("high", 35))
+            self.assertEqual(recorded[-1][("gpiochip0", 1)], ("high", None))
+
+            btv_led_ctl.apply_snapshot(
+                cfg, fg, state_override="wake", carrier=True, has_ipv4=True, transport="wired", net_status="ok", power_warning=True, pwm_ctrl=fake_pwm, linuxtv_active=True
+            )
+            self.assertEqual(recorded[-1][("gpiochip3", 21)], ("high", 12))
+            self.assertEqual(recorded[-1][("gpiochip0", 1)], ("high", None))
+        finally:
+            os.unlink(tmp_path)
+
 
 if __name__ == "__main__":
     unittest.main()

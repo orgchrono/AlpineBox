@@ -55,8 +55,8 @@ Além da lista `[[protected_gpios]]`, o `btv-led-ctl` (`v0.9.4+`) e os serviços
 1. Aplica a guarda **`RK322X_CRITICAL_BUS_PINS`** na fronteira do `GpioClient` bloqueando linhas críticas de eMMC (`gpiochip1:22..31`, `gpiochip2:7`), SDMMC (`gpiochip1:16..21`) e UART2 (`gpiochip1:10..11`) mesmo quando o DTB ativo deixa algum pino com `(MUX UNCLAIMED)`.
 2. **Sequência limpa de boot nos LEDs (DTB `/rk322x-box-btv.dtb` + `btv-leds-early` -> `btv-performance` -> `btv-boot-ready`)**:
    - Na fase kernel/initramfs (~0–5 s), `gmac/phy-pins` (`MUX 2` hardware EPHY em `gpiochip2:8` e `gpiochip2:14`) acenderia o LED `NET` em lime/verde e o `gpio-leds/working` (`gpiochip3:21`) piscaria em 100%. O DTB customizado `/rk322x-box-btv.dtb` (mantendo `/rk322x-box.dtb` intacto na entrada fallback `Nura_Fusion_Orig` do `/extlinux/extlinux.conf`) declara os 4 pinos no `gpio-leds` com `default-state = "off"` e `linux,default-trigger = "none"`, apagando todos os LEDs já no kernel.
-   - Em `sysinit`, `btv-leds-early` desvincula `/sys/bus/platform/drivers/leds-gpio/unbind` (`gpio-leds`), grava `booting` em `/run/btv_power_state` e inicia `btv-led-ctl --daemon` em PWM 100 Hz: `POWER` pisca verde calibrado (`35%` PWM, `0:1=low`) e `NET` segue **apagado (`net_off`)** durante todo o carregamento dos drivers e da rede.
-   - No runlevel `default` (após `networking`, `NetworkManager`, `sshd` e `btv-ir-remote`), `btv-boot-ready` grava `/run/btv_boot_done` e aciona `btv-led-ctl --online`, acendendo `POWER` verde sólido (`green`) e liberando a leitura real de `NET` (com failsafe `should_auto_finish_boot` em `40 s` / `/run/openrc/started/local` no daemon).
+   - Em `sysinit`, `btv-leds-early` grava `booting` em `/run/btv_power_state` e inicia `btv-led-ctl --daemon`, que realiza o handoff atômico (`unbind` de `gpio-leds` seguido imediatamente de `net_off` LOW) em PWM 100 Hz: `POWER` pisca verde calibrado (`35%` PWM, `0:1=low`) e `NET` segue **apagado (`net_off`)** durante todo o carregamento dos drivers e da rede.
+   - No runlevel `default` (após `networking`, `NetworkManager`, `sshd` e `btv-ir-remote`), `btv-boot-ready` grava `/run/btv_boot_done` e aciona `btv-led-ctl --online`, acendendo `POWER` verde sólido (`green` no Desktop, `lime` no modo LinuxTV/Kodi) e liberando a leitura real de `NET` (com failsafe `should_auto_finish_boot` em `40 s` / `/run/openrc/started/local` no daemon).
 
 ### Máquina de Estados Semântica (`[led_semantics]`) — v0.9.4 Simétrica
 
@@ -65,9 +65,9 @@ Cada janela segue uma escala visual simétrica onde o estado do sistema ou da re
 | Janela | Papel Semântico | Estado Padrão | Significado Operacional |
 | :--- | :--- | :--- | :--- |
 | `power` | `booting` | `blink:green` | Pisca verde durante a inicialização |
-| `power` | `online` | `green` | Verde sólido: sistema pronto (`wake`) |
-| `power` | `busy` | `lime` | Lima: OTA / tarefa crítica em andamento |
-| `power` | `warning` | `orange` | Laranja: alerta térmico (`>= 80°C`, limpa `<= 75°C`) ou erro via `--warning` |
+| `power` | `online` | `green` (`lime` em LinuxTV) | Verde sólido no Desktop (`wake`); Lima no modo LinuxTV/Kodi |
+| `power` | `busy` | `lime` | Lima: OTA / tarefa crítica / LinuxTV ativo |
+| `power` | `warning` | `orange` | Laranja: alerta térmico (`>= 88°C`, limpa `<= 82°C`) ou erro via `--warning` |
 | `power` | `standby` | `red_weak` | Vermelho fraco: soft-standby (controle IR) |
 | `power` | `shutdown` | `red_strong` | Vermelho forte ao desligar serviço |
 | `all` | `night` | `off` (`all_off`) | Apaga Power e Net completamente |

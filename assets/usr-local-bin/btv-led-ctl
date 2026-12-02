@@ -31,8 +31,8 @@ PINCONF_FILE = "/sys/kernel/debug/pinctrl/pinctrl-rockchip-pinctrl/pinconf-pins"
 DEBUG_GPIO_FILE = "/sys/kernel/debug/gpio"
 LEDS_GPIO_DRIVER_DIR = "/sys/bus/platform/drivers/leds-gpio"
 THERMAL_ZONE_GLOB = "/sys/class/thermal/thermal_zone*/temp"
-THERMAL_WARN_HIGH_MC = 80000
-THERMAL_WARN_CLEAR_MC = 75000
+THERMAL_WARN_HIGH_MC = 88000
+THERMAL_WARN_CLEAR_MC = 82000
 VIRTUAL_NET_PREFIXES = (
     "br-",
     "docker",
@@ -1002,7 +1002,7 @@ def _resolve_truth_table_state(cfg, mode, power_mode):
     return _resolve_power_state(cfg, mode, power_mode)
 
 
-def _resolve_power_state(cfg, mode, power_mode, blink_phase=True, power_warning=False):
+def _resolve_power_state(cfg, mode, power_mode, blink_phase=True, power_warning=False, linuxtv_active=False):
     states = cfg.get("states", {})
     sem = cfg.get("semantics", DEFAULT_SEMANTICS)
 
@@ -1038,6 +1038,8 @@ def _resolve_power_state(cfg, mode, power_mode, blink_phase=True, power_warning=
     if power_mode in ("green_pure", "online", ""):
         if power_warning:
             return resolve_target(sem.get("warning", "orange"), ("orange", "lime", "green"))
+        if linuxtv_active:
+            return resolve_target(sem.get("linuxtv", sem.get("busy", "lime")), ("lime", "green"))
         return resolve_target(sem.get("online", "green"), ("green",))
 
     direct = find_power(power_mode)
@@ -1418,6 +1420,7 @@ def apply_snapshot(
     power_warning=False,
     pwm_ctrl=None,
     effect_phase=None,
+    linuxtv_active=False,
 ):
     leds = cfg["leds"]
     sem = cfg.get("semantics", DEFAULT_SEMANTICS)
@@ -1429,7 +1432,12 @@ def apply_snapshot(
         pct = cfg["standby_intensity_pct"]
 
     state_name = _resolve_power_state(
-        cfg, mode, power_mode, blink_phase=blink_phase, power_warning=power_warning
+        cfg,
+        mode,
+        power_mode,
+        blink_phase=blink_phase,
+        power_warning=power_warning,
+        linuxtv_active=linuxtv_active,
     )
     driven_pins = set()
     target_map = {} if pwm_ctrl is not None else None
@@ -1478,6 +1486,7 @@ def apply_snapshot(
         elif (
             power_mode in ("light_green_mix", "lime_mix")
             or mode in ("busy", "warning")
+            or (linuxtv_active and mode in ("wake", "online") and power_mode in ("green_pure", "online", ""))
             or power_warning
         ):
             emit_role(leds.get("power_ok"), True)
@@ -1655,7 +1664,6 @@ def should_auto_finish_boot(cur_state, boot_done_exists, openrc_local_exists, bo
 
 def run_daemon():
     stop_other_daemons()
-    release_kernel_gpio_leds()
     try:
         with open(PID_FILE, "w", encoding="utf-8") as f:
             f.write(f"{os.getpid()}\n")
@@ -1665,6 +1673,16 @@ def run_daemon():
     cfg = load_config()
     conf_sig = _conf_sig(CONF_FILE)
     gpio = GpioClient(cfg["protected"])
+    release_kernel_gpio_leds()
+    # Handoff atomico de boot: garante janela NET em LOW imediatamente apos unbind antes de sondar interfaces/rotas
+    for net_role in ("net_link", "net_err"):
+        nled = cfg["leds"].get(net_role)
+        if nled and not sysfs_led_dir(nled["label"]):
+            gpio.set_state(
+                nled["chip"],
+                nled["line"],
+                nled.get("off_state") or ("high" if nled["active_low"] else "low"),
+            )
     pwm_ctrl = PwmController(gpio, freq_hz=60.0)
     pwm_ctrl.start()
 
@@ -1749,6 +1767,15 @@ def run_daemon():
             else:
                 booting_since = None
 
+            session_mode = ""
+            try:
+                if os.path.exists("/run/btv-session-mode"):
+                    with open("/run/btv-session-mode", "r", encoding="utf-8") as sm_f:
+                        session_mode = sm_f.read().strip().lower()
+            except OSError:
+                pass
+            linuxtv_active = session_mode == "linuxtv"
+
             eff = effective_effect(cfg)
             animated = eff != "solid" and cur_mode in ("wake", "online") and not thermal_warn
             now_ts = time.monotonic()
@@ -1767,23 +1794,16 @@ def run_daemon():
                         blink_phase=blink_phase,
                         carrier=health["carrier"],
                         has_ipv4=health["has_ipv4"],
-                        txrx_active=txrx_active,
+                        txrx_active=(False if linuxtv_active else txrx_active),
                         transport=health["transport"],
                         net_status=health["status"],
                         power_warning=thermal_warn,
                         pwm_ctrl=pwm_ctrl,
                         effect_phase=now_ts - effect_t0,
+                        linuxtv_active=linuxtv_active,
                     )
                 time.sleep(0.08)
             else:
-                session_mode = ""
-                try:
-                    if os.path.exists("/run/btv-session-mode"):
-                        with open("/run/btv-session-mode", "r", encoding="utf-8") as sm_f:
-                            session_mode = sm_f.read().strip().lower()
-                except OSError:
-                    pass
-                linuxtv_active = session_mode == "linuxtv"
                 apply_snapshot(
                     cfg,
                     gpio,
@@ -1796,6 +1816,7 @@ def run_daemon():
                     net_status=health["status"],
                     power_warning=thermal_warn,
                     pwm_ctrl=pwm_ctrl,
+                    linuxtv_active=linuxtv_active,
                 )
                 time.sleep(1.0 if linuxtv_active else 0.5)
 
