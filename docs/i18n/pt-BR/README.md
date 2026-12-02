@@ -46,7 +46,7 @@ No Windows, o comando `btv flash` detecta ou orienta automaticamente o anexo USB
   - Na Box: clique em **LinuxTV** na área de trabalho, use o **Web Hub** (`http://box.local:8080`) ou rode `sudo btv-mode-switch linuxtv` / `sudo btv-mode-switch desktop`.
   - No Kodi: selecione **Voltar ao Desktop** na barra superior.
 - **Suas contas de Disney+ e Netflix ficam protegidas:** atualizações OTA (`btv deploy --host <IP> --skip-packages`) preservam integralmente os bancos de sessão e tokens de login.
-- **Idiomas da interface (`skin.alpinebox` rev 6):** suporte nativo em **Português (Brasil)**, **English** e **Español** sincronizado via SSOT `[desktop].locale` (`pt_BR.UTF-8`, `en_US.UTF-8`, `es_ES.UTF-8`).
+- **Idiomas e miniaturas da interface (`skin.alpinebox` rev 7):** suporte nativo em **Português (Brasil)**, **English** e **Español** via SSOT `[desktop].locale` (`pt_BR.UTF-8`, `en_US.UTF-8`, `es_ES.UTF-8`), com cards adaptativos sem cortes no Wall `500`, YouTube em `16:9` HD (`hq720`) e Amazon VOD em Wall `500`.
 
 ---
 

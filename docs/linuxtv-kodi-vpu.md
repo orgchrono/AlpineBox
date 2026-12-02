@@ -64,13 +64,13 @@ In LinuxTV mode, `pulseaudio` conflicts with direct IEC958/I2S HDMI PCM capture 
 
 ---
 
-## 4. `skin.alpinebox` (Rev 6) & Multi-Language Localization
+## 4. `skin.alpinebox` (Rev 7) & Multi-Language Localization
 
 `sync_alpinebox_skin()` builds a fast 16:9 TV skin (`skin.alpinebox`) atop `skin.estuary` with zero hardcoded text:
 - **Localized `.po` catalogs**: merges `#32001..#32071` idempotently into `language/resource.language.{en_gb,pt_br,es_es}/strings.po`.
 - **Locale-driven Kodi language**: `_resolve_kodi_locale()` maps `BTV_LOCALE` (`en_US.UTF-8`, `en_GB.UTF-8`, `pt_BR.UTF-8`, `es_ES.UTF-8`) to Kodi's `locale.language` and `locale.country` when the language pack is present (with `resource.language.en_gb` fallback).
-- **Branded hubs & Wall view (`View_500_Wall`)**: dedicated hubs for **Disney+** (`19500`, cyan accent), **Netflix** (`19600`, red accent, automatic Wall viewmode `500` without touching `nf_*.sqlite3`), **YouTube** (`19700`), **Favorites** (`14000`), **Files & USB** (`11000`), and **Back to Desktop** (`19800`).
-- **Streamlining non-destructive updates**: `sync_slyguy_settings()` and `sync_netflix_settings()` strictly update display/codec keys and **never** erase Disney+ `userdata_*` or Netflix `nf_*.sqlite3` login databases.
+- **Branded hubs & adaptive Wall thumbnails (`View_500_Wall`)**: dedicated hubs for **Disney+** (`19500`, cyan accent), **Netflix** (`19600`, red accent, automatic Wall viewmode `500` without touching `nf_*.sqlite3`), **YouTube** (`19700`), **Favorites** (`14000`), **Files & USB** (`11000`), and **Back to Desktop** (`19800`). `AlpineStreamingCardLayout` and `AlpineIconThumbVar` render native 16:9 artwork, centered vertical posters/square covers over ambient fanart, uncropped channel logos (Pluto/Samsung/Plex), and add-on/folder icons without cropping.
+- **Streamlining non-destructive updates**: `sync_slyguy_settings()`, `sync_netflix_settings()`, `sync_youtube_settings()` (`hq720` 16:9 thumbnails & per-video fanart), and `sync_amazon_settings()` (Wall viewmode `500` & episode thumbnails) strictly update display/codec keys and **never** erase Disney+ `userdata_*`, Netflix `nf_*.sqlite3`, Amazon `config/`, or YouTube API/OAuth credentials.
 
 ---
 

@@ -13,7 +13,7 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
-ALPINEBOX_SKIN_REV = "6"
+ALPINEBOX_SKIN_REV = "7"
 RUNTIME_ENV_DEFAULT_PATH = Path("/etc/btv/runtime.env")
 
 
@@ -107,6 +107,7 @@ FAVOURITE_ADDONS: tuple[tuple[str, str, str], ...] = (
     ("YouTube", "plugin.video.youtube", "plugin://plugin.video.youtube/"),
     ("Pluto TV (Free)", "slyguy.pluto.tv.provider", "plugin://slyguy.pluto.tv.provider/"),
     ("Samsung TV Plus (Free)", "slyguy.samsung.tv.plus", "plugin://slyguy.samsung.tv.plus/"),
+    ("Plex Live (Free)", "slyguy.plex.live", "plugin://slyguy.plex.live/"),
 )
 
 # (msg_id, en_gb, pt_br, es_es)
@@ -249,6 +250,8 @@ INPUTSTREAM_ADAPTIVE_SETTINGS_XML = """<settings version="2">
 
 YOUTUBE_SETTINGS_XML = """<settings version="2">
   <setting id="kodion.setup_wizard" default="false">false</setting>
+  <setting id="kodion.thumbnail.size" default="false">5</setting>
+  <setting id="kodion.fanart.selection" default="false">3</setting>
 </settings>
 """
 
@@ -358,8 +361,14 @@ ALPINE_CARD_THUMB_VAR_XML = """\t<variable name="AlpineCardThumbVar">
 \t\t<value condition="ListItem.IsParentFolder">DefaultFolderBack.png</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Art(landscape))">$INFO[ListItem.Art(landscape)]</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Art(thumb))">$INFO[ListItem.Art(thumb)]</value>
-\t\t<value condition="!String.IsEmpty(ListItem.Art(fanart))">$INFO[ListItem.Art(fanart)]</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Art(poster))">$INFO[ListItem.Art(poster)]</value>
+\t\t<value condition="!String.IsEmpty(ListItem.Art(fanart))">$INFO[ListItem.Art(fanart)]</value>
+\t\t<value condition="!String.IsEmpty(ListItem.Art(icon))">$INFO[ListItem.Art(icon)]</value>
+\t\t<value>$INFO[ListItem.Icon]</value>
+\t</variable>
+\t<variable name="AlpineIconThumbVar">
+\t\t<value condition="!String.IsEmpty(ListItem.Art(thumb))">$INFO[ListItem.Art(thumb)]</value>
+\t\t<value condition="!String.IsEmpty(ListItem.Art(icon))">$INFO[ListItem.Art(icon)]</value>
 \t\t<value>$INFO[ListItem.Icon]</value>
 \t</variable>
 \t<variable name="AlpineCardSubVar">
@@ -445,9 +454,10 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<top>15</top>
 \t\t\t\t<width>416</width>
 \t\t\t\t<height>234</height>
-\t\t\t\t<texture fallback="DefaultVideo.png" background="true">$VAR[AlpineCardThumbVar]</texture>
+\t\t\t\t<texture background="true">$INFO[ListItem.Art(fanart)]</texture>
 \t\t\t\t<aspectratio>scale</aspectratio>
-\t\t\t\t<visible>!ListItem.IsParentFolder + [!String.IsEmpty(ListItem.Art(landscape)) | !String.IsEmpty(ListItem.Art(fanart))]</visible>
+\t\t\t\t<colordiffuse>38FFFFFF</colordiffuse>
+\t\t\t\t<visible>!ListItem.IsParentFolder + !String.IsEmpty(ListItem.Art(fanart)) + !String.Contains(ListItem.Art(fanart),/addons/) + !String.Contains(ListItem.Art(thumb),/addons/) + !String.Contains(ListItem.Art(thumb),Default) + !String.Contains(ListItem.Art(landscape),/addons/)</visible>
 \t\t\t</control>
 \t\t\t<control type="image">
 \t\t\t\t<left>15</left>
@@ -456,13 +466,31 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<height>234</height>
 \t\t\t\t<texture fallback="DefaultVideo.png" background="true">$VAR[AlpineCardThumbVar]</texture>
 \t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t<visible>!ListItem.IsParentFolder + String.IsEmpty(ListItem.Art(landscape)) + String.IsEmpty(ListItem.Art(fanart))</visible>
+\t\t\t\t<visible>!ListItem.IsParentFolder + !String.Contains(ListItem.Art(thumb),/addons/) + !String.Contains(ListItem.Art(thumb),Default) + !String.Contains(ListItem.Art(landscape),/addons/) + ![String.IsEmpty(ListItem.Art(thumb)) + String.IsEmpty(ListItem.Art(landscape)) + String.IsEmpty(ListItem.Art(poster))] + !String.Contains(Container.PluginName,pluto) + !String.Contains(Container.PluginName,samsung) + !String.Contains(Container.PluginName,plex)</visible>
 \t\t\t</control>
 \t\t\t<control type="image">
-\t\t\t\t<left>15</left>
-\t\t\t\t<top>15</top>
-\t\t\t\t<width>416</width>
-\t\t\t\t<height>234</height>
+\t\t\t\t<left>47</left>
+\t\t\t\t<top>39</top>
+\t\t\t\t<width>352</width>
+\t\t\t\t<height>186</height>
+\t\t\t\t<texture fallback="DefaultTVShows.png" background="true">$VAR[AlpineCardThumbVar]</texture>
+\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t<visible>!ListItem.IsParentFolder + !String.Contains(ListItem.Art(thumb),/addons/) + !String.Contains(ListItem.Art(thumb),Default) + !String.Contains(ListItem.Art(landscape),/addons/) + ![String.IsEmpty(ListItem.Art(thumb)) + String.IsEmpty(ListItem.Art(landscape)) + String.IsEmpty(ListItem.Art(poster))] + [String.Contains(Container.PluginName,pluto) | String.Contains(Container.PluginName,samsung) | String.Contains(Container.PluginName,plex)]</visible>
+\t\t\t</control>
+\t\t\t<control type="image">
+\t\t\t\t<left>58</left>
+\t\t\t\t<top>43</top>
+\t\t\t\t<width>330</width>
+\t\t\t\t<height>178</height>
+\t\t\t\t<texture fallback="DefaultFolder.png" background="true">$VAR[AlpineCardThumbVar]</texture>
+\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t<visible>!ListItem.IsParentFolder + [String.Contains(ListItem.Art(thumb),/addons/) | String.Contains(ListItem.Art(thumb),Default) | String.Contains(ListItem.Art(landscape),/addons/) | [String.IsEmpty(ListItem.Art(thumb)) + String.IsEmpty(ListItem.Art(landscape)) + String.IsEmpty(ListItem.Art(poster))]]</visible>
+\t\t\t</control>
+\t\t\t<control type="image">
+\t\t\t\t<left>58</left>
+\t\t\t\t<top>43</top>
+\t\t\t\t<width>330</width>
+\t\t\t\t<height>178</height>
 \t\t\t\t<texture background="true">DefaultFolderBack.png</texture>
 \t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t<visible>ListItem.IsParentFolder</visible>
@@ -926,7 +954,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t\t\t<width>144</width>
 \t\t\t\t\t\t\t\t\t\t<height>120</height>
 \t\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t\t\t\t\t\t\t<texture fallback="DefaultAddon.png" background="true">$INFO[ListItem.Icon]</texture>
+\t\t\t\t\t\t\t\t\t\t<texture fallback="DefaultAddon.png" background="true">$VAR[AlpineIconThumbVar]</texture>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t\t\t\t<left>16</left>
@@ -965,7 +993,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t\t\t<width>144</width>
 \t\t\t\t\t\t\t\t\t\t<height>120</height>
 \t\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t\t\t\t\t\t\t<texture fallback="DefaultAddon.png" background="true">$INFO[ListItem.Icon]</texture>
+\t\t\t\t\t\t\t\t\t\t<texture fallback="DefaultAddon.png" background="true">$VAR[AlpineIconThumbVar]</texture>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t\t\t\t<left>16</left>
@@ -1931,7 +1959,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t\t<width>180</width>
 \t\t\t\t\t\t\t\t\t<height>180</height>
 \t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFavourites.png" background="true">$INFO[ListItem.Icon]</texture>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFavourites.png" background="true">$VAR[AlpineIconThumbVar]</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="textbox">
 \t\t\t\t\t\t\t\t\t<left>22</left>
@@ -1970,7 +1998,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t\t<width>180</width>
 \t\t\t\t\t\t\t\t\t<height>180</height>
 \t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFavourites.png" background="true">$INFO[ListItem.Icon]</texture>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFavourites.png" background="true">$VAR[AlpineIconThumbVar]</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="textbox">
 \t\t\t\t\t\t\t\t\t<left>22</left>
@@ -2046,7 +2074,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t\t<width>140</width>
 \t\t\t\t\t\t\t\t\t<height>130</height>
 \t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFolder.png" background="true">$INFO[ListItem.Icon]</texture>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFolder.png" background="true">$VAR[AlpineIconThumbVar]</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="textbox">
 \t\t\t\t\t\t\t\t\t<left>22</left>
@@ -2085,7 +2113,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t\t<width>140</width>
 \t\t\t\t\t\t\t\t\t<height>130</height>
 \t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFolder.png" background="true">$INFO[ListItem.Icon]</texture>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFolder.png" background="true">$VAR[AlpineIconThumbVar]</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="textbox">
 \t\t\t\t\t\t\t\t\t<left>22</left>
@@ -2621,7 +2649,7 @@ def _copy_or_link_dir(src: Path, dst: Path) -> None:
 
 def _patch_estuary_variables_xml(xml_text: str) -> str:
     cleaned = re.sub(
-        r"\s*<variable name=\"Alpine(?:CardThumb|CardSub|HeroMeta)Var\">.*?</variable>\s*",
+        r"\s*<variable name=\"Alpine(?:CardThumb|IconThumb|CardSub|HeroMeta)Var\">.*?</variable>\s*",
         "\n",
         xml_text,
         flags=re.DOTALL,
@@ -2656,7 +2684,11 @@ def _patch_view54_infowall_xml(xml_text: str) -> str:
     if m_start != -1:
         m_end = out.find("</include>", m_start)
         if m_end != -1:
-            ep_block = out[m_start:m_end].replace("$VAR[InfoWallThumbVar]", "$VAR[AlpineCardThumbVar]")
+            ep_block = (
+                out[m_start:m_end]
+                .replace("$VAR[InfoWallThumbVar]", "$VAR[AlpineCardThumbVar]")
+                .replace("<aspectratio>scale</aspectratio>", "<aspectratio>keep</aspectratio>")
+            )
             out = out[:m_start] + ep_block + out[m_end:]
 
     def _broaden_visible(match: re.Match[str]) -> str:
@@ -3036,6 +3068,102 @@ def sync_netflix_settings(
     return "kept"
 
 
+def sync_youtube_settings(home_dir: Path) -> str:
+    """Enable native 16:9 HD (hq720) thumbnails and per-video fanart on plugin.video.youtube."""
+    settings_path = home_dir / ".kodi" / "userdata" / "addon_data" / "plugin.video.youtube" / "settings.xml"
+    if not settings_path.is_file():
+        return "absent"
+
+    try:
+        root = ET.parse(settings_path).getroot()
+    except (ET.ParseError, OSError):
+        root = ET.Element("settings", {"version": "2"})
+
+    by_id = {el.attrib.get("id", ""): el for el in root.findall("./setting")}
+    changed = False
+
+    def _set_setting(sid: str, val: str) -> None:
+        nonlocal changed
+        el = by_id.get(sid)
+        if el is None:
+            el = ET.SubElement(root, "setting", {"id": sid, "default": "false"})
+            el.text = val
+            by_id[sid] = el
+            changed = True
+        elif (el.text or "").strip() != val or el.attrib.get("default") != "false":
+            el.text = val
+            el.attrib["default"] = "false"
+            changed = True
+
+    _set_setting("kodion.setup_wizard", "false")
+
+    thumb_el = by_id.get("kodion.thumbnail.size")
+    cur_thumb = (thumb_el.text or "").strip() if thumb_el is not None else ""
+    thumb_is_default = thumb_el is None or thumb_el.attrib.get("default", "").lower() != "false"
+    if thumb_is_default or cur_thumb in ("0", "1", "3", "4", ""):
+        _set_setting("kodion.thumbnail.size", "5")
+
+    fanart_el = by_id.get("kodion.fanart.selection")
+    fanart_is_default = fanart_el is None or fanart_el.attrib.get("default", "").lower() != "false"
+    if fanart_is_default:
+        _set_setting("kodion.fanart.selection", "3")
+
+    if changed:
+        tmp_path = settings_path.with_name(f".{settings_path.name}.tmp.{os.getpid()}")
+        tmp_path.write_text(ET.tostring(root, encoding="unicode") + "\n", encoding="utf-8", newline="\n")
+        os.replace(tmp_path, settings_path)
+        return "patched"
+    return "kept"
+
+
+def sync_amazon_settings(home_dir: Path) -> str:
+    """Enable Wall 500 view and episode thumbnails in plugin.video.amazon-test preserving config/."""
+    settings_path = home_dir / ".kodi" / "userdata" / "addon_data" / "plugin.video.amazon-test" / "settings.xml"
+    addon_installed = (home_dir / ".kodi" / "addons" / "plugin.video.amazon-test").is_dir()
+    existed = settings_path.is_file()
+    if not existed and not addon_installed:
+        return "absent"
+
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    if existed:
+        try:
+            root = ET.parse(settings_path).getroot()
+        except (ET.ParseError, OSError):
+            root = ET.Element("settings", {"version": "2"})
+    else:
+        root = ET.Element("settings", {"version": "2"})
+
+    by_id = {el.attrib.get("id", ""): el for el in root.findall("./setting")}
+    desired: dict[str, str] = {
+        "pv_episode_thumbnails": "true",
+        "useshowfanart": "true",
+        "viewenable": "true",
+        "movieview": "6",
+        "showview": "6",
+        "seasonview": "6",
+        "episodeview": "6",
+    }
+    changed = not existed
+    for sid, want in desired.items():
+        el = by_id.get(sid)
+        if el is None:
+            el = ET.SubElement(root, "setting", {"id": sid, "default": "false"})
+            el.text = want
+            by_id[sid] = el
+            changed = True
+        elif (el.text or "").strip() != want or el.attrib.get("default") != "false":
+            el.text = want
+            el.attrib["default"] = "false"
+            changed = True
+
+    if changed:
+        tmp_path = settings_path.with_name(f".{settings_path.name}.tmp.{os.getpid()}")
+        tmp_path.write_text(ET.tostring(root, encoding="unicode") + "\n", encoding="utf-8", newline="\n")
+        os.replace(tmp_path, settings_path)
+        return "patched" if existed else "written"
+    return "kept"
+
+
 ALSA_HDMI_DEFAULT_DEVICE = "ALSA:default|Default (HDMI 100c0000.i2s0-i2s-hifi i2s-hifi-0)"
 NATIVE_720P_SCREENMODE = "0128000720060.00000pstd"
 NATIVE_1080P30_SCREENMODE = "0192001080030.00000pstd"
@@ -3328,7 +3456,17 @@ def patch_guisettings(
             changed = True
 
     wall_viewmode = "66036"  # (1 << 16) | 500 -> View_500_Wall (VIEW_TYPE_LIST)
-    for tag in ("videofiles", "videonavtitles", "videonavtvshows", "videonavseasons", "videonavepisodes"):
+    for tag in (
+        "videofiles",
+        "videonavtitles",
+        "videonavtvshows",
+        "videonavseasons",
+        "videonavepisodes",
+        "videonavmusicvideos",
+        "videonavgenres",
+        "videonavactors",
+        "videonavyears",
+    ):
         for vm in root.findall(f".//viewstates/{tag}/viewmode"):
             cur_val = (vm.text or "").strip()
             if cur_val in ("720896", "65536", "131572"):
@@ -3477,6 +3615,8 @@ def init_userdata(
     status["estuary_settings"] = sync_estuary_fallback_settings(home_dir)
     status["slyguy_settings"] = sync_slyguy_settings(home_dir, vpu_lib_dir=vpu_lib_dir)
     status["netflix_settings"] = sync_netflix_settings(home_dir, vpu_lib_dir=vpu_lib_dir)
+    status["youtube_settings"] = sync_youtube_settings(home_dir)
+    status["amazon_settings"] = sync_amazon_settings(home_dir)
     status["guisettings"] = patch_guisettings(
         home_dir,
         drm_modes_paths=drm_modes_paths,

@@ -84,6 +84,8 @@ class TestLinuxTV(unittest.TestCase):
                     "estuary_settings",
                     "slyguy_settings",
                     "netflix_settings",
+                    "youtube_settings",
+                    "amazon_settings",
                     "guisettings",
                     "addons_db",
                 },
@@ -97,6 +99,8 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(first["estuary_settings"], "written")
             self.assertEqual(first["slyguy_settings"], "absent")
             self.assertEqual(first["netflix_settings"], "absent")
+            self.assertEqual(first["youtube_settings"], "kept")
+            self.assertEqual(first["amazon_settings"], "absent")
             self.assertEqual(first["guisettings"], "removed_stub")
             self.assertFalse(stale_gui.exists())
             self.assertTrue((home / ".kodi" / "cdm").is_dir())
@@ -146,6 +150,8 @@ class TestLinuxTV(unittest.TestCase):
             yt_root = ET.parse(userdata / "addon_data" / "plugin.video.youtube" / "settings.xml").getroot()
             yt_settings = {el.attrib["id"]: el.text for el in yt_root.findall("./setting")}
             self.assertEqual(yt_settings["kodion.setup_wizard"], "false")
+            self.assertEqual(yt_settings["kodion.thumbnail.size"], "5")
+            self.assertEqual(yt_settings["kodion.fanart.selection"], "3")
 
             adv = ET.parse(userdata / "advancedsettings.xml").getroot()
             self.assertEqual(adv.findtext("./imageres"), "720")
@@ -264,7 +270,7 @@ class TestLinuxTV(unittest.TestCase):
                 encoding="utf-8",
             )
             (base_skin / "xml" / "View_54_InfoWall.xml").write_text(
-                '<includes><include name="InfoWallEpisodeLayout"><definition><control type="image"><texture>$VAR[InfoWallThumbVar]</texture></control></definition></include>'
+                '<includes><include name="InfoWallEpisodeLayout"><definition><control type="image"><aspectratio>scale</aspectratio><texture>$VAR[InfoWallThumbVar]</texture></control></definition></include>'
                 '<include name="View_54_InfoWall"><control type="panel" id="54"><scrolltime tween="cubic" easing="out">500</scrolltime><visible>Container.Content(movies)</visible></control></include></includes>\n',
                 encoding="utf-8",
             )
@@ -328,7 +334,7 @@ class TestLinuxTV(unittest.TestCase):
                 '  <setting id="services.webserverport" default="true">8080</setting>\n'
                 '  <setting id="services.webserverauthentication" default="true">true</setting>\n'
                 '  <setting id="services.esenabled" default="true">false</setting>\n'
-                '  <viewstates><videofiles><viewmode>720896</viewmode></videofiles><videonavtitles><viewmode>131572</viewmode></videonavtitles></viewstates>\n'
+                '  <viewstates><videofiles><viewmode>720896</viewmode></videofiles><videonavtitles><viewmode>131572</viewmode></videonavtitles><videonavmusicvideos><viewmode>65536</viewmode></videonavmusicvideos><videonavgenres><viewmode>65536</viewmode></videonavgenres></viewstates>\n'
                 f'  <setting id="test.padding" default="true">{"x" * 4096}</setting>\n'
                 '</settings>\n'
             )
@@ -361,7 +367,7 @@ class TestLinuxTV(unittest.TestCase):
             skin_addon = ET.parse(skin_dir / "addon.xml").getroot()
             self.assertEqual(skin_addon.attrib["id"], "skin.alpinebox")
             self.assertEqual(skin_addon.attrib["name"], "AlpineBox TV")
-            self.assertEqual((skin_dir / ".alpinebox_skin_rev").read_text(encoding="utf-8").strip(), "6")
+            self.assertEqual((skin_dir / ".alpinebox_skin_rev").read_text(encoding="utf-8").strip(), "7")
 
             for xml_rel in ("addon.xml", "colors/defaults.xml", "xml/Variables.xml", "xml/MyVideoNav.xml", "xml/View_54_InfoWall.xml", "xml/Includes_Home.xml", "xml/VideoOSD.xml", "xml/DialogSeekBar.xml", "xml/View_500_Wall.xml", "xml/Home.xml"):
                 ET.parse(skin_dir / xml_rel)
@@ -382,10 +388,15 @@ class TestLinuxTV(unittest.TestCase):
 
             vars_txt = (skin_dir / "xml" / "Variables.xml").read_text(encoding="utf-8")
             self.assertIn("AlpineCardThumbVar", vars_txt)
+            self.assertIn("AlpineIconThumbVar", vars_txt)
             self.assertIn("AlpineCardSubVar", vars_txt)
             self.assertIn("AlpineHeroMetaVar", vars_txt)
             # Re-applying on already patched Variables.xml does not duplicate variables
             self.assertEqual(mod._patch_estuary_variables_xml(vars_txt).count('name="AlpineHeroMetaVar"'), 1)
+            self.assertEqual(mod._patch_estuary_variables_xml(vars_txt).count('name="AlpineIconThumbVar"'), 1)
+            v54_txt = (skin_dir / "xml" / "View_54_InfoWall.xml").read_text(encoding="utf-8")
+            self.assertIn("<aspectratio>keep</aspectratio>", v54_txt)
+            self.assertNotIn("<aspectratio>scale</aspectratio>", v54_txt)
             vidnav_txt = (skin_dir / "xml" / "MyVideoNav.xml").read_text(encoding="utf-8")
             self.assertIn("<views>500,54,51,53,52,50,55,501,502</views>", vidnav_txt)
             self.assertIn("<defaultcontrol>500</defaultcontrol>", vidnav_txt)
@@ -395,12 +406,16 @@ class TestLinuxTV(unittest.TestCase):
             self.assertIn("<viewtype label=\"31102\">list</viewtype>", v500_txt)
             self.assertIn("<aspectratio>keep</aspectratio>", v500_txt)
             self.assertIn("<aspectratio>scale</aspectratio>", v500_txt)
+            self.assertIn("<colordiffuse>38FFFFFF</colordiffuse>", v500_txt)
+            self.assertIn("Container.PluginName,pluto", v500_txt)
+            self.assertIn("/addons/", v500_txt)
             self.assertIn("ListItem.Plot", v500_txt)
             self.assertIn("ListItem.Art(clearlogo)", v500_txt)
             self.assertIn("netflix_accent", v500_txt)
             self.assertNotIn("overlays/shadow.png", v500_txt)
 
             home_txt = (skin_dir / "xml" / "Home.xml").read_text(encoding="utf-8")
+            self.assertIn("$VAR[AlpineIconThumbVar]", home_txt)
             self.assertNotIn('content_path="plugin://', home_txt)
             self.assertNotIn("<content>plugin://", home_txt)
             self.assertNotIn("720p", home_txt)
@@ -462,6 +477,8 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(setting_elems["videoscreen.limitguisize"].attrib.get("default"), "true")
             self.assertEqual(gui_root.findtext(".//viewstates/videofiles/viewmode"), "66036")
             self.assertEqual(gui_root.findtext(".//viewstates/videonavtitles/viewmode"), "66036")
+            self.assertEqual(gui_root.findtext(".//viewstates/videonavmusicvideos/viewmode"), "66036")
+            self.assertEqual(gui_root.findtext(".//viewstates/videonavgenres/viewmode"), "66036")
 
             # Addons33.db habilita skin.alpinebox
             con = sqlite3.connect(str(add_db))
@@ -617,6 +634,101 @@ class TestLinuxTV(unittest.TestCase):
             vals2 = {el.attrib["id"]: el.text for el in nf_root2.findall("./setting")}
             self.assertEqual(vals2["enable_hevc_profiles"], "true")
             self.assertEqual(db_sentinel.read_bytes(), b"keep-nf-session")
+
+    def test_sync_youtube_settings_enables_16x9_hd_thumbnails_and_preserves_api_keys(self) -> None:
+        mod = load_module("btv_linuxtv_init_yt", INIT_SCRIPT)
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "box"
+            self.assertEqual(mod.sync_youtube_settings(home), "absent")
+
+            yt_dir = home / ".kodi" / "userdata" / "addon_data" / "plugin.video.youtube"
+            yt_dir.mkdir(parents=True)
+            settings_xml = yt_dir / "settings.xml"
+            settings_xml.write_text(
+                '<settings version="2">\n'
+                '  <setting id="kodion.setup_wizard" default="true">true</setting>\n'
+                '  <setting id="kodion.thumbnail.size" default="true">1</setting>\n'
+                '  <setting id="kodion.fanart.selection" default="true">2</setting>\n'
+                '  <setting id="youtube.api.key" default="false">my-custom-api-key</setting>\n'
+                '</settings>\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(mod.sync_youtube_settings(home), "patched")
+            vals = {
+                el.attrib["id"]: (el.text, el.attrib.get("default"))
+                for el in ET.parse(settings_xml).getroot().findall("./setting")
+            }
+            self.assertEqual(vals["kodion.setup_wizard"], ("false", "false"))
+            self.assertEqual(vals["kodion.thumbnail.size"], ("5", "false"))
+            self.assertEqual(vals["kodion.fanart.selection"], ("3", "false"))
+            self.assertEqual(vals["youtube.api.key"], ("my-custom-api-key", "false"))
+
+            # Idempotent on re-run
+            self.assertEqual(mod.sync_youtube_settings(home), "kept")
+
+            # Respects explicit user override of thumbnail size = "2" (Best available)
+            settings_xml.write_text(
+                '<settings version="2">\n'
+                '  <setting id="kodion.setup_wizard" default="false">false</setting>\n'
+                '  <setting id="kodion.thumbnail.size" default="false">2</setting>\n'
+                '  <setting id="kodion.fanart.selection" default="false">0</setting>\n'
+                '</settings>\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(mod.sync_youtube_settings(home), "kept")
+            vals_custom = {
+                el.attrib["id"]: el.text
+                for el in ET.parse(settings_xml).getroot().findall("./setting")
+            }
+            self.assertEqual(vals_custom["kodion.thumbnail.size"], "2")
+            self.assertEqual(vals_custom["kodion.fanart.selection"], "0")
+
+    def test_sync_amazon_settings_enables_wall_view_and_episode_thumbs_preserving_config(self) -> None:
+        mod = load_module("btv_linuxtv_init_amz", INIT_SCRIPT)
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "box"
+            self.assertEqual(mod.sync_amazon_settings(home), "absent")
+
+            # When addon is installed without settings.xml, writes settings.xml cleanly
+            (home / ".kodi" / "addons" / "plugin.video.amazon-test").mkdir(parents=True)
+            cfg_dir = home / ".kodi" / "userdata" / "addon_data" / "plugin.video.amazon-test" / "config"
+            cfg_dir.mkdir(parents=True)
+            proxy_sentinel = cfg_dir / "proxyaddress"
+            proxy_sentinel.write_text("127.0.0.1:4444", encoding="utf-8")
+
+            self.assertEqual(mod.sync_amazon_settings(home), "written")
+            settings_xml = home / ".kodi" / "userdata" / "addon_data" / "plugin.video.amazon-test" / "settings.xml"
+            vals = {
+                el.attrib["id"]: (el.text, el.attrib.get("default"))
+                for el in ET.parse(settings_xml).getroot().findall("./setting")
+            }
+            self.assertEqual(vals["viewenable"], ("true", "false"))
+            self.assertEqual(vals["movieview"], ("6", "false"))
+            self.assertEqual(vals["showview"], ("6", "false"))
+            self.assertEqual(vals["seasonview"], ("6", "false"))
+            self.assertEqual(vals["episodeview"], ("6", "false"))
+            self.assertEqual(vals["pv_episode_thumbnails"], ("true", "false"))
+            self.assertEqual(vals["useshowfanart"], ("true", "false"))
+            self.assertEqual(proxy_sentinel.read_text(encoding="utf-8"), "127.0.0.1:4444")
+
+            self.assertEqual(mod.sync_amazon_settings(home), "kept")
+
+            # Patches legacy defaults in existing settings.xml
+            settings_xml.write_text(
+                '<settings version="2">\n'
+                '  <setting id="viewenable" default="true">false</setting>\n'
+                '  <setting id="movieview" default="true">5</setting>\n'
+                '</settings>\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(mod.sync_amazon_settings(home), "patched")
+            vals2 = {
+                el.attrib["id"]: el.text
+                for el in ET.parse(settings_xml).getroot().findall("./setting")
+            }
+            self.assertEqual(vals2["viewenable"], "true")
+            self.assertEqual(vals2["movieview"], "6")
+            self.assertEqual(proxy_sentinel.read_text(encoding="utf-8"), "127.0.0.1:4444")
 
     def test_start_linuxtv_unsets_software_gl_and_display(self) -> None:
         text = START_SCRIPT.read_text(encoding="utf-8")

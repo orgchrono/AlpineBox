@@ -40,7 +40,7 @@ En Windows, `btv flash` integra el flujo mediante **WSL2 (`usbipd-win`)** o **RK
 
 - **Cambiar entre Escritorio y LinuxTV (~3 s):** desde el icono **LinuxTV**, el **Web Hub** (`http://box.local:8080`) o por SSH (`sudo btv-mode-switch linuxtv` / `sudo btv-mode-switch desktop`).
 - **Sesiones preservadas:** el despliegue OTA (`btv deploy --host <IP> --skip-packages`) mantiene intactas tus sesiones de **Disney+** y **Netflix**.
-- **Interfaz multi-idioma (`skin.alpinebox` rev 6):** traducción completa en **Español**, **English** y **Português (Brasil)** controlada por SSOT `[desktop].locale` (`es_ES.UTF-8`, `en_US.UTF-8`, `pt_BR.UTF-8`).
+- **Interfaz multi-idioma y miniaturas adaptativas (`skin.alpinebox` rev 7):** traducción completa en **Español**, **English** y **Português (Brasil)** controlada por SSOT `[desktop].locale` (`es_ES.UTF-8`, `en_US.UTF-8`, `pt_BR.UTF-8`), tarjetas sin recortes en vista Wall `500`, YouTube `16:9` HD (`hq720`) y Amazon VOD en Wall `500`.
 
 ---
 
