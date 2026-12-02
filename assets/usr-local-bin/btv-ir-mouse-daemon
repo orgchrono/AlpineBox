@@ -30,6 +30,9 @@ KEY_ESC = 1
 KEY_MENU = 139
 KEY_VOLUP = 115
 KEY_VOLDOWN = 114
+KEY_F12 = 88
+BTN_MOUSE = 0x110
+KEY_TV = 377
 
 
 def load_runtime_env():
@@ -39,6 +42,7 @@ def load_runtime_env():
         "BTV_MASKROM_HOLD_SEC": "5",
         "BTV_ALLOW_DESTRUCTIVE_MASKROM": "0",
         "BTV_POWER_SCANCODES": "0x140,0x145,0x40,0x00ff40,0xfe0140,0xfb0408",
+        "BTV_MODE_TOGGLE_SCANCODES": "",
         "BTV_IR_POWER_ACTION": "standby_3tap_poweroff",
         "BTV_POWER_TRIPLE_TAP_WINDOW_MS": "2500",
     }
@@ -73,6 +77,7 @@ except ValueError:
 POWER_STATE_FILE = "/run/btv_power_state"
 SESSION_MODE_FILE = "/run/btv-session-mode"
 POWER_SCANCODES = set()
+MODE_TOGGLE_SCANCODES = set()
 
 
 def is_linuxtv_mode(mode_file: str = SESSION_MODE_FILE) -> bool:
@@ -88,10 +93,18 @@ for tok in CFG["BTV_POWER_SCANCODES"].split(","):
             POWER_SCANCODES.add(int(tok, 0))
         except ValueError:
             pass
+for tok in CFG.get("BTV_MODE_TOGGLE_SCANCODES", "").split(","):
+    tok = tok.strip()
+    if tok:
+        try:
+            MODE_TOGGLE_SCANCODES.add(int(tok, 0))
+        except ValueError:
+            pass
 
 mouse_mode = True
 in_standby = False
 last_power_ts = 0.0
+last_mode_toggle_ts = 0.0
 power_tap_count = 0
 STEP = 18
 
@@ -251,6 +264,20 @@ def handle_power_button():
     set_hdmi_and_leds(wake_up=_is_standby_active())
 
 
+def handle_mode_toggle():
+    """Alterna entre modo Desktop (E16) e LinuxTV (Kodi GBM) com debounce de 2.0s."""
+    global last_mode_toggle_ts
+    now = time.time()
+    if now - last_mode_toggle_ts < 2.0:
+        return False
+    last_mode_toggle_ts = now
+    if in_standby or _is_standby_active():
+        set_hdmi_and_leds(wake_up=True)
+    target = "desktop" if is_linuxtv_mode() else "linuxtv"
+    subprocess.Popen(["/usr/local/bin/btv-mode-switch", target])
+    return True
+
+
 def is_ir_or_board_key_device(ev_path):
     """Aceita apenas receptores IR e gpio-keys/adc-keys; ignora teclados/mouses USB."""
     ev_name = os.path.basename(ev_path)
@@ -301,20 +328,28 @@ def main():
                         continue
                     for offset in range(0, len(data) - EVENT_SIZE + 1, EVENT_SIZE):
                         _, _, ev_type, code, val = struct.unpack(EVENT_FORMAT, data[offset : offset + EVENT_SIZE])
-                        if ev_type == EV_MSC and code == MSC_SCAN and (val & 0xFFFFFFFF) in POWER_SCANCODES:
-                            handle_power_button()
-                            continue
+                        if ev_type == EV_MSC and code == MSC_SCAN:
+                            sc = val & 0xFFFFFFFF
+                            if sc in POWER_SCANCODES:
+                                handle_power_button()
+                                continue
+                            if sc in MODE_TOGGLE_SCANCODES:
+                                handle_mode_toggle()
+                                continue
                         if ev_type != EV_KEY or val == 0:
                             continue
                         if code in (KEY_POWER, KEY_SLEEP, KEY_WAKEUP) and val == 1:
                             handle_power_button()
+                            continue
+                        if code == KEY_TV and val == 1:
+                            handle_mode_toggle()
                             continue
                         if in_standby:
                             continue
                         if is_linuxtv_mode():
                             continue
                         cur_step = STEP * (2 if val == 2 else 1)
-                        if code == KEY_MENU and val == 1:
+                        if code in (KEY_MENU, KEY_F12, BTN_MOUSE) and val == 1:
                             mouse_mode = not mouse_mode
                             continue
                         if not mouse_mode:

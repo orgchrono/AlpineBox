@@ -26,11 +26,44 @@ unset KODI_HOME
 
 LOG_FILE="/tmp/btv-linuxtv.log"
 
+tune_linuxtv_hw() {
+    _hw_cmd='
+modprobe cpufreq-dt 2>/dev/null || true
+for gov in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do
+    [ -w "$gov" ] && echo "ondemand" > "$gov" 2>/dev/null || true
+done
+[ -w /sys/devices/system/cpu/cpufreq/ondemand/up_threshold ] && echo 55 > /sys/devices/system/cpu/cpufreq/ondemand/up_threshold 2>/dev/null || true
+[ -w /sys/devices/system/cpu/cpufreq/ondemand/sampling_down_factor ] && echo 2 > /sys/devices/system/cpu/cpufreq/ondemand/sampling_down_factor 2>/dev/null || true
+for gpu_gov in /sys/class/devfreq/*gpu*/governor; do
+    [ -w "$gpu_gov" ] && echo "performance" > "$gpu_gov" 2>/dev/null || true
+done
+'
+    if [ "$(id -u)" -eq 0 ]; then
+        sh -c "$_hw_cmd"
+    else
+        sudo -n sh -c "$_hw_cmd" 2>/dev/null || true
+    fi
+}
+
+restore_desktop_hw() {
+    _rst_cmd='
+for gpu_gov in /sys/class/devfreq/*gpu*/governor; do
+    [ -w "$gpu_gov" ] && echo "simple_ondemand" > "$gpu_gov" 2>/dev/null || true
+done
+'
+    if [ "$(id -u)" -eq 0 ]; then
+        sh -c "$_rst_cmd"
+    else
+        sudo -n sh -c "$_rst_cmd" 2>/dev/null || true
+    fi
+}
+
 if [ "$(id -u)" -eq 0 ]; then
     /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
 else
     sudo -n /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
 fi
+tune_linuxtv_hw
 
 set_session_mode "linuxtv"
 
@@ -78,6 +111,10 @@ if [ -r /lib/libgcompat.so.0 ] && [ -n "$LIBGCC_SO" ] && [ -r /usr/local/lib/lib
     export LD_PRELOAD="/lib/libgcompat.so.0:$LIBGCC_SO:/usr/local/lib/libbtv-wvcompat.so"
     printf '%s\n' "INFO: Widevine compat LD_PRELOAD ativo ($LIBGCC_SO)" >>"$LOG_FILE"
 fi
+if [ -r /usr/local/lib/btv-ffmpeg-v4l2request/libavcodec.so.60 ]; then
+    export LD_LIBRARY_PATH="/usr/local/lib/btv-ffmpeg-v4l2request${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    printf '%s\n' "INFO: FFmpeg V4L2-Request VPU ativo (/usr/local/lib/btv-ffmpeg-v4l2request)" >>"$LOG_FILE"
+fi
 
 printf '%s\n' "INFO: iniciando $KODI_BIN $KODI_EXTRA (HOME=$HOME)" >>"$LOG_FILE"
 if [ -n "$KODI_EXTRA" ]; then
@@ -87,8 +124,10 @@ else
 fi
 RC=$?
 
-# Nunca vazar LD_PRELOAD do Widevine para o Desktop E16 / Firefox
+# Nunca vazar LD_PRELOAD do Widevine ou LD_LIBRARY_PATH da VPU para o Desktop E16 / Firefox
 unset LD_PRELOAD
+unset LD_LIBRARY_PATH
+restore_desktop_hw
 
 # Ao encerrar o Kodi (ex.: Quit -> Voltar ao Desktop), restaura modo desktop e inicia E16 diretamente na tty1
 set_session_mode "desktop"

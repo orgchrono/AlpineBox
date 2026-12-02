@@ -222,6 +222,11 @@ EOF_REPOS
     ALP_REQ=$(jq -r '.packages.alpine_required | join(" ")' "$PLAN_FILE")
     ALP_OPT=$(jq -r '.packages.alpine_optional | join(" ")' "$PLAN_FILE")
 
+    if [ "$TARGET" = "desktop" ]; then
+        ALP_REQ=$(for pkg in $ALP_REQ; do case "$pkg" in kodi*|*linuxtv*|libcec) ;; *) printf '%s ' "$pkg" ;; esac; done)
+        ALP_OPT=$(for pkg in $ALP_OPT; do case "$pkg" in kodi*|*linuxtv*|libcec) ;; *) printf '%s ' "$pkg" ;; esac; done)
+    fi
+
     mkdir -p "$TARGET_ROOT/proc" "$TARGET_ROOT/sys" "$TARGET_ROOT/dev"
     mount --bind /proc "$TARGET_ROOT/proc" 2>/dev/null || true
     mount --bind /sys "$TARGET_ROOT/sys" 2>/dev/null || true
@@ -329,6 +334,13 @@ EOF_WALL
     for s in $SVC_BOOT; do [ -f "$TARGET_ROOT/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "$TARGET_ROOT/etc/runlevels/boot/$s"; done
     for s in $SVC_DEFAULT; do [ -f "$TARGET_ROOT/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "$TARGET_ROOT/etc/runlevels/default/$s"; done
 
+    if [ "$TARGET" = "desktop" ]; then
+        mkdir -p "$TARGET_ROOT/etc/btv"
+        printf 'desktop\n' > "$TARGET_ROOT/etc/btv/default-mode"
+        rm -f "$TARGET_ROOT/usr/share/applications/12-nura-linuxtv.desktop" \
+              "$TARGET_ROOT/usr/local/bin/btv-start-linuxtv" 2>/dev/null || true
+    fi
+
     BTV_UID=$(awk -F: -v u="$BTV_USER" '$1==u {print $3; exit}' "$TARGET_ROOT/etc/passwd" 2>/dev/null || true)
     BTV_GID=$(awk -F: -v u="$BTV_USER" '$1==u {print $4; exit}' "$TARGET_ROOT/etc/passwd" 2>/dev/null || true)
     chown -R "${BTV_UID:-1000}:${BTV_GID:-1000}" "$TARGET_ROOT/home/$BTV_USER" 2>/dev/null || true
@@ -363,7 +375,7 @@ if [ "$TARGET" = "libreelec" ]; then
 fi
 
 unpack_base_image "$BASE_IMG" "$OUT_IMG"
-if [ "$TARGET" = "fusion" ]; then
+if [ "$TARGET" = "fusion" ] || [ "$TARGET" = "desktop" ]; then
     truncate -s 3200M "$OUT_IMG"
     parted -s "$OUT_IMG" resizepart 1 100% 2>/dev/null || true
 fi
@@ -377,7 +389,7 @@ mkdir -p "$MNT_WORK"
 mount -o rw "${LOOP_DEV}p1" "$MNT_WORK"
 ROOT_UUID=$(blkid -s UUID -o value "${LOOP_DEV}p1")
 
-if [ "$TARGET" = "fusion" ]; then
+if [ "$TARGET" = "fusion" ] || [ "$TARGET" = "desktop" ]; then
     KEEP_DIR="/tmp/btv_keep_$$"
     rm -rf "$KEEP_DIR" && mkdir -p "$KEEP_DIR/boot" "$KEEP_DIR/modules" "$KEEP_DIR/firmware"
     cp -a "$MNT_WORK/boot/." "$KEEP_DIR/boot/" 2>/dev/null || true
@@ -449,7 +461,28 @@ fi
 
 CMDLINE="net.ifnames=0 biosdevname=0 earlycon=$UART_EARLYCON console=$UART_CONSOLE console=tty1 root=UUID=$ROOT_UUID rootfstype=ext4 rootwait rw init=/sbin/init $HDMI_MODE cma=${CMA_MB}M fbcon=map:0 loglevel=4"
 mkdir -p "$MNT_WORK/extlinux" "$MNT_WORK/boot/extlinux"
-if [ -f "$STAGE_DIR/extlinux.conf.sample" ]; then
+if [ "$TARGET" = "desktop" ]; then
+	cat << EOF_EXT_DESK > "$MNT_WORK/extlinux/extlinux.conf"
+MENU TITLE AlpineBox Desktop Boot Menu
+PROMPT 1
+TIMEOUT 50
+DEFAULT AlpineBox_Desktop
+
+LABEL AlpineBox_Desktop
+	MENU LABEL AlpineBox Desktop (E16 + Hub)
+	kernel /vmlinuz
+	fdt /$BOARD_DTB
+	initrd /initramfs
+	append $CMDLINE btv.mode=desktop
+
+LABEL AlpineBox_Recovery
+	MENU LABEL AlpineBox Recovery (Fallback DTB)
+	kernel /vmlinuz
+	fdt /$FALLBACK_DTB
+	initrd /initramfs
+	append $CMDLINE btv.mode=desktop
+EOF_EXT_DESK
+elif [ -f "$STAGE_DIR/extlinux.conf.sample" ]; then
 	sed "s|\${ROOT_UUID}|$ROOT_UUID|g" "$STAGE_DIR/extlinux.conf.sample" > "$MNT_WORK/extlinux/extlinux.conf"
 else
 	cat << EOF_EXT > "$MNT_WORK/extlinux/extlinux.conf"

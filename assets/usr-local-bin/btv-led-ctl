@@ -10,6 +10,7 @@ import math
 import os
 import re
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -636,8 +637,34 @@ def read_net_ifaces(sys_net_dir="/sys/class/net"):
     return out
 
 
-def read_ifaces_with_ipv4():
-    """Retorna conjunto de interfaces com IPv4 roteavel ou None se 'ip' falhar."""
+def read_ifaces_with_ipv4(sys_net_dir="/sys/class/net"):
+    """Retorna conjunto de interfaces com IPv4 roteavel ou None se consulta falhar."""
+    if sys.platform.startswith("linux") and os.path.isdir(sys_net_dir):
+        sock = None
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            fd = sock.fileno()
+            ok_ifaces = set()
+            for ifname in os.listdir(sys_net_dir):
+                if ifname == "lo" or ifname.startswith(VIRTUAL_NET_PREFIXES):
+                    continue
+                try:
+                    ifreq = struct.pack("256s", ifname.encode("utf-8", "ignore")[:15])
+                    res = fcntl.ioctl(fd, 0x8915, ifreq)
+                    addr = socket.inet_ntoa(res[20:24])
+                    if addr and not addr.startswith("127.") and not addr.startswith("169.254."):
+                        ok_ifaces.add(ifname)
+                except OSError:
+                    pass
+            return ok_ifaces
+        except OSError:
+            pass
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
     try:
         res = subprocess.run(
             ["ip", "-4", "-o", "addr", "show"],
@@ -1638,7 +1665,7 @@ def run_daemon():
     cfg = load_config()
     conf_sig = _conf_sig(CONF_FILE)
     gpio = GpioClient(cfg["protected"])
-    pwm_ctrl = PwmController(gpio, freq_hz=100.0)
+    pwm_ctrl = PwmController(gpio, freq_hz=60.0)
     pwm_ctrl.start()
 
     running = True
@@ -1680,7 +1707,7 @@ def run_daemon():
                 (k, v["carrier"], v["operstate"]) for k, v in sorted(ifaces_info.items())
             )
 
-            if cur_iface_sig != prev_iface_sig or (loop_count % 9 == 0):
+            if cur_iface_sig != prev_iface_sig or (loop_count % 20 == 0):
                 ipv4_ifaces = read_ifaces_with_ipv4()
                 route_ifaces = read_default_route_ifaces()
                 prev_iface_sig = cur_iface_sig
@@ -1749,6 +1776,14 @@ def run_daemon():
                     )
                 time.sleep(0.08)
             else:
+                session_mode = ""
+                try:
+                    if os.path.exists("/run/btv-session-mode"):
+                        with open("/run/btv-session-mode", "r", encoding="utf-8") as sm_f:
+                            session_mode = sm_f.read().strip().lower()
+                except OSError:
+                    pass
+                linuxtv_active = session_mode == "linuxtv"
                 apply_snapshot(
                     cfg,
                     gpio,
@@ -1756,13 +1791,13 @@ def run_daemon():
                     blink_phase=blink_phase,
                     carrier=health["carrier"],
                     has_ipv4=health["has_ipv4"],
-                    txrx_active=txrx_active,
+                    txrx_active=(False if linuxtv_active else txrx_active),
                     transport=health["transport"],
                     net_status=health["status"],
                     power_warning=thermal_warn,
                     pwm_ctrl=pwm_ctrl,
                 )
-                time.sleep(0.35)
+                time.sleep(1.0 if linuxtv_active else 0.5)
 
             after_ts = time.monotonic()
             if after_ts - last_blink_ts >= 0.35:

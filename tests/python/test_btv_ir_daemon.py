@@ -96,6 +96,30 @@ class TestBtvIrMouseDaemon(unittest.TestCase):
 
     def test_physical_button_short_press_exits_linuxtv_to_desktop(self):
         mod = self._load_daemon_with_env({})
+        mod.last_mode_toggle_ts = 0.0
+
+        toggled = []
+        clock = {"t": 500.0}
+        state = {"ltv": True}
+        with mock.patch.object(mod, "is_linuxtv_mode", side_effect=lambda: state["ltv"]), \
+             mock.patch.object(mod, "_is_standby_active", return_value=False), \
+             mock.patch.object(mod.time, "time", side_effect=lambda: clock["t"]), \
+             mock.patch.object(mod.subprocess, "Popen", side_effect=lambda cmd, **k: toggled.append(list(cmd))):
+            self.assertTrue(mod.handle_mode_toggle())
+            self.assertEqual(toggled[-1], ["/usr/local/bin/btv-mode-switch", "desktop"])
+            # Debounce < 2.0s ignora clique repetido
+            clock["t"] += 1.0
+            self.assertFalse(mod.handle_mode_toggle())
+            self.assertEqual(len(toggled), 1)
+            # Apos 2.0s alterna desktop -> linuxtv
+            state["ltv"] = False
+            clock["t"] += 2.0
+            self.assertTrue(mod.handle_mode_toggle())
+            self.assertEqual(toggled[-1], ["/usr/local/bin/btv-mode-switch", "linuxtv"])
+
+        src = DAEMON_PATH.read_text(encoding="utf-8")
+        main_src = src[src.find("def main():"):]
+        self.assertLess(main_src.find("code == KEY_TV"), main_src.find("if is_linuxtv_mode():"))
 
         popens_ltv = []
         calls_ltv = []

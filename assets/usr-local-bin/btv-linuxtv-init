@@ -13,7 +13,7 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
-ALPINEBOX_SKIN_REV = "2"
+ALPINEBOX_SKIN_REV = "3"
 
 ADVANCED_SETTINGS_XML = """<advancedsettings version="1.0">
   <imageres>540</imageres>
@@ -29,7 +29,7 @@ ADVANCED_SETTINGS_XML = """<advancedsettings version="1.0">
   </network>
   <gui>
     <algorithmdirtyregions>3</algorithmdirtyregions>
-    <nofliptimeout>0</nofliptimeout>
+    <nofliptimeout>1000</nofliptimeout>
   </gui>
   <splash>true</splash>
 </advancedsettings>
@@ -48,8 +48,8 @@ FAVOURITE_ADDONS: tuple[tuple[str, str, str], ...] = (
 
 INPUTSTREAM_ADAPTIVE_SETTINGS_XML = """<settings version="2">
   <setting id="adaptivestream.type" default="false">default</setting>
-  <setting id="adaptivestream.res.max" default="false">720p</setting>
-  <setting id="adaptivestream.res.secure.max" default="false">720p</setting>
+  <setting id="adaptivestream.res.max" default="false">1080p</setting>
+  <setting id="adaptivestream.res.secure.max" default="false">1080p</setting>
   <setting id="DECRYPTERPATH" default="false">special://home/cdm</setting>
 </settings>
 """
@@ -1204,7 +1204,7 @@ def _patch_estuary_variables_xml(xml_text: str) -> str:
 def _patch_myvideonav_xml(xml_text: str) -> str:
     out = re.sub(
         r"<defaultcontrol\b[^>]*>\d+</defaultcontrol>",
-        '<defaultcontrol always="true">500</defaultcontrol>',
+        "<defaultcontrol>500</defaultcontrol>",
         xml_text,
         count=1,
     )
@@ -1382,17 +1382,29 @@ def sync_estuary_fallback_settings(home_dir: Path) -> str:
     return "kept"
 
 
-def sync_slyguy_settings(home_dir: Path) -> str:
-    """Aplica defaults seguros de streaming (720p/H264/thumbs de menu) no SlyGuy sem tocar em tokens de login."""
+def sync_slyguy_settings(
+    home_dir: Path,
+    vpu_lib_dir: Path = Path("/usr/local/lib/btv-ffmpeg-v4l2request"),
+) -> str:
+    """Aplica defaults seguros de streaming (1080p/HEVC com VPU ou 720p fallback) no SlyGuy sem tocar em tokens de login."""
     db_path = home_dir / ".kodi" / "userdata" / "addon_data" / "script.module.slyguy" / "settings.db"
     if not db_path.is_file():
         return "absent"
 
-    defaults = (
-        ("script.module.slyguy", "max_height", "720"),
-        ("script.module.slyguy", "h265", "false"),
-        ("script.module.slyguy", "video_view_menus", "true"),
-    )
+    vpu_ready = (vpu_lib_dir / "libavcodec.so.60").is_file()
+    if vpu_ready:
+        defaults = (
+            ("script.module.slyguy", "max_height", "1080"),
+            ("script.module.slyguy", "h265", "true"),
+            ("script.module.slyguy", "video_view_menus", "true"),
+        )
+    else:
+        defaults = (
+            ("script.module.slyguy", "max_height", "720"),
+            ("script.module.slyguy", "h265", "false"),
+            ("script.module.slyguy", "video_view_menus", "true"),
+        )
+
     inserted = 0
     updated = 0
     con = sqlite3.connect(str(db_path))
@@ -1407,6 +1419,15 @@ def sync_slyguy_settings(home_dir: Path) -> str:
                 (addon_id, key, val),
             )
             inserted += cur.rowcount
+        if vpu_ready:
+            cur.execute(
+                "UPDATE settings SET value='1080' WHERE addon_id='script.module.slyguy' AND key='max_height' AND value='720'"
+            )
+            updated += cur.rowcount
+            cur.execute(
+                "UPDATE settings SET value='true' WHERE addon_id='script.module.slyguy' AND key='h265' AND value='false'"
+            )
+            updated += cur.rowcount
         cur.execute(
             "UPDATE settings SET value='1' WHERE addon_id='script.module.slyguy' AND key='pagination_multiplier' AND value='2'"
         )
@@ -1442,6 +1463,7 @@ def patch_guisettings(home_dir: Path) -> str:
         "locale.country": "Brazil",
         "videoplayer.useprimedecoder": "true",
         "videoplayer.useprimedecoderforhw": "true",
+        "videoplayer.useprimerenderer": "0",
         "services.webserver": "true",
         "services.webserverport": "8085",
         "services.webserverauthentication": "false",
@@ -1552,7 +1574,14 @@ def _should_upgrade_existing(target: Path, userdata: Path, key: str, home_dir: P
             return True
         return False
     if key == "advancedsettings.xml":
-        return "<imageres>" not in txt
+        return (
+            "<imageres>" not in txt
+            or "<algorithmdirtyregions>1</algorithmdirtyregions>" in txt
+            or "<algorithmdirtyregions>2</algorithmdirtyregions>" in txt
+            or "<nofliptimeout>" not in txt
+        )
+    if key == "inputstream.adaptive/settings.xml":
+        return ">720p<" in txt
     if key == "keymaps/btv_remote.xml":
         kb_match = re.search(r"<keyboard>(.*?)</keyboard>", txt, re.DOTALL)
         has_kb_back = bool(kb_match and "<back>" in kb_match.group(1))
@@ -1564,6 +1593,7 @@ def init_userdata(
     home_dir: Path,
     force: bool = False,
     base_skin_dir: Path = Path("/usr/share/kodi/addons/skin.estuary"),
+    vpu_lib_dir: Path = Path("/usr/local/lib/btv-ffmpeg-v4l2request"),
 ) -> dict[str, str]:
     """Cria e sincroniza userdata XML, skin AlpineBox TV, SlyGuy, guisettings e Addons33.db."""
     userdata = home_dir / ".kodi" / "userdata"
@@ -1597,7 +1627,7 @@ def init_userdata(
 
     status["skin"] = sync_alpinebox_skin(home_dir, base_skin_dir=base_skin_dir, force=force)
     status["estuary_settings"] = sync_estuary_fallback_settings(home_dir)
-    status["slyguy_settings"] = sync_slyguy_settings(home_dir)
+    status["slyguy_settings"] = sync_slyguy_settings(home_dir, vpu_lib_dir=vpu_lib_dir)
     status["guisettings"] = patch_guisettings(home_dir)
     status["addons_db"] = sync_addons_db(home_dir)
 

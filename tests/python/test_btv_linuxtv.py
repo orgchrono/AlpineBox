@@ -123,9 +123,17 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(km_after.findtext("./global/remote/back"), "Back")
             ia_root = ET.parse(userdata / "addon_data" / "inputstream.adaptive" / "settings.xml").getroot()
             ia_settings = {el.attrib["id"]: el.text for el in ia_root.findall("./setting")}
-            self.assertEqual(ia_settings["adaptivestream.res.max"], "720p")
-            self.assertEqual(ia_settings["adaptivestream.res.secure.max"], "720p")
+            self.assertEqual(ia_settings["adaptivestream.res.max"], "1080p")
+            self.assertEqual(ia_settings["adaptivestream.res.secure.max"], "1080p")
             self.assertEqual(ia_settings["DECRYPTERPATH"], "special://home/cdm")
+
+            # Legado 720p em inputstream.adaptive deve atualizar para 1080p automaticamente
+            (userdata / "addon_data" / "inputstream.adaptive" / "settings.xml").write_text(
+                '<settings version="2"><setting id="adaptivestream.res.max" default="false">720p</setting></settings>\n',
+                encoding="utf-8",
+            )
+            ia_upgraded = mod.init_userdata(home, force=False)
+            self.assertEqual(ia_upgraded["inputstream.adaptive/settings.xml"], "written")
 
             yt_root = ET.parse(userdata / "addon_data" / "plugin.video.youtube" / "settings.xml").getroot()
             yt_settings = {el.attrib["id"]: el.text for el in yt_root.findall("./setting")}
@@ -136,6 +144,18 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(adv.findtext("./fanartres"), "720")
             self.assertEqual(adv.findtext("./cache/memorysize"), "20971520")
             self.assertEqual(adv.findtext("./gui/algorithmdirtyregions"), "3")
+            self.assertEqual(adv.findtext("./gui/nofliptimeout"), "1000")
+
+            # Legado algorithmdirtyregions=1 deve atualizar automaticamente para 3
+            (userdata / "advancedsettings.xml").write_text(
+                "<advancedsettings><imageres>540</imageres><gui><algorithmdirtyregions>1</algorithmdirtyregions></gui></advancedsettings>\n",
+                encoding="utf-8",
+            )
+            adv_upgraded = mod.init_userdata(home, force=False)
+            self.assertEqual(adv_upgraded["advancedsettings.xml"], "written")
+            adv_after = ET.parse(userdata / "advancedsettings.xml").getroot()
+            self.assertEqual(adv_after.findtext("./gui/algorithmdirtyregions"), "3")
+            self.assertEqual(adv_after.findtext("./gui/nofliptimeout"), "1000")
 
             fav = ET.parse(userdata / "favourites.xml").getroot()
             fav_texts = [el.text for el in fav.findall("./favourite")]
@@ -266,6 +286,7 @@ class TestLinuxTV(unittest.TestCase):
                 '  <setting id="videoscreen.limitguisize" default="false">720</setting>\n'
                 '  <setting id="videoplayer.useprimedecoder" default="true">false</setting>\n'
                 '  <setting id="videoplayer.useprimedecoderforhw" default="true">false</setting>\n'
+                '  <setting id="videoplayer.useprimerenderer" default="true">1</setting>\n'
                 '  <setting id="services.webserver" default="true">false</setting>\n'
                 '  <setting id="services.webserverport" default="true">8080</setting>\n'
                 '  <setting id="services.webserverauthentication" default="true">true</setting>\n'
@@ -282,7 +303,8 @@ class TestLinuxTV(unittest.TestCase):
             con.commit()
             con.close()
 
-            res1 = mod.init_userdata(home, force=False, base_skin_dir=base_skin)
+            missing_vpu = root_dir / "no_vpu_libs"
+            res1 = mod.init_userdata(home, force=False, base_skin_dir=base_skin, vpu_lib_dir=missing_vpu)
             self.assertEqual(res1["skin"], "written")
             self.assertEqual(res1["estuary_settings"], "written")
             self.assertEqual(res1["slyguy_settings"], "ok(ins=3,upd=1)")
@@ -297,7 +319,10 @@ class TestLinuxTV(unittest.TestCase):
                 ET.parse(skin_dir / xml_rel)
 
             self.assertIn("AlpineCardThumbVar", (skin_dir / "xml" / "Variables.xml").read_text(encoding="utf-8"))
-            self.assertIn("<views>500,54,51,53,52,50,55,501,502</views>", (skin_dir / "xml" / "MyVideoNav.xml").read_text(encoding="utf-8"))
+            vidnav_txt = (skin_dir / "xml" / "MyVideoNav.xml").read_text(encoding="utf-8")
+            self.assertIn("<views>500,54,51,53,52,50,55,501,502</views>", vidnav_txt)
+            self.assertIn("<defaultcontrol>500</defaultcontrol>", vidnav_txt)
+            self.assertNotIn('<defaultcontrol always="true">', vidnav_txt)
             v500_txt = (skin_dir / "xml" / "View_500_Wall.xml").read_text(encoding="utf-8")
             self.assertIn("AlpineStreamingCardLayout", v500_txt)
             self.assertIn("<viewtype label=\"31102\">list</viewtype>", v500_txt)
@@ -316,7 +341,7 @@ class TestLinuxTV(unittest.TestCase):
             self.assertIn("Disney+", menu_items)
             self.assertIn("Voltar ao Desktop", menu_items)
 
-            # Tokens intactos e ajustes aplicados
+            # Tokens intactos e fallback 720p sem VPU
             con = sqlite3.connect(str(sly_db))
             sly_rows = {(r[0], r[1]): r[2] for r in con.execute("SELECT addon_id, key, value FROM settings").fetchall()}
             con.close()
@@ -330,6 +355,7 @@ class TestLinuxTV(unittest.TestCase):
             setting_elems = {el.attrib["id"]: el for el in gui_root.findall("./setting")}
             self.assertEqual(setting_elems["lookandfeel.skin"].text, "skin.alpinebox")
             self.assertEqual(setting_elems["locale.country"].text, "Brazil")
+            self.assertEqual(setting_elems["videoplayer.useprimerenderer"].text, "0")
             self.assertEqual(setting_elems["videoscreen.limitguisize"].text, "0")
             self.assertEqual(setting_elems["videoscreen.limitguisize"].attrib.get("default"), "true")
             self.assertEqual(gui_root.findtext(".//viewstates/videofiles/viewmode"), "66036")
@@ -341,11 +367,24 @@ class TestLinuxTV(unittest.TestCase):
             con.close()
             self.assertEqual(en_map["skin.alpinebox"], 1)
 
-            # Segunda execucao idempotente
-            res2 = mod.init_userdata(home, force=False, base_skin_dir=base_skin)
+            # Segunda execucao idempotente (sem VPU)
+            res2 = mod.init_userdata(home, force=False, base_skin_dir=base_skin, vpu_lib_dir=missing_vpu)
             self.assertEqual(res2["skin"], "kept")
             self.assertEqual(res2["slyguy_settings"], "kept")
             self.assertEqual(res2["guisettings"], "ok")
+
+            # Quando VPU FFmpeg v4l2-request esta presente, atualiza 720->1080 e h265 false->true sem tocar em tokens
+            fake_vpu = root_dir / "vpu_libs"
+            fake_vpu.mkdir(parents=True)
+            (fake_vpu / "libavcodec.so.60").write_bytes(b"ELF")
+            res3 = mod.init_userdata(home, force=False, base_skin_dir=base_skin, vpu_lib_dir=fake_vpu)
+            self.assertEqual(res3["slyguy_settings"], "ok(ins=0,upd=2)")
+            con = sqlite3.connect(str(sly_db))
+            sly_after_vpu = {(r[0], r[1]): r[2] for r in con.execute("SELECT addon_id, key, value FROM settings").fetchall()}
+            con.close()
+            self.assertEqual(sly_after_vpu[("slyguy.disney.plus", "userdata_access_token")], '"keep-secret-token"')
+            self.assertEqual(sly_after_vpu[("script.module.slyguy", "max_height")], "1080")
+            self.assertEqual(sly_after_vpu[("script.module.slyguy", "h265")], "true")
 
     def test_patch_guisettings_and_sync_addons_db(self) -> None:
         import sqlite3
@@ -368,6 +407,7 @@ class TestLinuxTV(unittest.TestCase):
                 '  <setting id="locale.language" default="true">resource.language.en_gb</setting>\n'
                 '  <setting id="videoplayer.useprimedecoder" default="true">false</setting>\n'
                 '  <setting id="videoplayer.useprimedecoderforhw" default="true">false</setting>\n'
+                '  <setting id="videoplayer.useprimerenderer" default="true">1</setting>\n'
                 '  <setting id="services.webserver" default="true">false</setting>\n'
                 '  <setting id="services.webserverport" default="true">8080</setting>\n'
                 '  <setting id="services.webserverauthentication" default="true">true</setting>\n'
@@ -417,9 +457,28 @@ class TestLinuxTV(unittest.TestCase):
         self.assertIn("/usr/lib/libgcc_s.so.1", text)
         self.assertIn("unset LD_PRELOAD", text)
         self.assertLess(text.find("export LD_PRELOAD="), text.find("unset LD_PRELOAD"))
+        self.assertIn("/usr/local/lib/btv-ffmpeg-v4l2request", text)
+        self.assertIn("export LD_LIBRARY_PATH=", text)
+        self.assertIn("unset LD_LIBRARY_PATH", text)
+        self.assertLess(text.find("export LD_LIBRARY_PATH="), text.find("unset LD_LIBRARY_PATH"))
+        self.assertIn("cpufreq-dt", text)
+        self.assertIn("devfreq/*gpu*/governor", text)
+        self.assertIn("performance", text)
+        self.assertIn("simple_ondemand", text)
         self.assertIn("pgrep -x Xorg", text)
         self.assertIn("/run/btv-session-mode", text)
         self.assertIn("/usr/local/bin/btv-linuxtv-init", text)
+
+        mods_txt = (REPO_ROOT / "assets" / "etc" / "modules-load.d" / "btv-rk3229.conf").read_text(encoding="utf-8")
+        self.assertIn("cpufreq-dt", mods_txt)
+        hdmi_txt = (REPO_ROOT / "assets" / "usr-local-bin" / "btv-hdmi-init").read_text(encoding="utf-8")
+        self.assertIn("cpufreq-dt", hdmi_txt)
+        self.assertIn("BTV_BLACKLIST_MODULES", hdmi_txt)
+        self.assertIn("/etc/modprobe.d/blacklist-uio.conf", hdmi_txt)
+        self.assertIn("cpufreq[_-]dt", hdmi_txt)
+        ffmpeg_builder = (REPO_ROOT / "builder" / "build-ffmpeg-v4l2request.sh").read_text(encoding="utf-8")
+        self.assertIn('WORK_DIR="/var/tmp/btv-ffmpeg-build"', ffmpeg_builder)
+        self.assertIn("--enable-nonfree", ffmpeg_builder)
 
         sw_txt = SWITCH_SCRIPT.read_text(encoding="utf-8")
         self.assertIn("pgrep -x xinit", sw_txt)

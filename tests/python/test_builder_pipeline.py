@@ -128,6 +128,7 @@ class TestBuilderPipeline(unittest.TestCase):
         targets = [
             REPO_ROOT / "builder" / "patch-dtb.py",
             REPO_ROOT / "builder" / "build-image.sh",
+            REPO_ROOT / "builder" / "build-ffmpeg-v4l2request.sh",
             REPO_ROOT / "builder" / "check-image.sh",
             REPO_ROOT / "builder" / "Dockerfile",
             REPO_ROOT / ".github" / "workflows" / "ci.yml",
@@ -143,6 +144,17 @@ class TestBuilderPipeline(unittest.TestCase):
             self.assertTrue(p.is_file(), f"Arquivo esperado ausente: {p}")
             raw = p.read_bytes()
             self.assertNotIn(b"\r\n", raw, f"CRLF proibido em {p}")
+
+        ff_script = (REPO_ROOT / "builder" / "build-ffmpeg-v4l2request.sh").read_text(encoding="utf-8")
+        self.assertTrue(ff_script.startswith("#!/bin/bash\n"))
+        self.assertIn("9b16b8731d78e596b4be0d720428ca42df642bb2d78342881ff7f5bc29fc9623", ff_script)
+        self.assertIn("--enable-v4l2-request", ff_script)
+        self.assertIn("h264_v4l2request", ff_script)
+
+        img_script = (REPO_ROOT / "builder" / "build-image.sh").read_text(encoding="utf-8")
+        self.assertIn('"$TARGET" = "desktop"', img_script)
+        self.assertIn('"$TARGET" = "libreelec"', img_script)
+        self.assertIn('"$TARGET" = "fusion"', img_script)
 
     def test_sources_toml_covers_armbian_nura_libreelec_and_kodi(self) -> None:
         data = tomllib.loads((REPO_ROOT / "sources.toml").read_text(encoding="utf-8"))

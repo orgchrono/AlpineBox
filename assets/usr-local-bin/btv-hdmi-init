@@ -2,7 +2,16 @@
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 [ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
 
-for mod in phy_rockchip_inno_hdmi rockchip_inno_hdmi inno_hdmi dw_hdmi dw_hdmi_rockchip rockchipdrm drm_kms_helper lima rockchip_rga rockchip_vdec hantro_vpu fbcon; do
+case " ${BTV_BLACKLIST_MODULES:-} " in
+    *" cpufreq_dt "*|*" cpufreq-dt "*) ;;
+    *)
+        if [ -f /etc/modprobe.d/blacklist-uio.conf ] && grep -q 'cpufreq[_-]dt' /etc/modprobe.d/blacklist-uio.conf 2>/dev/null; then
+            sed -i '/cpufreq[_-]dt/d' /etc/modprobe.d/blacklist-uio.conf 2>/dev/null || true
+        fi
+        ;;
+esac
+
+for mod in phy_rockchip_inno_hdmi rockchip_inno_hdmi inno_hdmi dw_hdmi dw_hdmi_rockchip rockchipdrm drm_kms_helper lima rockchip_rga rockchip_vdec hantro_vpu cpufreq-dt fbcon; do
     modprobe "$mod" 2>/dev/null || true
 done
 
