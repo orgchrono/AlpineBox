@@ -518,13 +518,36 @@ def build_activation_qr_url(url: str, code: str = "") -> str:
     return raw
 
 
-def extract_device_login(heading: str, body: str) -> dict[str, str] | None:
-    """Extract activation URL, code, and pre-filled QR URL from a Kodi device dialog."""
+def extract_device_login(
+    heading: str,
+    body: str,
+    hub_url: str = "",
+    yt_state: dict | None = None,
+) -> dict[str, str] | None:
+    """Extract activation URL, code, and pre-filled QR URL (or YouTube key gate) from a Kodi dialog."""
     clean_heading = _strip_kodi_bbcode(heading)
     clean_body = _strip_kodi_bbcode(body)
     combined = "\n".join(part for part in (clean_heading, clean_body) if part)
     if not combined:
         return None
+
+    low = combined.lower()
+    if (
+        "ytaddon.page.link/keys" in low
+        or "own api keys" in low
+        or ("api key" in low and "youtube" in low)
+    ):
+        base_hub = (hub_url or "").split("#", 1)[0].strip() or "http://127.0.0.1:8080/accounts"
+        target_url = f"{base_hub}#google"
+        return {
+            "kind": "api_key_required",
+            "url": target_url,
+            "qr_url": target_url,
+            "code": "API v3",
+            "heading": "YouTube: Chave API Google",
+            "hint": "Configure API v3 ou use YouTube Livre (Sem API)",
+            "body": clean_body,
+        }
 
     m_url = _URL_FULL_RE.search(combined)
     if not m_url:
@@ -549,11 +572,21 @@ def extract_device_login(heading: str, body: str) -> dict[str, str] | None:
                 break
 
     qr_url = build_activation_qr_url(display_url, code)
+    url_low = display_url.lower()
+    if "google.com/device" in url_low or "youtube.com/activate" in url_low:
+        kind = "youtube_oauth"
+        hint = str((yt_state or {}).get("step_label") or "Autorize no celular e aguarde o proximo passo")
+    else:
+        kind = "device_code"
+        hint = "Escaneie o QR ou abra /accounts no celular"
+
     return {
+        "kind": kind,
         "url": display_url,
         "qr_url": qr_url,
         "code": code,
         "heading": clean_heading,
+        "hint": hint,
         "body": clean_body,
     }
 
@@ -564,14 +597,25 @@ STREAMING_SERVICES: tuple[dict[str, str], ...] = (
         "name": "YouTube",
         "addon_id": "plugin.video.youtube",
         "auth_kind": "device_code",
+        "category": "google",
         "login_builtin": "RunPlugin(plugin://plugin.video.youtube/sign/in/)",
         "open_builtin": 'ActivateWindow(10025,"plugin://plugin.video.youtube/",return)',
+    },
+    {
+        "id": "ytfree",
+        "name": "YouTube Livre (Sem API)",
+        "addon_id": "plugin.video.alpinebox.ytfree",
+        "auth_kind": "free",
+        "category": "free",
+        "login_builtin": 'ActivateWindow(10025,"plugin://plugin.video.alpinebox.ytfree/",return)',
+        "open_builtin": 'ActivateWindow(10025,"plugin://plugin.video.alpinebox.ytfree/",return)',
     },
     {
         "id": "disney",
         "name": "Disney+",
         "addon_id": "slyguy.disney.plus",
         "auth_kind": "device_code_or_email",
+        "category": "streaming",
         "login_builtin": "RunPlugin(plugin://slyguy.disney.plus/?_=login)",
         "open_builtin": 'ActivateWindow(10025,"plugin://slyguy.disney.plus/",return)',
     },
@@ -580,6 +624,7 @@ STREAMING_SERVICES: tuple[dict[str, str], ...] = (
         "name": "Netflix",
         "addon_id": "plugin.video.netflix",
         "auth_kind": "email_or_authkey",
+        "category": "streaming",
         "login_builtin": 'ActivateWindow(10025,"plugin://plugin.video.netflix/",return)',
         "open_builtin": 'ActivateWindow(10025,"plugin://plugin.video.netflix/",return)',
     },
@@ -588,6 +633,7 @@ STREAMING_SERVICES: tuple[dict[str, str], ...] = (
         "name": "Prime Video",
         "addon_id": "plugin.video.amazon-test",
         "auth_kind": "email_password",
+        "category": "streaming",
         "login_builtin": "RunPlugin(plugin://plugin.video.amazon-test/?mode=LogIn)",
         "open_builtin": 'ActivateWindow(10025,"plugin://plugin.video.amazon-test/",return)',
     },
@@ -596,6 +642,7 @@ STREAMING_SERVICES: tuple[dict[str, str], ...] = (
         "name": "HBO Max",
         "addon_id": "slyguy.max",
         "auth_kind": "device_code",
+        "category": "streaming",
         "login_builtin": "RunPlugin(plugin://slyguy.max/?_=login)",
         "open_builtin": 'ActivateWindow(10025,"plugin://slyguy.max/",return)',
     },
@@ -604,6 +651,7 @@ STREAMING_SERVICES: tuple[dict[str, str], ...] = (
         "name": "Paramount+",
         "addon_id": "slyguy.paramount.plus",
         "auth_kind": "device_code_or_email",
+        "category": "streaming",
         "login_builtin": "RunPlugin(plugin://slyguy.paramount.plus/?_=login)",
         "open_builtin": 'ActivateWindow(10025,"plugin://slyguy.paramount.plus/",return)',
     },
@@ -612,6 +660,7 @@ STREAMING_SERVICES: tuple[dict[str, str], ...] = (
         "name": "Pluto TV",
         "addon_id": "slyguy.pluto.tv.provider",
         "auth_kind": "free",
+        "category": "free",
         "login_builtin": 'ActivateWindow(10025,"plugin://slyguy.pluto.tv.provider/",return)',
         "open_builtin": 'ActivateWindow(10025,"plugin://slyguy.pluto.tv.provider/",return)',
     },
@@ -620,6 +669,7 @@ STREAMING_SERVICES: tuple[dict[str, str], ...] = (
         "name": "Samsung TV Plus",
         "addon_id": "slyguy.samsung.tv.plus",
         "auth_kind": "free",
+        "category": "free",
         "login_builtin": 'ActivateWindow(10025,"plugin://slyguy.samsung.tv.plus/",return)',
         "open_builtin": 'ActivateWindow(10025,"plugin://slyguy.samsung.tv.plus/",return)',
     },
@@ -628,6 +678,7 @@ STREAMING_SERVICES: tuple[dict[str, str], ...] = (
         "name": "Plex Live",
         "addon_id": "slyguy.plex.live",
         "auth_kind": "free",
+        "category": "free",
         "login_builtin": 'ActivateWindow(10025,"plugin://slyguy.plex.live/",return)',
         "open_builtin": 'ActivateWindow(10025,"plugin://slyguy.plex.live/",return)',
     },
@@ -672,6 +723,220 @@ def _unquote_json_scalar(raw: str) -> str:
     return txt
 
 
+_YT_SLOT_LABELS = {
+    "tv": "YouTube on TV",
+    "user": "Sua API Google (YouTube)",
+    "vr": "YouTube VR",
+}
+
+
+def _strip_google_client_suffix(client_id: str) -> str:
+    clean = "".join((client_id or "").split())
+    suffix = ".apps.googleusercontent.com"
+    if clean.endswith(suffix):
+        return clean[: -len(suffix)]
+    return clean
+
+
+def _read_youtube_settings_keys(yt_dir: Path) -> tuple[str, str, str]:
+    settings_path = yt_dir / "settings.xml"
+    if not settings_path.is_file():
+        return ("", "", "")
+    try:
+        root = ET.parse(settings_path).getroot()
+    except (ET.ParseError, OSError):
+        return ("", "", "")
+    by_id = {el.attrib.get("id", ""): (el.text or "").strip() for el in root.findall("./setting")}
+    return (
+        by_id.get("youtube.api.key", ""),
+        by_id.get("youtube.api.id", ""),
+        by_id.get("youtube.api.secret", ""),
+    )
+
+
+def _read_youtube_store_keys(yt_dir: Path) -> tuple[str, str, str]:
+    store_path = yt_dir / "api_keys.json"
+    if not store_path.is_file():
+        return ("", "", "")
+    try:
+        data = json.loads(store_path.read_text(encoding="utf-8", errors="ignore"))
+        user = (data.get("keys") or {}).get("user") or {}
+        if not isinstance(user, dict):
+            return ("", "", "")
+        return (
+            str(user.get("api_key", "") or "").strip(),
+            str(user.get("client_id", "") or "").strip(),
+            str(user.get("client_secret", "") or "").strip(),
+        )
+    except (ValueError, OSError, AttributeError):
+        return ("", "", "")
+
+
+def _split_yt_tokens(raw: str) -> list[str]:
+    if not raw:
+        return ["", "", "", ""]
+    parts = [p.strip() for p in str(raw).split("|")]
+    while len(parts) < 4:
+        parts.append("")
+    return parts[:4]
+
+
+def youtube_auth_state(home_dir: Path) -> dict[str, object]:
+    """Read-only diagnostic of plugin.video.youtube API v3 keys and OAuth token slots."""
+    home_dir = Path(home_dir)
+    yt_dir = home_dir / ".kodi" / "userdata" / "addon_data" / "plugin.video.youtube"
+    s_key, s_id, s_sec = _read_youtube_settings_keys(yt_dir)
+    j_key, j_id, j_sec = _read_youtube_store_keys(yt_dir)
+
+    api_key = s_key or j_key
+    client_id = s_id or j_id
+    client_secret = s_sec or j_sec
+    settings_ready = bool(s_key and s_id and s_sec)
+    store_ready = bool(j_key and j_id and j_sec)
+    api_v3_ready = bool(api_key and client_id and client_secret)
+    keys_synced = bool(
+        settings_ready
+        and store_ready
+        and s_key == j_key
+        and _strip_google_client_suffix(s_id) == _strip_google_client_suffix(j_id)
+        and s_sec == j_sec
+    )
+
+    slots = {"tv": False, "user": False, "vr": False}
+    user_name = ""
+    am_path = yt_dir / "access_manager.json"
+    if am_path.is_file():
+        try:
+            am = json.loads(am_path.read_text(encoding="utf-8", errors="ignore")).get("access_manager", {})
+            cur_idx = str(am.get("current_user", 0))
+            uobj = (am.get("users") or {}).get(cur_idx, {})
+            if isinstance(uobj, dict):
+                user_name = str(uobj.get("name", "") or "").strip()
+                at = _split_yt_tokens(uobj.get("access_token", ""))
+                rt = _split_yt_tokens(uobj.get("refresh_token", ""))
+                for idx, slot_name in ((0, "tv"), (1, "user"), (2, "vr")):
+                    slots[slot_name] = bool(at[idx] and rt[idx])
+        except (ValueError, OSError, AttributeError):
+            pass
+
+    if api_v3_ready and slots["tv"] and slots["user"] and slots["vr"]:
+        status = "connected"
+    elif api_v3_ready and not any(slots.values()):
+        status = "ready_for_oauth"
+    elif not api_v3_ready and not any(slots.values()):
+        status = "api_missing"
+    else:
+        status = "partial"
+
+    active_order = ("tv", "user", "vr") if api_v3_ready else ("tv", "vr")
+    missing_slots = [s for s in active_order if not slots[s]]
+    next_slot = missing_slots[0] if missing_slots else ""
+    step_total = len(missing_slots)
+    step_index = 1 if missing_slots else 0
+    step_label = f"Passo 1/{step_total}: {_YT_SLOT_LABELS[next_slot]}" if next_slot else ""
+
+    if status == "connected":
+        summary = "API v3 + TV + User + VR ativos"
+    elif status == "ready_for_oauth":
+        summary = "API v3 ok — pronto para autorizar OAuth"
+    elif status == "api_missing":
+        summary = "Falta configurar Google API v3 (ou use YouTube Livre)"
+    elif not api_v3_ready:
+        active_str = "/".join(s.upper() for s in ("tv", "vr") if slots[s])
+        summary = f"Parcial ({active_str or 'sem login'} — falta chave Google API v3)"
+    else:
+        summary = "Parcial (API v3 ok — falta autorizar: " + ", ".join(missing_slots) + ")"
+
+    return {
+        "status": status,
+        "api_v3_ready": api_v3_ready,
+        "keys_synced": keys_synced,
+        "has_api_key": bool(api_key),
+        "has_client_id": bool(client_id),
+        "has_client_secret": bool(client_secret),
+        "client_id_prefix": _strip_google_client_suffix(client_id)[:14],
+        "user_name": user_name,
+        "slots": slots,
+        "missing_slots": missing_slots,
+        "next_slot": next_slot,
+        "step_index": step_index,
+        "step_total": step_total,
+        "step_label": step_label,
+        "summary": summary,
+    }
+
+
+def parse_google_oauth_json(raw_text: str) -> dict[str, str]:
+    """Parse a Google Cloud OAuth client_secret_*.json payload."""
+    try:
+        obj = json.loads((raw_text or "").strip())
+    except ValueError as exc:
+        raise ValueError("Arquivo JSON Google OAuth invalido.") from exc
+    if not isinstance(obj, dict):
+        raise ValueError("JSON Google OAuth deve ser um objeto.")
+
+    inner = obj.get("installed") or obj.get("web") or obj
+    if not isinstance(inner, dict):
+        raise ValueError("Estrutura 'installed'/'web' ausente no JSON Google.")
+
+    cid = _strip_google_client_suffix(str(inner.get("client_id", "") or ""))
+    csec = "".join(str(inner.get("client_secret", "") or "").split())
+    akey = "".join(str(inner.get("api_key", "") or obj.get("api_key", "") or "").split())
+    if not cid or not csec:
+        raise ValueError("JSON Google sem 'client_id' ou 'client_secret'.")
+    return {"client_id": cid, "client_secret": csec, "api_key": akey}
+
+
+def validate_youtube_api_key(
+    api_key: str,
+    client_id: str = "",
+    client_secret: str = "",
+    timeout: float = 6.0,
+) -> dict[str, object]:
+    """Verify Google YouTube Data API v3 key live against i18nRegions endpoint."""
+    clean_key = "".join((api_key or "").split())
+    clean_id = _strip_google_client_suffix(client_id)
+    clean_sec = "".join((client_secret or "").split())
+    if len(clean_key) < 20:
+        return {"valid": False, "reason": "format_invalid", "message": "API Key parece curta ou incompleta."}
+    if client_id and not clean_id:
+        return {"valid": False, "reason": "client_id_invalid", "message": "Client ID invalido."}
+    if client_secret and not clean_sec:
+        return {"valid": False, "reason": "client_secret_invalid", "message": "Client Secret invalido."}
+
+    url = (
+        "https://www.googleapis.com/youtube/v3/i18nRegions?"
+        + urllib.parse.urlencode({"part": "snippet", "hl": "pt_BR", "key": clean_key})
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "AlpineBox/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status == 200:
+                return {"valid": True, "reason": "ok", "message": "YouTube Data API v3 ativa e valida."}
+            return {"valid": False, "reason": f"http_{resp.status}", "message": f"Resposta inesperada ({resp.status})."}
+    except urllib.error.HTTPError as exc:
+        reason = f"http_{exc.code}"
+        detail = ""
+        try:
+            err_body = json.loads(exc.read().decode("utf-8", errors="ignore"))
+            err_obj = err_body.get("error") or {}
+            errs = err_obj.get("errors") or []
+            if errs and isinstance(errs[0], dict):
+                reason = str(errs[0].get("reason") or reason)
+            detail = str(err_obj.get("message") or "")
+        except (ValueError, OSError):
+            pass
+        if reason == "accessNotConfigured":
+            msg = "YouTube Data API v3 nao esta ativada nesse projeto Google Cloud."
+        elif reason in ("keyInvalid", "badRequest"):
+            msg = "API Key rejeitada pelo Google (confira os caracteres)."
+        else:
+            msg = detail or f"Google retornou erro ({reason})."
+        return {"valid": False, "reason": reason, "message": msg}
+    except (urllib.error.URLError, OSError) as exc:
+        return {"valid": False, "reason": "network_error", "message": f"Falha de rede ao testar API Key: {exc}"}
+
+
 def detect_streaming_services(home_dir: Path) -> list[dict[str, object]]:
     """Inspect Kodi streaming add-ons read-only and report install & sign-in status."""
     home_dir = Path(home_dir)
@@ -679,6 +944,8 @@ def detect_streaming_services(home_dir: Path) -> list[dict[str, object]]:
     addon_data = home_dir / ".kodi" / "userdata" / "addon_data"
     sly_db = addon_data / "script.module.slyguy" / "settings.db"
     results: list[dict[str, object]] = []
+    yt_state = youtube_auth_state(home_dir)
+    nf_authkey = has_netflix_authkey(home_dir)
 
     for svc in STREAMING_SERVICES:
         sid = svc["id"]
@@ -687,28 +954,19 @@ def detect_streaming_services(home_dir: Path) -> list[dict[str, object]]:
         connected = False
         account_label = ""
         detail = ""
+        extra: dict[str, object] = {}
 
         if not installed:
             status = "not_installed"
+        elif sid == "youtube":
+            status = str(yt_state["status"])
+            connected = status == "connected"
+            account_label = str(yt_state["user_name"])
+            detail = str(yt_state["summary"])
+            extra["youtube_state"] = yt_state
         elif svc["auth_kind"] == "free":
             status = "free"
-            detail = "Gratuito sem login"
-        elif sid == "youtube":
-            am_path = addon_data / aid / "access_manager.json"
-            if am_path.is_file():
-                try:
-                    am = json.loads(am_path.read_text(encoding="utf-8", errors="ignore")).get("access_manager", {})
-                    cur_idx = str(am.get("current_user", 0))
-                    uobj = am.get("users", {}).get(cur_idx, {})
-                    if isinstance(uobj, dict) and (
-                        str(uobj.get("access_token", "")).strip()
-                        or str(uobj.get("refresh_token", "")).strip()
-                    ):
-                        connected = True
-                        account_label = str(uobj.get("name", "")).strip()
-                except (ValueError, OSError, AttributeError):
-                    pass
-            status = "connected" if connected else "disconnected"
+            detail = "Sem conta Google / API" if sid == "ytfree" else "Gratuito sem login"
         elif sid == "disney":
             kv = _read_slyguy_kv_ro(sly_db, aid)
             tok = _unquote_json_scalar(kv.get("userdata_access_token", ""))
@@ -755,6 +1013,9 @@ def detect_streaming_services(home_dir: Path) -> list[dict[str, object]]:
                         except sqlite3.Error:
                             pass
             status = "connected" if connected else "disconnected"
+            if not connected and nf_authkey:
+                detail = "NFAuthenticationKey.key pronta"
+            extra["authkey_present"] = nf_authkey
         elif sid == "prime":
             acc_path = addon_data / aid / "config" / "accounts.lst"
             if acc_path.is_file():
@@ -772,22 +1033,93 @@ def detect_streaming_services(home_dir: Path) -> list[dict[str, object]]:
         else:
             status = "disconnected"
 
-        results.append(
-            {
-                "id": sid,
-                "name": svc["name"],
-                "addon_id": aid,
-                "auth_kind": svc["auth_kind"],
-                "installed": installed,
-                "connected": connected,
-                "status": status,
-                "account_label": account_label,
-                "detail": detail,
-                "login_builtin": svc["login_builtin"],
-                "open_builtin": svc["open_builtin"],
-            }
-        )
+        item: dict[str, object] = {
+            "id": sid,
+            "name": svc["name"],
+            "addon_id": aid,
+            "auth_kind": svc["auth_kind"],
+            "category": svc.get("category", "streaming"),
+            "installed": installed,
+            "connected": connected,
+            "status": status,
+            "account_label": account_label,
+            "detail": detail,
+            "login_builtin": svc["login_builtin"],
+            "open_builtin": svc["open_builtin"],
+        }
+        item.update(extra)
+        results.append(item)
     return results
+
+
+def discover_existing_emails(home_dir: Path) -> list[dict[str, str]]:
+    """Read-only scan of e-mail addresses already authenticated in streaming add-ons."""
+    home_dir = Path(home_dir)
+    addon_data = home_dir / ".kodi" / "userdata" / "addon_data"
+    sly_db = addon_data / "script.module.slyguy" / "settings.db"
+    found: list[dict[str, str]] = []
+    seen_lower: set[str] = set()
+
+    def _add(source_id: str, source_name: str, candidate: str) -> None:
+        email = (candidate or "").strip()
+        if "@" not in email or email.lower() in seen_lower:
+            return
+        seen_lower.add(email.lower())
+        found.append({"source_id": source_id, "source_name": source_name, "email": email})
+
+    for sid, aid, name in (
+        ("disney", "slyguy.disney.plus", "Disney+"),
+        ("max", "slyguy.max", "HBO Max"),
+        ("paramount", "slyguy.paramount.plus", "Paramount+"),
+    ):
+        kv = _read_slyguy_kv_ro(sly_db, aid)
+        for key in ("userdata_username", "userdata_email"):
+            val = _unquote_json_scalar(kv.get(key, ""))
+            if val:
+                _add(sid, name, val)
+
+    amz_acc = addon_data / "plugin.video.amazon-test" / "config" / "accounts.lst"
+    if amz_acc.is_file():
+        try:
+            entries = json.loads(amz_acc.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(entries, list):
+                for entry in entries:
+                    if isinstance(entry, dict):
+                        _add("prime", "Prime Video", str(entry.get("email") or entry.get("name") or ""))
+        except (ValueError, OSError):
+            pass
+
+    return found
+
+
+def netflix_authkey_path(home_dir: Path) -> Path:
+    return Path(home_dir) / ".kodi" / "userdata" / "addon_data" / "plugin.video.netflix" / "NFAuthenticationKey.key"
+
+
+def has_netflix_authkey(home_dir: Path) -> bool:
+    p = netflix_authkey_path(home_dir)
+    try:
+        return p.is_file() and p.stat().st_size >= 16
+    except OSError:
+        return False
+
+
+def save_netflix_authkey(home_dir: Path, raw_bytes: bytes) -> Path:
+    """Validate and atomically store NFAuthenticationKey.key with 0600 permissions."""
+    home_dir = Path(home_dir)
+    if not isinstance(raw_bytes, (bytes, bytearray)) or len(raw_bytes) < 16 or len(raw_bytes) > 262144:
+        raise ValueError("NFAuthenticationKey.key invalido (tamanho deve ficar entre 16 bytes e 256 KB).")
+    target = netflix_authkey_path(home_dir)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.tmp.{os.getpid()}")
+    tmp.write_bytes(bytes(raw_bytes))
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    _chown_home_owner(tmp, home_dir)
+    os.replace(tmp, target)
+    return target
 
 
 def resolve_default_home() -> Path:
@@ -923,10 +1255,9 @@ def upsert_profile(home_dir: Path, payload: dict) -> dict:
     raw_id = str(payload.get("id", "")).strip()
     label = str(payload.get("label", "")).strip()
     email = str(payload.get("email", "")).strip()
-    if not email and not label:
-        raise ValueError("Informe ao menos o e-mail ou nome do perfil.")
-
     existing = next((p for p in profiles if p.get("id") == raw_id), None) if raw_id else None
+    if existing is None and not email and not label:
+        raise ValueError("Informe ao menos o e-mail ou nome do perfil.")
     if existing is None:
         used_ids = {str(p.get("id", "")) for p in profiles}
         pid = _slugify_profile_id(raw_id or label or email.split("@", 1)[0], used_ids)
@@ -1019,24 +1350,36 @@ def resolve_profile_credentials(
     return (str(prof.get("id", "")), email, pw)
 
 
-def apply_youtube_api_keys(home_dir: Path, profile_id: str = "") -> str:
-    """Apply saved YouTube Data API key/client credentials non-destructively."""
+def apply_youtube_api_keys(
+    home_dir: Path,
+    profile_id: str = "",
+    api_key: str = "",
+    client_id: str = "",
+    client_secret: str = "",
+) -> dict[str, str]:
+    """Apply YouTube Data API v3 keys non-destructively to settings.xml and api_keys.json."""
     home_dir = Path(home_dir)
-    vault = load_vault(home_dir)
-    profiles = vault["profiles"]
-    pid = (profile_id or "").strip() or str(vault.get("default_profile", ""))
-    prof = next((p for p in profiles if p.get("id") == pid), None)
-    if prof is None:
-        raise ValueError("Nenhum perfil salvo selecionado.")
+    a_key = "".join((api_key or "").split())
+    c_id = _strip_google_client_suffix(client_id)
+    c_sec = "".join((client_secret or "").split())
 
-    api_key = str(prof.get("youtube_api_key", "")).strip()
-    client_id = str(prof.get("youtube_client_id", "")).strip()
-    client_secret = str(prof.get("youtube_client_secret", "")).strip()
-    if not (api_key and client_id and client_secret):
-        raise ValueError("Informe API Key, Client ID e Client Secret do YouTube no perfil.")
+    if not (a_key and c_id and c_sec):
+        vault = load_vault(home_dir)
+        profiles = vault["profiles"]
+        pid = (profile_id or "").strip() or str(vault.get("default_profile", ""))
+        prof = next((p for p in profiles if p.get("id") == pid), None)
+        if prof is None:
+            raise ValueError("Nenhum perfil salvo selecionado.")
+        a_key = a_key or "".join(str(prof.get("youtube_api_key", "")).split())
+        c_id = c_id or _strip_google_client_suffix(str(prof.get("youtube_client_id", "")))
+        c_sec = c_sec or "".join(str(prof.get("youtube_client_secret", "")).split())
 
-    settings_path = home_dir / ".kodi" / "userdata" / "addon_data" / "plugin.video.youtube" / "settings.xml"
-    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    if not (a_key and c_id and c_sec):
+        raise ValueError("Informe API Key, Client ID e Client Secret do YouTube.")
+
+    yt_dir = home_dir / ".kodi" / "userdata" / "addon_data" / "plugin.video.youtube"
+    yt_dir.mkdir(parents=True, exist_ok=True)
+    settings_path = yt_dir / "settings.xml"
     if settings_path.is_file():
         try:
             root = ET.parse(settings_path).getroot()
@@ -1047,9 +1390,9 @@ def apply_youtube_api_keys(home_dir: Path, profile_id: str = "") -> str:
 
     by_id = {el.attrib.get("id", ""): el for el in root.findall("./setting")}
     for sid, val in (
-        ("youtube.api.key", api_key),
-        ("youtube.api.id", client_id),
-        ("youtube.api.secret", client_secret),
+        ("youtube.api.key", a_key),
+        ("youtube.api.id", c_id),
+        ("youtube.api.secret", c_sec),
     ):
         el = by_id.get(sid)
         if el is None:
@@ -1061,7 +1404,42 @@ def apply_youtube_api_keys(home_dir: Path, profile_id: str = "") -> str:
     tmp.write_text(ET.tostring(root, encoding="unicode") + "\n", encoding="utf-8", newline="\n")
     _chown_home_owner(tmp, home_dir)
     os.replace(tmp, settings_path)
-    return "applied"
+
+    # Also update api_keys.json preserving any existing developer entries
+    store_path = yt_dir / "api_keys.json"
+    store_data: dict = {"keys": {"user": {}, "developer": {}}}
+    if store_path.is_file():
+        try:
+            loaded = json.loads(store_path.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(loaded, dict):
+                store_data = loaded
+        except (ValueError, OSError):
+            pass
+    keys_obj = store_data.get("keys")
+    if not isinstance(keys_obj, dict):
+        keys_obj = {}
+    if not isinstance(keys_obj.get("developer"), dict):
+        keys_obj["developer"] = {}
+    keys_obj["user"] = {
+        "api_key": a_key,
+        "client_id": c_id,
+        "client_secret": c_sec,
+    }
+    store_data["keys"] = keys_obj
+    _atomic_write_json(store_path, store_data, 0o600, home_dir=home_dir)
+
+    qs = urllib.parse.urlencode(
+        {
+            "api_key": a_key,
+            "client_id": c_id,
+            "client_secret": c_sec,
+            "enable": "true",
+        }
+    )
+    return {
+        "status": "applied",
+        "kodi_update_builtin": f"RunPlugin(plugin://plugin.video.youtube/api/update/?{qs})",
+    }
 
 
 ACTIVE_QR_FILE = Path("/tmp/btv-active-qr.json")
@@ -1069,19 +1447,20 @@ KODI_ACTION_FILE = Path("/tmp/btv-kodi-action.json")
 AUTOFILL_FILE = Path("/tmp/btv-account-autofill.json")
 
 
-def write_active_qr(data: dict | None, path: Path = ACTIVE_QR_FILE) -> None:
+def write_active_qr(data: dict | None, path: Path | None = None) -> None:
+    target = Path(path) if path is not None else ACTIVE_QR_FILE
     payload = dict(data) if data else {"active": False}
     payload.setdefault("active", bool(data))
     payload["ts"] = time.time()
-    _atomic_write_json(Path(path), payload, 0o644)
+    _atomic_write_json(target, payload, 0o644)
 
 
-def read_active_qr(path: Path = ACTIVE_QR_FILE, max_age_sec: int = 300) -> dict | None:
-    path = Path(path)
-    if not path.is_file():
+def read_active_qr(path: Path | None = None, max_age_sec: int = 300) -> dict | None:
+    target = Path(path) if path is not None else ACTIVE_QR_FILE
+    if not target.is_file():
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8", errors="ignore"))
+        data = json.loads(target.read_text(encoding="utf-8", errors="ignore"))
     except (ValueError, OSError):
         return None
     if not isinstance(data, dict) or not data.get("active"):
@@ -1097,8 +1476,9 @@ def arm_autofill(
     profile_id: str,
     service_id: str,
     ttl_sec: int = 180,
-    path: Path = AUTOFILL_FILE,
+    path: Path | None = None,
 ) -> dict:
+    target = Path(path) if path is not None else AUTOFILL_FILE
     pid, email, password = resolve_profile_credentials(home_dir, profile_id=profile_id, service_id=service_id)
     now = time.time()
     payload = {
@@ -1111,18 +1491,19 @@ def arm_autofill(
         "created_ts": now,
         "expires_ts": now + max(15, int(ttl_sec)),
     }
-    _atomic_write_json(Path(path), payload, 0o600, home_dir=Path(home_dir))
+    _atomic_write_json(target, payload, 0o600, home_dir=Path(home_dir))
     return payload
 
 
 def queue_kodi_action(
     home_dir: Path,
     action: dict,
-    path: Path = KODI_ACTION_FILE,
+    path: Path | None = None,
 ) -> dict:
+    target = Path(path) if path is not None else KODI_ACTION_FILE
     payload = dict(action)
     payload["ts"] = time.time()
-    _atomic_write_json(Path(path), payload, 0o600, home_dir=Path(home_dir))
+    _atomic_write_json(target, payload, 0o600, home_dir=Path(home_dir))
     return payload
 
 
@@ -1159,6 +1540,293 @@ def send_kodi_keyboard_text(
         return False, str(data.get("error", "Kodi JSON-RPC error"))
     except (OSError, ValueError, urllib.error.URLError) as exc:
         return False, str(exc)
+
+
+# ---------------------------------------------------------------------------
+# Zero-API-key YouTube Free helpers (InnerTube WEB v1 + Invidious fallback)
+# ---------------------------------------------------------------------------
+
+_YT_ID_PATTERNS = (
+    re.compile(r"(?:v=|/shorts/|/live/|youtu\.be/)([A-Za-z0-9_-]{11})"),
+    re.compile(r"^([A-Za-z0-9_-]{11})$"),
+)
+
+_INNERTUBE_FEEDS = {
+    "music": "UC-9-kyTW8ZkZNDHQJ6FgpwQ",
+    "gaming": "UCOpNcN46UbXVtpKMrmU4Abg",
+    "news": "UCYfdidRxbB8Qhf0Nx7ioOYw",
+    "sports": "UCEgdi0XIXXZ-qJOFPf4JSKw",
+}
+
+
+def ytfree_extract_video_id(text: str) -> str:
+    """Extract an 11-char YouTube video ID from a URL or bare video ID."""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    for pat in _YT_ID_PATTERNS:
+        m = pat.search(raw)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _yt_runs_text(obj: object) -> str:
+    if isinstance(obj, str):
+        return obj.strip()
+    if not isinstance(obj, dict):
+        return ""
+    if "simpleText" in obj and isinstance(obj["simpleText"], str):
+        return obj["simpleText"].strip()
+    runs = obj.get("runs")
+    if isinstance(runs, list):
+        return "".join(str(r.get("text", "")) for r in runs if isinstance(r, dict)).strip()
+    return ""
+
+
+def _ytfree_parse_renderers(obj: object, max_results: int = 30) -> list[dict[str, str]]:
+    """Recursively extract normalized video items from InnerTube search/browse JSON."""
+    items: list[dict[str, str]] = []
+    seen: set[str] = set()
+    stack: list[object] = [obj]
+    while stack and len(items) < max_results:
+        cur = stack.pop()
+        if isinstance(cur, list):
+            for el in reversed(cur):
+                stack.append(el)
+            continue
+        if not isinstance(cur, dict):
+            continue
+        for key in ("videoRenderer", "compactVideoRenderer", "gridVideoRenderer"):
+            r = cur.get(key)
+            if isinstance(r, dict):
+                vid = str(r.get("videoId", "") or "").strip()
+                if vid and len(vid) == 11 and vid not in seen:
+                    title = _yt_runs_text(r.get("title")) or vid
+                    channel = (
+                        _yt_runs_text(r.get("ownerText"))
+                        or _yt_runs_text(r.get("shortBylineText"))
+                        or _yt_runs_text(r.get("longBylineText"))
+                    )
+                    duration = _yt_runs_text(r.get("lengthText"))
+                    views = _yt_runs_text(r.get("shortViewCountText")) or _yt_runs_text(r.get("viewCountText"))
+                    seen.add(vid)
+                    items.append(
+                        {
+                            "video_id": vid,
+                            "title": title,
+                            "channel": channel,
+                            "duration": duration,
+                            "views": views,
+                            "thumb": f"https://i.ytimg.com/vi/{vid}/hq720.jpg",
+                        }
+                    )
+        for v in reversed(list(cur.values())):
+            if isinstance(v, (dict, list)):
+                stack.append(v)
+    return items
+
+
+def _innertube_post(endpoint: str, body: dict, timeout: float = 8.0) -> dict:
+    payload = {
+        "context": {
+            "client": {
+                "clientName": "WEB",
+                "clientVersion": "2.20250501.00.00",
+                "hl": "pt",
+                "gl": "BR",
+            }
+        },
+        **body,
+    }
+    req = urllib.request.Request(
+        f"https://www.youtube.com/youtubei/v1/{endpoint}?prettyPrint=false",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="ignore"))
+
+
+def _invidious_api_hosts(timeout: float = 3.0) -> list[str]:
+    try:
+        req = urllib.request.Request(
+            "https://api.invidious.io/instances.json?sort_by=health",
+            headers={"User-Agent": "AlpineBox/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        hosts: list[str] = []
+        for entry in data:
+            if (
+                isinstance(entry, list)
+                and len(entry) > 1
+                and isinstance(entry[1], dict)
+                and entry[1].get("type") == "https"
+                and entry[1].get("api")
+                and entry[1].get("uri")
+            ):
+                hosts.append(str(entry[1]["uri"]).rstrip("/"))
+        return hosts[:4]
+    except (OSError, ValueError, urllib.error.URLError):
+        return []
+
+
+def _format_duration_sec(sec: object) -> str:
+    try:
+        total = int(sec or 0)
+    except (TypeError, ValueError):
+        return ""
+    if total <= 0:
+        return ""
+    hrs, rem = divmod(total, 3600)
+    mins, secs = divmod(rem, 60)
+    return f"{hrs}:{mins:02d}:{secs:02d}" if hrs else f"{mins}:{secs:02d}"
+
+
+def _invidious_fetch_list(path_and_query: str, max_results: int = 30, timeout: float = 3.5) -> list[dict[str, str]]:
+    for base in _invidious_api_hosts(timeout=min(3.0, timeout)):
+        try:
+            req = urllib.request.Request(f"{base}{path_and_query}", headers={"User-Agent": "AlpineBox/1.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                rows = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            if not isinstance(rows, list):
+                continue
+            out: list[dict[str, str]] = []
+            seen: set[str] = set()
+            for r in rows:
+                if not isinstance(r, dict):
+                    continue
+                vid = str(r.get("videoId", "") or "").strip()
+                if not vid or len(vid) != 11 or vid in seen:
+                    continue
+                seen.add(vid)
+                out.append(
+                    {
+                        "video_id": vid,
+                        "title": str(r.get("title") or vid),
+                        "channel": str(r.get("author") or ""),
+                        "duration": _format_duration_sec(r.get("lengthSeconds")),
+                        "views": str(r.get("viewCountText") or ""),
+                        "thumb": f"https://i.ytimg.com/vi/{vid}/hq720.jpg",
+                    }
+                )
+                if len(out) >= max_results:
+                    break
+            if out:
+                return out
+        except (OSError, ValueError, urllib.error.URLError):
+            continue
+    return []
+
+
+def ytfree_search(query: str, max_results: int = 30, timeout: float = 8.0) -> list[dict[str, str]]:
+    """Search public YouTube videos without any API key via InnerTube with Invidious fallback."""
+    clean_q = (query or "").strip()
+    if not clean_q:
+        return []
+    try:
+        raw = _innertube_post("search", {"query": clean_q}, timeout=timeout)
+        items = _ytfree_parse_renderers(raw, max_results=max_results)
+        if items:
+            return items
+    except (OSError, ValueError, urllib.error.URLError):
+        pass
+    qs = urllib.parse.urlencode({"q": clean_q, "type": "video", "region": "BR"})
+    return _invidious_fetch_list(f"/api/v1/search?{qs}", max_results=max_results, timeout=timeout)
+
+
+def ytfree_browse_feed(feed_id: str, max_results: int = 30, timeout: float = 8.0) -> list[dict[str, str]]:
+    """Fetch public YouTube topic feeds (music, gaming, news, sports, trending) without API key."""
+    fid = (feed_id or "").strip().lower()
+    if fid in _INNERTUBE_FEEDS:
+        try:
+            raw = _innertube_post("browse", {"browseId": _INNERTUBE_FEEDS[fid]}, timeout=timeout)
+            items = _ytfree_parse_renderers(raw, max_results=max_results)
+            if items:
+                return items
+        except (OSError, ValueError, urllib.error.URLError):
+            return []
+        return []
+
+    if fid == "trending":
+        inv = _invidious_fetch_list("/api/v1/trending?region=BR", max_results=max_results, timeout=min(3.5, timeout))
+        if inv:
+            return inv
+        merged: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for src in (
+            ytfree_browse_feed("music", max_results=12, timeout=timeout),
+            ytfree_browse_feed("news", max_results=12, timeout=timeout),
+            ytfree_search("brasil destaques hoje", max_results=12, timeout=timeout),
+        ):
+            for it in src:
+                vid = it["video_id"]
+                if vid not in seen:
+                    seen.add(vid)
+                    merged.append(it)
+                    if len(merged) >= max_results:
+                        return merged
+        return merged
+
+    return ytfree_search(fid, max_results=max_results, timeout=timeout) if fid else []
+
+
+def _ytfree_state_path(home_dir: Path) -> Path:
+    return Path(home_dir) / ".config" / "btv" / "ytfree.json"
+
+
+def ytfree_load_state(home_dir: Path) -> dict[str, list]:
+    p = _ytfree_state_path(home_dir)
+    if p.is_file():
+        try:
+            data = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(data, dict):
+                return {
+                    "history": list(data.get("history") or [])[:25],
+                    "favorites": list(data.get("favorites") or [])[:100],
+                }
+        except (ValueError, OSError):
+            pass
+    return {"history": [], "favorites": []}
+
+
+def ytfree_record_search(home_dir: Path, query: str) -> dict[str, list]:
+    q = (query or "").strip()
+    st = ytfree_load_state(home_dir)
+    if not q:
+        return st
+    hist = [h for h in st["history"] if str(h).lower() != q.lower()]
+    hist.insert(0, q)
+    st["history"] = hist[:20]
+    _atomic_write_json(_ytfree_state_path(home_dir), st, 0o644, home_dir=Path(home_dir))
+    return st
+
+
+def ytfree_toggle_favorite(home_dir: Path, item: dict[str, str]) -> tuple[bool, dict[str, list]]:
+    vid = str(item.get("video_id", "") or "").strip()
+    if not vid:
+        raise ValueError("video_id ausente.")
+    st = ytfree_load_state(home_dir)
+    favs = [f for f in st["favorites"] if isinstance(f, dict) and f.get("video_id") != vid]
+    added = len(favs) == len(st["favorites"])
+    if added:
+        favs.insert(
+            0,
+            {
+                "video_id": vid,
+                "title": str(item.get("title") or vid),
+                "channel": str(item.get("channel") or ""),
+                "duration": str(item.get("duration") or ""),
+                "thumb": f"https://i.ytimg.com/vi/{vid}/hq720.jpg",
+            },
+        )
+    st["favorites"] = favs[:100]
+    _atomic_write_json(_ytfree_state_path(home_dir), st, 0o644, home_dir=Path(home_dir))
+    return added, st
 
 
 def detect_lan_ip() -> str:
@@ -1215,6 +1883,9 @@ def main(argv: list[str] | None = None) -> int:
             "hub_url": f"http://{detect_lan_ip()}:8080/accounts",
             "active_qr": read_active_qr(),
             "services": detect_streaming_services(home_dir),
+            "youtube_state": youtube_auth_state(home_dir),
+            "discovered_accounts": discover_existing_emails(home_dir),
+            "netflix_authkey_present": has_netflix_authkey(home_dir),
             "vault": public_vault_view(vault),
         }
         print(json.dumps(out, indent=2, ensure_ascii=False))

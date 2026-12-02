@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import io
 import json
 from pathlib import Path
 import sqlite3
+import stat
 import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import urllib.error
 import xml.etree.ElementTree as ET
 import zlib
 
@@ -441,8 +445,10 @@ class TestBtvAccountHub(unittest.TestCase):
             )
 
             detected = {item["id"]: item for item in self.mod.detect_streaming_services(home)}
-            self.assertEqual(detected["youtube"]["status"], "connected")
+            self.assertEqual(detected["youtube"]["status"], "partial")
+            self.assertFalse(detected["youtube"]["connected"])
             self.assertEqual(detected["youtube"]["account_label"], "Sala YouTube")
+            self.assertEqual(detected["ytfree"]["status"], "not_installed")
             self.assertEqual(detected["disney"]["status"], "connected")
             self.assertEqual(detected["disney"]["account_label"], "Daniel")
             self.assertEqual(detected["netflix"]["status"], "connected")
@@ -466,6 +472,10 @@ class TestBtvAccountHub(unittest.TestCase):
                 '<settings version="2">\n'
                 '  <setting id="kodion.thumbnail.size" default="false">5</setting>\n'
                 '</settings>\n',
+                encoding="utf-8",
+            )
+            (yt_dir / "api_keys.json").write_text(
+                json.dumps({"keys": {"developer": {"script.test": {"origin": "script.test"}}, "user": {}}}),
                 encoding="utf-8",
             )
 
@@ -512,17 +522,260 @@ class TestBtvAccountHub(unittest.TestCase):
                 ("sala", "sala@example.com", "secret-default"),
             )
 
-            # Non-destructive YouTube API key application
-            self.assertEqual(self.mod.apply_youtube_api_keys(home, "sala"), "applied")
+            # Non-destructive YouTube API key application to settings.xml + api_keys.json
+            apply_res = self.mod.apply_youtube_api_keys(home, "sala")
+            self.assertEqual(apply_res["status"], "applied")
+            self.assertIn("plugin://plugin.video.youtube/api/update/", apply_res["kodi_update_builtin"])
+
             yt_root = ET.parse(yt_settings).getroot()
             by_id = {el.attrib["id"]: el.text for el in yt_root.findall("./setting")}
             self.assertEqual(by_id["kodion.thumbnail.size"], "5")
             self.assertEqual(by_id["youtube.api.key"], "AIzaKey")
-            self.assertEqual(by_id["youtube.api.id"], "cid-123.apps.googleusercontent.com")
+            self.assertEqual(by_id["youtube.api.id"], "cid-123")
             self.assertEqual(by_id["youtube.api.secret"], "GOCSPX-secret")
+
+            store = json.loads((yt_dir / "api_keys.json").read_text(encoding="utf-8"))
+            self.assertEqual(store["keys"]["developer"], {"script.test": {"origin": "script.test"}})
+            self.assertEqual(
+                store["keys"]["user"],
+                {"api_key": "AIzaKey", "client_id": "cid-123", "client_secret": "GOCSPX-secret"},
+            )
 
             self.mod.delete_profile(home, "quarto")
             self.assertEqual(self.mod.load_vault(home)["default_profile"], "sala")
+
+    def test_youtube_auth_state_four_states_and_oauth_steps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            yt_dir = home / ".kodi" / "userdata" / "addon_data" / "plugin.video.youtube"
+            yt_dir.mkdir(parents=True, exist_ok=True)
+
+            # 1. Nothing configured -> api_missing
+            st0 = self.mod.youtube_auth_state(home)
+            self.assertEqual(st0["status"], "api_missing")
+            self.assertFalse(st0["api_v3_ready"])
+            self.assertEqual(st0["step_label"], "Passo 1/2: YouTube on TV")
+
+            # 2. tv + vr present in access_manager.json, no API v3 -> partial
+            (yt_dir / "access_manager.json").write_text(
+                json.dumps(
+                    {
+                        "access_manager": {
+                            "current_user": 0,
+                            "users": {
+                                "0": {
+                                    "name": "Default",
+                                    "access_token": "tok_tv||tok_vr|",
+                                    "refresh_token": "ref_tv||ref_vr|",
+                                }
+                            },
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            st1 = self.mod.youtube_auth_state(home)
+            self.assertEqual(st1["status"], "partial")
+            self.assertEqual(st1["slots"], {"tv": True, "user": False, "vr": True})
+            self.assertEqual(st1["missing_slots"], [])
+
+            # 3. Configure API v3 keys while tv+vr already ok -> still partial needing only 1 user step
+            self.mod.apply_youtube_api_keys(
+                home,
+                api_key="AIzaSy" + "X" * 24,
+                client_id="999-abc.apps.googleusercontent.com",
+                client_secret="GOCSPX-abc",
+            )
+            st2 = self.mod.youtube_auth_state(home)
+            self.assertEqual(st2["status"], "partial")
+            self.assertTrue(st2["api_v3_ready"])
+            self.assertTrue(st2["keys_synced"])
+            self.assertEqual(st2["next_slot"], "user")
+            self.assertEqual(st2["step_total"], 1)
+            self.assertEqual(st2["step_label"], "Passo 1/1: Sua API Google (YouTube)")
+
+            # 4. All 3 OAuth slots present + API v3 -> connected
+            (yt_dir / "access_manager.json").write_text(
+                json.dumps(
+                    {
+                        "access_manager": {
+                            "current_user": 0,
+                            "users": {
+                                "0": {
+                                    "name": "Daniel",
+                                    "access_token": "tok_tv|tok_user|tok_vr|",
+                                    "refresh_token": "ref_tv|ref_user|ref_vr|",
+                                }
+                            },
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            st3 = self.mod.youtube_auth_state(home)
+            self.assertEqual(st3["status"], "connected")
+            self.assertEqual(st3["slots"], {"tv": True, "user": True, "vr": True})
+            self.assertEqual(st3["step_label"], "")
+
+            # 5. API v3 configured cleanly without tokens -> ready_for_oauth
+            (yt_dir / "access_manager.json").unlink()
+            st4 = self.mod.youtube_auth_state(home)
+            self.assertEqual(st4["status"], "ready_for_oauth")
+            self.assertEqual(st4["step_total"], 3)
+            self.assertEqual(st4["step_label"], "Passo 1/3: YouTube on TV")
+
+    def test_parse_google_oauth_json_and_validate_api_key(self):
+        installed_raw = json.dumps(
+            {
+                "installed": {
+                    "client_id": "12345-xyz.apps.googleusercontent.com",
+                    "client_secret": "GOCSPX-secret-val",
+                }
+            }
+        )
+        p1 = self.mod.parse_google_oauth_json(installed_raw)
+        self.assertEqual(p1, {"client_id": "12345-xyz", "client_secret": "GOCSPX-secret-val", "api_key": ""})
+
+        web_raw = json.dumps({"web": {"client_id": "67890-web", "client_secret": "sec-2", "api_key": "AIza-123"}})
+        self.assertEqual(
+            self.mod.parse_google_oauth_json(web_raw),
+            {"client_id": "67890-web", "client_secret": "sec-2", "api_key": "AIza-123"},
+        )
+
+        with self.assertRaises(ValueError):
+            self.mod.parse_google_oauth_json("{}")
+
+        # Format guard without HTTP call
+        short = self.mod.validate_youtube_api_key("short")
+        self.assertFalse(short["valid"])
+        self.assertEqual(short["reason"], "format_invalid")
+
+        # HTTP 200 valid response
+        class _Resp:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        with mock.patch("urllib.request.urlopen", return_value=_Resp()):
+            ok_res = self.mod.validate_youtube_api_key("AIzaSyValidKey123456789012345")
+            self.assertTrue(ok_res["valid"])
+            self.assertEqual(ok_res["reason"], "ok")
+
+        # HTTPError accessNotConfigured
+        err_payload = json.dumps({"error": {"message": "disabled", "errors": [{"reason": "accessNotConfigured"}]}}).encode("utf-8")
+        http_err = urllib.error.HTTPError("https://www.googleapis.com/", 403, "Forbidden", {}, io.BytesIO(err_payload))
+        try:
+            with mock.patch("urllib.request.urlopen", side_effect=http_err):
+                bad_res = self.mod.validate_youtube_api_key("AIzaSyDisabled123456789012345")
+                self.assertFalse(bad_res["valid"])
+                self.assertEqual(bad_res["reason"], "accessNotConfigured")
+        finally:
+            http_err.close()
+
+    def test_extract_device_login_key_requirement_and_oauth_hint(self):
+        gate = self.mod.extract_device_login(
+            "YouTube: accessNotConfigured",
+            "The YouTube add-on now requires that you use your own API keys.[CR]https://ytaddon.page.link/keys",
+            hub_url="http://192.168.100.5:8080/accounts",
+        )
+        self.assertIsNotNone(gate)
+        self.assertEqual(gate["kind"], "api_key_required")
+        self.assertEqual(gate["code"], "API v3")
+        self.assertEqual(gate["qr_url"], "http://192.168.100.5:8080/accounts#google")
+
+        yt_oauth = self.mod.extract_device_login(
+            "Sign In",
+            "Go to google.com/device code: ABCD-EFGH",
+            yt_state={"step_label": "Passo 1/1: Sua API Google (YouTube)"},
+        )
+        self.assertIsNotNone(yt_oauth)
+        self.assertEqual(yt_oauth["kind"], "youtube_oauth")
+        self.assertEqual(yt_oauth["hint"], "Passo 1/1: Sua API Google (YouTube)")
+
+    def test_discover_existing_emails_and_netflix_authkey(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            addon_data = home / ".kodi" / "userdata" / "addon_data"
+            sly_db = addon_data / "script.module.slyguy" / "settings.db"
+            sly_db.parent.mkdir(parents=True, exist_ok=True)
+            con = sqlite3.connect(str(sly_db))
+            con.execute("CREATE TABLE settings (addon_id TEXT, key TEXT, value TEXT, PRIMARY KEY (addon_id, key))")
+            con.execute("INSERT INTO settings VALUES ('slyguy.disney.plus', 'userdata_username', '\"user@example.com\"')")
+            con.execute("INSERT INTO settings VALUES ('slyguy.max', 'userdata_username', '\"USER@example.com\"')")
+            con.commit()
+            con.close()
+            mtime_before = sly_db.stat().st_mtime_ns
+
+            amz_cfg = addon_data / "plugin.video.amazon-test" / "config"
+            amz_cfg.mkdir(parents=True, exist_ok=True)
+            (amz_cfg / "accounts.lst").write_text(
+                json.dumps([{"email": "prime@example.com"}]),
+                encoding="utf-8",
+            )
+
+            found = self.mod.discover_existing_emails(home)
+            self.assertEqual([f["email"] for f in found], ["user@example.com", "prime@example.com"])
+            self.assertEqual(sly_db.stat().st_mtime_ns, mtime_before)
+
+            with self.assertRaises(ValueError):
+                self.mod.save_netflix_authkey(home, b"short")
+
+            self.assertFalse(self.mod.has_netflix_authkey(home))
+            saved_p = self.mod.save_netflix_authkey(home, b"NF_AUTH_KEY_PAYLOAD_0123456789")
+            self.assertTrue(self.mod.has_netflix_authkey(home))
+            self.assertEqual(saved_p.read_bytes(), b"NF_AUTH_KEY_PAYLOAD_0123456789")
+            if sys.platform != "win32":
+                self.assertEqual(stat.S_IMODE(saved_p.stat().st_mode), 0o600)
+
+    def test_ytfree_video_id_parser_renderers_and_state(self):
+        self.assertEqual(self.mod.ytfree_extract_video_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5"), "dQw4w9WgXcQ")
+        self.assertEqual(self.mod.ytfree_extract_video_id("https://youtu.be/rFZHOHl-L8A"), "rFZHOHl-L8A")
+        self.assertEqual(self.mod.ytfree_extract_video_id("https://youtube.com/shorts/n61ULEU7CO0"), "n61ULEU7CO0")
+        self.assertEqual(self.mod.ytfree_extract_video_id("zW5wpJY1rgQ"), "zW5wpJY1rgQ")
+        self.assertEqual(self.mod.ytfree_extract_video_id("busca normal sem id"), "")
+
+        sample_json = {
+            "contents": [
+                {
+                    "videoRenderer": {
+                        "videoId": "rFZHOHl-L8A",
+                        "title": {"runs": [{"text": "Video Um"}]},
+                        "ownerText": {"runs": [{"text": "Canal A"}]},
+                        "lengthText": {"simpleText": "10:15"},
+                        "shortViewCountText": {"simpleText": "1,2 mi"},
+                    }
+                },
+                {
+                    "compactVideoRenderer": {
+                        "videoId": "n61ULEU7CO0",
+                        "title": {"simpleText": "Video Dois"},
+                        "shortBylineText": {"runs": [{"text": "Canal B"}]},
+                        "lengthText": {"simpleText": "3:05"},
+                    }
+                },
+            ]
+        }
+        items = self.mod._ytfree_parse_renderers(sample_json)
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0]["title"], "Video Um")
+        self.assertEqual(items[0]["thumb"], "https://i.ytimg.com/vi/rFZHOHl-L8A/hq720.jpg")
+        self.assertEqual(items[1]["channel"], "Canal B")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self.mod.ytfree_record_search(home, "rock anos 80")
+            self.mod.ytfree_record_search(home, "natureza 4k")
+            st = self.mod.ytfree_load_state(home)
+            self.assertEqual(st["history"], ["natureza 4k", "rock anos 80"])
+
+            added, st_fav = self.mod.ytfree_toggle_favorite(home, items[0])
+            self.assertTrue(added)
+            self.assertEqual(len(st_fav["favorites"]), 1)
+            added2, st_fav2 = self.mod.ytfree_toggle_favorite(home, items[0])
+            self.assertFalse(added2)
+            self.assertEqual(st_fav2["favorites"], [])
 
 
 if __name__ == "__main__":

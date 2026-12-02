@@ -1,3 +1,4 @@
+import base64
 import http.client
 import importlib.machinery
 import importlib.util
@@ -304,7 +305,14 @@ class TestBtvWebHub(unittest.TestCase):
             conn.close()
             self.assertEqual(resp.status, 200, f"{method} {path} returned {resp.status}")
             if path == "/accounts" and method == "GET":
-                for kw in (b"Contas de Streaming", b"Cofre Local de Contas", b"Teclado Remoto na TV"):
+                for kw in (
+                    b"Contas de Streaming",
+                    b"Cofre Local de Contas",
+                    b"Teclado Remoto na TV",
+                    b"Trilha 1",
+                    b"Trilha 2",
+                    b"Trilha 3",
+                ):
                     self.assertIn(kw, body)
                 self.assertIn(btv_web_hub.CSRF_TOKEN.encode("utf-8"), body)
                 scripts = re.findall(r"<script>(.*?)</script>", body.decode("utf-8"), re.S)
@@ -313,7 +321,15 @@ class TestBtvWebHub(unittest.TestCase):
                     _assert_js_syntax_sane(self, script)
             elif path == "/api/accounts" and method == "GET":
                 data = json.loads(body.decode("utf-8"))
-                for key in ("active_qr", "services", "vault", "hub_url"):
+                for key in (
+                    "active_qr",
+                    "services",
+                    "youtube_state",
+                    "discovered_accounts",
+                    "netflix_authkey_present",
+                    "vault",
+                    "hub_url",
+                ):
                     self.assertIn(key, data)
             elif path.startswith("/api/qr.png?") and method == "GET":
                 self.assertIn("image/png", ctype)
@@ -340,8 +356,13 @@ class TestBtvWebHub(unittest.TestCase):
         self.assertEqual(resp_csrf.status, 403)
 
         with tempfile.TemporaryDirectory() as tmp:
+            hub_mod = btv_web_hub._get_account_hub()
             with mock.patch.object(btv_web_hub, "BTV_ACCOUNTS_HOME", tmp), mock.patch.dict(
                 os.environ, {"BTV_ACCOUNTS_HOME": tmp}, clear=False
+            ), mock.patch.object(hub_mod, "KODI_ACTION_FILE", Path(tmp) / "kodi_action.json"), mock.patch.object(
+                hub_mod, "ACTIVE_QR_FILE", Path(tmp) / "active_qr.json"
+            ), mock.patch.object(
+                hub_mod, "AUTOFILL_FILE", Path(tmp) / "autofill.json"
             ):
                 def _post_acc(payload):
                     c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
@@ -370,6 +391,48 @@ class TestBtvWebHub(unittest.TestCase):
                 self.assertEqual(res1["vault"]["default_profile"], "casa")
                 self.assertEqual(res1["vault"]["profiles"][0]["email"], "casa@example.com")
 
+                # Parse Google OAuth JSON & apply YouTube API keys
+                st_gj, res_gj = _post_acc(
+                    {
+                        "action": "parse_google_json",
+                        "json_text": json.dumps({"installed": {"client_id": "g-cid.apps.googleusercontent.com", "client_secret": "g-sec"}}),
+                    }
+                )
+                self.assertEqual(st_gj, 200)
+                self.assertEqual(res_gj["parsed_google"]["client_id"], "g-cid")
+
+                st_yt, res_yt = _post_acc(
+                    {
+                        "action": "apply_youtube_api",
+                        "id": "casa",
+                        "api_key": "AIzaHubTestKey123456789012",
+                        "client_id": "g-cid.apps.googleusercontent.com",
+                        "client_secret": "g-sec",
+                        "start_oauth": True,
+                    }
+                )
+                self.assertEqual(st_yt, 200, res_yt)
+                self.assertTrue(res_yt["youtube_state"]["api_v3_ready"])
+                self.assertTrue(res_yt["youtube_state"]["keys_synced"])
+                queued_act = json.loads((Path(tmp) / "kodi_action.json").read_text(encoding="utf-8"))
+                self.assertEqual(queued_act["action"], "apply_youtube_api")
+                self.assertEqual(len(queued_act["builtins"]), 2)
+
+                # Upload Netflix NFAuthenticationKey.key & YouTube Livre action
+                raw_nf = base64.b64encode(b"NETFLIX_AUTH_KEY_TEST_BYTES").decode("ascii")
+                st_nf, res_nf = _post_acc({"action": "upload_netflix_authkey", "content_b64": raw_nf})
+                self.assertEqual(st_nf, 200)
+                self.assertTrue(res_nf["netflix_authkey_present"])
+
+                st_fr, res_fr = _post_acc({"action": "play_youtube_free", "query_or_url": "https://youtu.be/dQw4w9WgXcQ"})
+                self.assertEqual(st_fr, 200)
+                queued_play = json.loads((Path(tmp) / "kodi_action.json").read_text(encoding="utf-8"))
+                self.assertIn("dQw4w9WgXcQ", queued_play["builtin"])
+
+                st_imp, res_imp = _post_acc({"action": "import_discovered_email", "email": "disney@example.com"})
+                self.assertEqual(st_imp, 200)
+                self.assertIn("disney@example.com", [p["email"] for p in res_imp["vault"]["profiles"]])
+
                 st2, res2 = _post_acc({"action": "save_profile", "label": "Quarto", "email": "quarto@example.com"})
                 self.assertEqual(st2, 200)
                 st3, res3 = _post_acc({"action": "set_default", "id": "quarto"})
@@ -378,7 +441,7 @@ class TestBtvWebHub(unittest.TestCase):
 
                 st4, res4 = _post_acc({"action": "delete_profile", "id": "casa"})
                 self.assertEqual(st4, 200)
-                self.assertEqual([p["id"] for p in res4["vault"]["profiles"]], ["quarto"])
+                self.assertNotIn("casa", [p["id"] for p in res4["vault"]["profiles"]])
 
 
 if __name__ == "__main__":

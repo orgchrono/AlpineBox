@@ -13,8 +13,9 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
-ALPINEBOX_SKIN_REV = "8"
-ALPINEBOX_ACCOUNTS_ADDON_REV = "1"
+ALPINEBOX_SKIN_REV = "9"
+ALPINEBOX_ACCOUNTS_ADDON_REV = "2"
+ALPINEBOX_YTFREE_ADDON_REV = "1"
 RUNTIME_ENV_DEFAULT_PATH = Path("/etc/btv/runtime.env")
 
 
@@ -287,6 +288,28 @@ ALPINEBOX_SKIN_STRINGS: tuple[tuple[int, str, str, str], ...] = (
     (32087, "Connect HBO Max", "Conectar HBO Max", "Conectar HBO Max"),
     (32088, "Connect Paramount+", "Conectar Paramount+", "Conectar Paramount+"),
     (32089, "Add Saved Account (TV)", "Salvar Conta (TV)", "Guardar Cuenta (TV)"),
+    (32090, "YouTube Free (No API)", "YouTube Livre (Sem API)", "YouTube Libre (Sin API)"),
+    (
+        32091,
+        "Search & watch without Google key",
+        "Buscar e assistir sem chave Google",
+        "Buscar y ver sin clave Google",
+    ),
+    (32092, "YouTube (Google Account)", "YouTube (Conta Google)", "YouTube (Cuenta Google)"),
+    (32093, "Setup / Connect YouTube", "Configurar / Entrar YouTube", "Configurar / Conectar YouTube"),
+    (32094, "Google API wizard & QR login", "Assistente API Google + QR", "Asistente API Google + QR"),
+    (
+        32095,
+        "Google API setup & free topics",
+        "Configurar API Google e acesso livre",
+        "Configurar API Google y acceso libre",
+    ),
+    (
+        32096,
+        "Browse channels & all add-ons",
+        "Ver canais e todos os add-ons",
+        "Ver canales y todos los add-ons",
+    ),
 )
 
 INPUTSTREAM_ADAPTIVE_SETTINGS_XML = """<settings version="2">
@@ -1939,16 +1962,22 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t</focusedlayout>
 \t\t\t\t\t\t<content>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>$LOCALIZE[32062]</label>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32090]</label>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.alpinebox.ytfree/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.youtube/resources/media/icon.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32091]</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32092]</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.youtube/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.youtube/resources/media/icon.png</thumb>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32063]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>$LOCALIZE[32064]</label>
-\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.youtube/kodion/search/input/&quot;,return)</onclick>
-\t\t\t\t\t\t\t\t<thumb>icons/search.png</thumb>
-\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32065]</property>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32093]</label>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,connect,youtube)</onclick>
+\t\t\t\t\t\t\t\t<thumb>icons/settings.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32094]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32013]</label>
@@ -3066,20 +3095,20 @@ ALPINEBOX_DIALOG_QR_PANEL_XML = """\t\t<control type="group" id="9950">
 \t\t\t<centertop>50%</centertop>
 \t\t\t<centerleft>50%</centerleft>
 \t\t\t<width>340</width>
-\t\t\t<height>380</height>
+\t\t\t<height>412</height>
 \t\t\t<animation effect="slide" end="465,0" time="0" condition="true">Conditional</animation>
 \t\t\t<control type="image">
 \t\t\t\t<left>0</left>
 \t\t\t\t<top>0</top>
 \t\t\t\t<width>340</width>
-\t\t\t\t<height>380</height>
+\t\t\t\t<height>412</height>
 \t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
 \t\t\t</control>
 \t\t\t<control type="image">
 \t\t\t\t<left>2</left>
 \t\t\t\t<top>2</top>
 \t\t\t\t<width>336</width>
-\t\t\t\t<height>376</height>
+\t\t\t\t<height>408</height>
 \t\t\t\t<texture colordiffuse="hero_glass">colors/black.png</texture>
 \t\t\t</control>
 \t\t\t<control type="image">
@@ -3128,11 +3157,21 @@ ALPINEBOX_DIALOG_QR_PANEL_XML = """\t\t<control type="group" id="9950">
 \t\t\t\t<left>16</left>
 \t\t\t\t<top>338</top>
 \t\t\t\t<width>308</width>
-\t\t\t\t<height>28</height>
+\t\t\t\t<height>26</height>
 \t\t\t\t<font>font10</font>
 \t\t\t\t<textcolor>grey</textcolor>
 \t\t\t\t<align>center</align>
 \t\t\t\t<label>$INFO[Window(Home).Property(AlpineQR.Url)]</label>
+\t\t\t</control>
+\t\t\t<control type="label">
+\t\t\t\t<left>14</left>
+\t\t\t\t<top>366</top>
+\t\t\t\t<width>312</width>
+\t\t\t\t<height>32</height>
+\t\t\t\t<font>font10</font>
+\t\t\t\t<textcolor>button_focus</textcolor>
+\t\t\t\t<align>center</align>
+\t\t\t\t<label>$INFO[Window(Home).Property(AlpineQR.Hint)]</label>
 \t\t\t</control>
 \t\t</control>"""
 
@@ -3416,7 +3455,14 @@ def _set_home_prop(win, key, val):
 
 
 def _clear_qr_props(win):
-    for key in ("AlpineQR.Image", "AlpineQR.Url", "AlpineQR.Code", "AlpineQR.Heading"):
+    for key in (
+        "AlpineQR.Image",
+        "AlpineQR.Url",
+        "AlpineQR.Code",
+        "AlpineQR.Heading",
+        "AlpineQR.Hint",
+        "AlpineQR.Kind",
+    ):
         win.clearProperty(key)
 
 
@@ -3426,6 +3472,7 @@ def main():
         xbmc.log("[service.alpinebox.accounts] btv-account-hub not found", xbmc.LOGWARNING)
         return
 
+    home_dir = hub.resolve_default_home()
     monitor = xbmc.Monitor()
     home_win = xbmcgui.Window(10000)
     last_hub_url = ""
@@ -3454,22 +3501,27 @@ def main():
             if dialog_active:
                 heading = xbmc.getInfoLabel("Control.GetLabel(1)")
                 body = xbmc.getInfoLabel("Control.GetLabel(9)")
-                parsed = hub.extract_device_login(heading, body)
+                yt_state = hub.youtube_auth_state(home_dir)
+                parsed = hub.extract_device_login(heading, body, hub_url=last_hub_url, yt_state=yt_state)
                 if parsed is not None:
-                    cur_key = (parsed["qr_url"], parsed["code"])
+                    cur_key = (parsed["qr_url"], parsed["code"], parsed.get("hint", ""))
                     if cur_key != last_qr_key:
                         qr_img = hub.write_qr_png(parsed["qr_url"], prefix="btv-qr-login-", box_size=8)
                         _set_home_prop(home_win, "AlpineQR.Image", str(qr_img))
                         _set_home_prop(home_win, "AlpineQR.Url", parsed["url"])
                         _set_home_prop(home_win, "AlpineQR.Code", parsed["code"])
                         _set_home_prop(home_win, "AlpineQR.Heading", parsed["heading"])
+                        _set_home_prop(home_win, "AlpineQR.Hint", parsed.get("hint", ""))
+                        _set_home_prop(home_win, "AlpineQR.Kind", parsed.get("kind", ""))
                         hub.write_active_qr(
                             {
                                 "active": True,
+                                "kind": parsed.get("kind", "device_code"),
                                 "url": parsed["url"],
                                 "qr_url": parsed["qr_url"],
                                 "code": parsed["code"],
                                 "heading": parsed["heading"],
+                                "hint": parsed.get("hint", ""),
                                 "image_path": str(qr_img),
                             }
                         )
@@ -3493,12 +3545,20 @@ def main():
                 except OSError:
                     pass
                 act = json.loads(raw)
-                builtin = str(act.get("builtin", "")).strip()
+                raw_builtins = act.get("builtins")
+                if isinstance(raw_builtins, list) and raw_builtins:
+                    seq = [str(b or "").strip() for b in raw_builtins if str(b or "").strip()]
+                else:
+                    single = str(act.get("builtin", "") or "").strip()
+                    seq = [single] if single else []
                 msg = str(act.get("label", "")).strip()
-                if builtin:
+                if seq:
                     if msg:
                         xbmcgui.Dialog().notification("AlpineBox Contas", msg, xbmcgui.NOTIFICATION_INFO, 2500)
-                    xbmc.executebuiltin(builtin)
+                    for idx, cmd_builtin in enumerate(seq):
+                        xbmc.executebuiltin(cmd_builtin)
+                        if idx + 1 < len(seq) and monitor.waitForAbort(0.8):
+                            break
         except Exception as exc:
             xbmc.log(f"[service.alpinebox.accounts] action dispatch error: {exc}", xbmc.LOGWARNING)
 
@@ -3594,6 +3654,51 @@ def run_connect(hub, home_dir, service_id):
 
     vault = hub.load_vault(home_dir)
     pid = ""
+    if service_id == "youtube":
+        yt = hub.youtube_auth_state(home_dir)
+        if not yt.get("api_v3_ready"):
+            if vault.get("profiles"):
+                try:
+                    res = hub.apply_youtube_api_keys(home_dir, vault.get("default_profile", ""))
+                    if res.get("kodi_update_builtin"):
+                        xbmc.executebuiltin(res["kodi_update_builtin"])
+                    yt = hub.youtube_auth_state(home_dir)
+                except Exception:
+                    pass
+        if not yt.get("api_v3_ready"):
+            hub_url = f"http://{hub.detect_lan_ip()}:8080/accounts#google"
+            choice = xbmcgui.Dialog().select(
+                "YouTube / Conta Google (Kodi Account)",
+                [
+                    "1. Abrir YouTube Livre (Sem API Key)",
+                    "2. Configurar Chave Google API v3 (QR no celular)",
+                    "3. Autorizar OAuth do YouTube mesmo assim",
+                ],
+            )
+            if choice < 0:
+                return
+            if choice == 0:
+                xbmc.executebuiltin('ActivateWindow(10025,"plugin://plugin.video.alpinebox.ytfree/",return)')
+                return
+            if choice == 1:
+                nl = chr(10)
+                xbmcgui.Dialog().ok(
+                    "YouTube: Chave API Google",
+                    f"Para liberar sua conta Google, configure API v3 pelo celular em:{nl}{hub_url}{nl}Ou use YouTube Livre sem chave API.",
+                )
+                return
+        else:
+            try:
+                res = hub.apply_youtube_api_keys(home_dir, pid)
+                if res.get("kodi_update_builtin"):
+                    xbmc.executebuiltin(res["kodi_update_builtin"])
+            except Exception:
+                pass
+            if yt.get("step_label"):
+                xbmcgui.Dialog().notification("YouTube OAuth", str(yt["step_label"]), xbmcgui.NOTIFICATION_INFO, 3500)
+        xbmc.executebuiltin(svc["login_builtin"])
+        return
+
     if vault.get("profiles"):
         chosen = _pick_profile(hub, home_dir)
         if chosen is None:
@@ -3607,11 +3712,6 @@ def run_connect(hub, home_dir, service_id):
                 xbmcgui.NOTIFICATION_INFO,
                 2500,
             )
-    if service_id == "youtube" and pid:
-        try:
-            hub.apply_youtube_api_keys(home_dir, pid)
-        except Exception:
-            pass
     xbmc.executebuiltin(svc["login_builtin"])
 
 
@@ -3716,6 +3816,233 @@ def sync_alpinebox_accounts_addon(home_dir: Path, force: bool = False) -> str:
     for dst, content in targets.items():
         dst.write_text(content, encoding="utf-8", newline="\n")
     rev_file.write_text(f"{ALPINEBOX_ACCOUNTS_ADDON_REV}\n", encoding="utf-8", newline="\n")
+    return "updated" if existed else "written"
+
+
+ALPINEBOX_YTFREE_ADDON_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="plugin.video.alpinebox.ytfree" name="YouTube Livre (Sem API)" version="1.0.0" provider-name="AlpineBox">
+  <requires>
+    <import addon="xbmc.python" version="3.0.1"/>
+  </requires>
+  <extension point="xbmc.python.pluginsource" library="default.py">
+    <provides>video</provides>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">Browse, search, and play YouTube videos without a Google API key</summary>
+    <summary lang="pt_BR">Busque e assista videos do YouTube sem precisar de chave Google API</summary>
+    <summary lang="es_ES">Busca y mira videos de YouTube sin clave de API de Google</summary>
+    <platform>all</platform>
+  </extension>
+</addon>
+"""
+
+ALPINEBOX_YTFREE_DEFAULT_PY = '''"""Zero-API-key YouTube browse/search Kodi video plugin backed by btv-account-hub."""
+
+import importlib.machinery
+import importlib.util
+from pathlib import Path
+import sys
+import urllib.parse
+
+import xbmc
+import xbmcgui
+import xbmcplugin
+
+HUB_MODULE_PATH = Path("/usr/local/bin/btv-account-hub")
+
+
+def _load_hub():
+    if not HUB_MODULE_PATH.is_file():
+        return None
+    loader = importlib.machinery.SourceFileLoader("btv_account_hub", str(HUB_MODULE_PATH))
+    spec = importlib.util.spec_from_loader("btv_account_hub", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def _parse_dur_sec(txt):
+    parts = [p for p in str(txt or "").split(":") if p.isdigit()]
+    if not parts:
+        return 0
+    sec = 0
+    for p in parts:
+        sec = sec * 60 + int(p)
+    return sec
+
+
+def _add_dir(handle, base_url, label, params, thumb=""):
+    li = xbmcgui.ListItem(label=label)
+    if thumb:
+        li.setArt({"thumb": thumb, "icon": thumb, "fanart": thumb})
+    url = f"{base_url}?{urllib.parse.urlencode(params)}"
+    xbmcplugin.addDirectoryItem(handle, url, li, isFolder=True)
+
+
+def _add_videos(handle, base_url, items):
+    for it in items:
+        vid = str(it.get("video_id", "") or "").strip()
+        if not vid:
+            continue
+        title = str(it.get("title") or vid)
+        channel = str(it.get("channel") or "")
+        duration = str(it.get("duration") or "")
+        views = str(it.get("views") or "")
+        thumb = str(it.get("thumb") or f"https://i.ytimg.com/vi/{vid}/hq720.jpg")
+        sub_parts = [p for p in (channel, duration, views) if p]
+        plot = " | ".join(sub_parts)
+        li = xbmcgui.ListItem(label=title, label2=channel)
+        li.setProperty("IsPlayable", "true")
+        li.setArt({"thumb": thumb, "icon": thumb, "fanart": thumb, "landscape": thumb})
+        li.setInfo(
+            "video",
+            {
+                "title": title,
+                "plot": plot,
+                "studio": channel,
+                "duration": _parse_dur_sec(duration),
+            },
+        )
+        fav_url = (
+            f"{base_url}?"
+            + urllib.parse.urlencode(
+                {
+                    "action": "toggle_fav",
+                    "video_id": vid,
+                    "title": title,
+                    "channel": channel,
+                    "duration": duration,
+                }
+            )
+        )
+        li.addContextMenuItems([("Favoritar / Remover favorito", f"RunPlugin({fav_url})")])
+        play_url = f"{base_url}?{urllib.parse.urlencode({'action': 'play', 'video_id': vid})}"
+        xbmcplugin.addDirectoryItem(handle, play_url, li, isFolder=False)
+
+
+def _list_root(handle, base_url, home_dir):
+    yt_icon = str(home_dir / ".kodi" / "addons" / "plugin.video.youtube" / "resources" / "media" / "icon.png")
+    thumb = yt_icon if Path(yt_icon).is_file() else ""
+    for label, params in (
+        ("Buscar Videos / Search", {"action": "search"}),
+        ("Em Alta (Brasil)", {"action": "feed", "feed": "trending"}),
+        ("Musica", {"action": "feed", "feed": "music"}),
+        ("Jogos / Gaming", {"action": "feed", "feed": "gaming"}),
+        ("Noticias", {"action": "feed", "feed": "news"}),
+        ("Esportes", {"action": "feed", "feed": "sports"}),
+        ("Buscas Recentes", {"action": "history"}),
+        ("Favoritos Locais", {"action": "favorites"}),
+    ):
+        _add_dir(handle, base_url, label, params, thumb=thumb)
+    xbmcplugin.endOfDirectory(handle)
+
+
+def _play_video(handle, home_dir, vid):
+    yt_dir = home_dir / ".kodi" / "addons" / "plugin.video.youtube"
+    if not yt_dir.is_dir():
+        xbmcgui.Dialog().notification("YouTube Livre", "Add-on plugin.video.youtube nao encontrado.", xbmcgui.NOTIFICATION_ERROR, 4000)
+        xbmcplugin.setResolvedUrl(handle, False, xbmcgui.ListItem())
+        return
+    target = f"plugin://plugin.video.youtube/play/?video_id={urllib.parse.quote(vid)}"
+    xbmcplugin.setResolvedUrl(handle, True, xbmcgui.ListItem(path=target))
+
+
+def main():
+    base_url = sys.argv[0]
+    handle = int(sys.argv[1]) if len(sys.argv) > 1 else -1
+    raw_qs = sys.argv[2][1:] if len(sys.argv) > 2 and sys.argv[2].startswith("?") else (sys.argv[2] if len(sys.argv) > 2 else "")
+    params = dict(urllib.parse.parse_qsl(raw_qs))
+    action = params.get("action", "")
+
+    hub = _load_hub()
+    if hub is None:
+        if handle >= 0:
+            xbmcplugin.endOfDirectory(handle, succeeded=False)
+        return
+    home_dir = hub.resolve_default_home()
+
+    if action == "play":
+        _play_video(handle, home_dir, params.get("video_id", ""))
+        return
+
+    if action == "toggle_fav":
+        added, _ = hub.ytfree_toggle_favorite(home_dir, params)
+        msg = "Adicionado aos favoritos" if added else "Removido dos favoritos"
+        xbmcgui.Dialog().notification("YouTube Livre", msg, xbmcgui.NOTIFICATION_INFO, 2500)
+        xbmc.executebuiltin("Container.Refresh")
+        return
+
+    if action == "search":
+        query = (params.get("q") or "").strip()
+        if not query:
+            query = (xbmcgui.Dialog().input("Buscar no YouTube (Sem API)") or "").strip()
+        if not query:
+            xbmcplugin.endOfDirectory(handle, succeeded=False)
+            return
+        direct_vid = hub.ytfree_extract_video_id(query)
+        if direct_vid:
+            xbmc.executebuiltin(f"PlayMedia(plugin://plugin.video.youtube/play/?video_id={urllib.parse.quote(direct_vid)})")
+            xbmcplugin.endOfDirectory(handle, succeeded=False)
+            return
+        hub.ytfree_record_search(home_dir, query)
+        items = hub.ytfree_search(query)
+        xbmcplugin.setContent(handle, "videos")
+        _add_videos(handle, base_url, items)
+        xbmcplugin.endOfDirectory(handle, cacheToDisc=False)
+        return
+
+    if action == "feed":
+        feed = params.get("feed", "trending")
+        items = hub.ytfree_browse_feed(feed)
+        xbmcplugin.setContent(handle, "videos")
+        _add_videos(handle, base_url, items)
+        xbmcplugin.endOfDirectory(handle, cacheToDisc=False)
+        return
+
+    if action == "history":
+        st = hub.ytfree_load_state(home_dir)
+        for q in st.get("history", []):
+            _add_dir(handle, base_url, str(q), {"action": "search", "q": str(q)})
+        xbmcplugin.endOfDirectory(handle, cacheToDisc=False)
+        return
+
+    if action == "favorites":
+        st = hub.ytfree_load_state(home_dir)
+        xbmcplugin.setContent(handle, "videos")
+        _add_videos(handle, base_url, st.get("favorites", []))
+        xbmcplugin.endOfDirectory(handle, cacheToDisc=False)
+        return
+
+    _list_root(handle, base_url, home_dir)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+def sync_alpinebox_ytfree_addon(home_dir: Path, force: bool = False) -> str:
+    """Install/update zero-API-key plugin.video.alpinebox.ytfree add-on."""
+    addon_dir = home_dir / ".kodi" / "addons" / "plugin.video.alpinebox.ytfree"
+    rev_file = addon_dir / ".alpinebox_ytfree_rev"
+    targets = {
+        addon_dir / "addon.xml": ALPINEBOX_YTFREE_ADDON_XML,
+        addon_dir / "default.py": ALPINEBOX_YTFREE_DEFAULT_PY,
+    }
+    if (
+        not force
+        and rev_file.is_file()
+        and rev_file.read_text(encoding="utf-8", errors="ignore").strip() == ALPINEBOX_YTFREE_ADDON_REV
+        and all(p.is_file() for p in targets)
+    ):
+        return "kept"
+
+    existed = (addon_dir / "addon.xml").is_file()
+    addon_dir.mkdir(parents=True, exist_ok=True)
+    ET.fromstring(ALPINEBOX_YTFREE_ADDON_XML)
+    for dst, content in targets.items():
+        dst.write_text(content, encoding="utf-8", newline="\n")
+    rev_file.write_text(f"{ALPINEBOX_YTFREE_ADDON_REV}\n", encoding="utf-8", newline="\n")
     return "updated" if existed else "written"
 
 
@@ -4420,6 +4747,7 @@ def init_userdata(
 
     status["skin"] = sync_alpinebox_skin(home_dir, base_skin_dir=base_skin_dir, force=force)
     status["accounts_addon"] = sync_alpinebox_accounts_addon(home_dir, force=force)
+    status["ytfree_addon"] = sync_alpinebox_ytfree_addon(home_dir, force=force)
     status["estuary_settings"] = sync_estuary_fallback_settings(home_dir)
     status["slyguy_settings"] = sync_slyguy_settings(home_dir, vpu_lib_dir=vpu_lib_dir)
     status["netflix_settings"] = sync_netflix_settings(home_dir, vpu_lib_dir=vpu_lib_dir)

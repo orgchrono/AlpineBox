@@ -2,6 +2,7 @@
 """Portal Web Local BTV E9 Nura Hub (POST + Token CSRF + Painel de LEDs + Links LAN)."""
 
 import argparse
+import base64
 import html
 import http.server
 import importlib.machinery
@@ -754,6 +755,9 @@ def get_accounts_status():
         return {
             "active_qr": None,
             "services": [],
+            "youtube_state": {},
+            "discovered_accounts": [],
+            "netflix_authkey_present": False,
             "vault": {"version": 1, "default_profile": "", "profiles": []},
             "kodi_alive": False,
             "hub_url": f"http://127.0.0.1:{PORT}/accounts",
@@ -765,6 +769,9 @@ def get_accounts_status():
     return {
         "active_qr": hub.read_active_qr(),
         "services": hub.detect_streaming_services(home_dir),
+        "youtube_state": hub.youtube_auth_state(home_dir),
+        "discovered_accounts": hub.discover_existing_emails(home_dir),
+        "netflix_authkey_present": hub.has_netflix_authkey(home_dir),
         "vault": hub.public_vault_view(vault),
         "kodi_alive": kodi_alive,
         "hub_url": f"http://{lan_ip}:{PORT}/accounts",
@@ -779,6 +786,7 @@ def apply_accounts_action(patch):
         return False, "Modulo btv-account-hub indisponivel."
     home_dir = _resolve_accounts_home(hub)
     action = str(patch.get("action", "")).strip()
+    extra_out = {}
 
     try:
         if action == "save_profile":
@@ -787,16 +795,109 @@ def apply_accounts_action(patch):
             hub.delete_profile(home_dir, str(patch.get("id", "")))
         elif action == "set_default":
             hub.set_default_profile(home_dir, str(patch.get("id", "")))
+        elif action == "import_discovered_email":
+            email = str(patch.get("email", "")).strip()
+            if not email or "@" not in email:
+                return False, "Informe um e-mail valido para importar."
+            label = str(patch.get("label", "")).strip() or email.split("@", 1)[0]
+            hub.upsert_profile(home_dir, {"label": label, "email": email})
+        elif action == "parse_google_json":
+            extra_out["parsed_google"] = hub.parse_google_oauth_json(str(patch.get("json_text", "")))
+        elif action == "validate_youtube_api":
+            extra_out["validation"] = hub.validate_youtube_api_key(
+                str(patch.get("api_key") or patch.get("youtube_api_key") or ""),
+                str(patch.get("client_id") or patch.get("youtube_client_id") or ""),
+                str(patch.get("client_secret") or patch.get("youtube_client_secret") or ""),
+            )
         elif action == "apply_youtube_api":
-            if any(patch.get(k) for k in ("id", "email", "label", "youtube_api_key", "youtube_client_id", "youtube_client_secret")):
-                if patch.get("email") or patch.get("label"):
-                    vault = hub.upsert_profile(home_dir, patch)
-                    pid = str(patch.get("id") or vault.get("default_profile", ""))
-                else:
-                    pid = str(patch.get("id", ""))
+            api_key = str(patch.get("youtube_api_key") or patch.get("api_key") or "").strip()
+            client_id = str(patch.get("youtube_client_id") or patch.get("client_id") or "").strip()
+            client_secret = str(patch.get("youtube_client_secret") or patch.get("client_secret") or "").strip()
+            pid = str(patch.get("id", "")).strip()
+            if patch.get("email") or patch.get("label"):
+                vault = hub.upsert_profile(
+                    home_dir,
+                    {
+                        **patch,
+                        "youtube_api_key": api_key or patch.get("youtube_api_key", ""),
+                        "youtube_client_id": client_id or patch.get("youtube_client_id", ""),
+                        "youtube_client_secret": client_secret or patch.get("youtube_client_secret", ""),
+                    },
+                )
+                pid = str(patch.get("id") or vault.get("default_profile", ""))
+            elif api_key and client_id and client_secret:
+                vault = hub.load_vault(home_dir)
+                target_pid = pid or str(vault.get("default_profile", ""))
+                if target_pid and any(p.get("id") == target_pid for p in vault.get("profiles", [])):
+                    hub.upsert_profile(
+                        home_dir,
+                        {
+                            "id": target_pid,
+                            "youtube_api_key": api_key,
+                            "youtube_client_id": client_id,
+                            "youtube_client_secret": client_secret,
+                        },
+                    )
+                    pid = target_pid
+            res = hub.apply_youtube_api_keys(
+                home_dir,
+                pid,
+                api_key=api_key,
+                client_id=client_id,
+                client_secret=client_secret,
+            )
+            builtins = [res["kodi_update_builtin"]] if res.get("kodi_update_builtin") else []
+            if patch.get("start_oauth"):
+                builtins.append(hub.SERVICE_BY_ID["youtube"]["login_builtin"])
+            if builtins:
+                hub.queue_kodi_action(
+                    home_dir,
+                    {
+                        "action": "apply_youtube_api",
+                        "service_id": "youtube",
+                        "builtins": builtins,
+                        "label": "Aplicando chaves API no YouTube",
+                    },
+                )
+        elif action == "upload_netflix_authkey":
+            raw_b64 = str(patch.get("content_b64", "")).strip()
+            if not raw_b64:
+                return False, "Selecione o arquivo NFAuthenticationKey.key."
+            try:
+                raw_bytes = base64.b64decode(raw_b64, validate=True)
+            except (ValueError, TypeError):
+                return False, "Conteudo base64 do NFAuthenticationKey.key invalido."
+            hub.save_netflix_authkey(home_dir, raw_bytes)
+            if patch.get("open_netflix"):
+                nf_svc = hub.SERVICE_BY_ID["netflix"]
+                hub.queue_kodi_action(
+                    home_dir,
+                    {
+                        "action": "open_service",
+                        "service_id": "netflix",
+                        "builtin": nf_svc["open_builtin"],
+                        "label": "Abrindo Netflix na TV",
+                    },
+                )
+        elif action == "play_youtube_free":
+            q = str(patch.get("query_or_url") or patch.get("query") or "").strip()
+            if not q:
+                builtin = hub.SERVICE_BY_ID["ytfree"]["open_builtin"]
+                lbl = "Abrindo YouTube Livre na TV"
             else:
-                pid = ""
-            hub.apply_youtube_api_keys(home_dir, pid)
+                vid = hub.ytfree_extract_video_id(q)
+                if vid:
+                    builtin = f"PlayMedia(plugin://plugin.video.youtube/play/?video_id={urllib.parse.quote(vid)})"
+                    lbl = f"Reproduzindo video {vid} na TV"
+                else:
+                    hub.ytfree_record_search(home_dir, q)
+                    enc_q = urllib.parse.quote(q)
+                    builtin = f'ActivateWindow(10025,"plugin://plugin.video.alpinebox.ytfree/?action=search&q={enc_q}",return)'
+                    lbl = f"Buscando '{q}' no YouTube Livre"
+            hub.queue_kodi_action(
+                home_dir,
+                {"action": "play_youtube_free", "service_id": "ytfree", "builtin": builtin, "label": lbl},
+            )
         elif action in ("connect_service", "open_service"):
             sid = str(patch.get("service_id", "")).strip()
             svc = hub.SERVICE_BY_ID.get(sid)
@@ -808,10 +909,15 @@ def apply_accounts_action(patch):
                 if vault.get("profiles"):
                     hub.arm_autofill(home_dir, pid, sid)
                 if sid == "youtube":
-                    try:
-                        hub.apply_youtube_api_keys(home_dir, pid)
-                    except ValueError:
-                        pass
+                    yt = hub.youtube_auth_state(home_dir)
+                    if not yt.get("api_v3_ready"):
+                        try:
+                            hub.apply_youtube_api_keys(home_dir, pid)
+                        except ValueError:
+                            pass
+                        yt = hub.youtube_auth_state(home_dir)
+                    if not yt.get("api_v3_ready"):
+                        return False, "YouTube requer Google API v3 antes do login (use Trilha 1 acima ou YouTube Livre)."
                 builtin = svc["login_builtin"]
                 lbl = f"Abrindo login: {svc['name']}"
             else:
@@ -845,7 +951,9 @@ def apply_accounts_action(patch):
     except (ValueError, OSError) as exc:
         return False, str(exc)
 
-    return True, get_accounts_status()
+    st = get_accounts_status()
+    st.update(extra_out)
+    return True, st
 
 
 def get_telemetry():
@@ -1856,13 +1964,16 @@ body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:v
 .pill{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}
 .pill-on{background:#14532d;color:#86efac}
 .pill-off{background:#3f1d1d;color:#fca5a5}
+.pill-warn{background:#452c07;color:#fcd34d}
 .pill-free{background:#1e3a5f;color:#93c5fd}
 .pill-na{background:#21262d;color:#8b949e}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
-input[type=text],input[type=email],input[type=password],select{background:#0d1117;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:7px 10px;font-size:13px;width:100%}
+input[type=text],input[type=email],input[type=password],input[type=file],select{background:#0d1117;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:7px 10px;font-size:13px;width:100%}
 .field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);margin-bottom:10px}
 .prof-item{background:var(--card2);border:1px solid var(--border);border-radius:9px;padding:10px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-.toast{position:fixed;right:18px;bottom:18px;background:#1f6feb;color:#fff;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .2s}
+.steps{background:#0d1117;border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:12px;color:#cbd5e1;margin:8px 0}
+.steps li{margin-left:18px;margin-bottom:4px}
+.toast{position:fixed;right:18px;bottom:18px;background:#1f6feb;color:#fff;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .2s;z-index:99}
 .toast.show{opacity:1}
 .toast.err{background:#b91c1c}
 details{margin-top:8px;background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:10px}
@@ -1891,17 +2002,57 @@ summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--accent)}
   <div style="flex:1;min-width:220px">
     <div style="font-size:12px;color:#93c5fd;font-weight:700" id="qrHeading">Codigo de ativacao detectado na TV</div>
     <div class="qr-code" id="qrCode">----</div>
+    <div class="sub" id="qrHint" style="color:#fcd34d;margin-bottom:4px"></div>
     <div class="sub" id="qrUrl" style="margin-bottom:10px"></div>
     <div class="row">
       <button type="button" class="btn btn-sec" onclick="copyActiveCode()">Copiar Codigo</button>
-      <a class="btn" id="qrOpenLink" href="#" target="_blank" rel="noopener">Abrir Link de Ativacao</a>
+      <a class="btn" id="qrOpenLink" href="#">Abrir Link de Ativacao</a>
     </div>
   </div>
 </div>
 
-<div class="card" style="margin-bottom:16px">
-  <h2>Status dos Servicos na TV</h2>
-  <p class="sub">Selecione uma conta salva abaixo e clique em <strong>Conectar na TV</strong> para abrir o login e preencher e-mail/senha automaticamente quando solicitado.</p>
+<div class="card" id="google" style="margin-bottom:16px">
+  <h2>Trilha 1 — Conta Google &amp; YouTube</h2>
+  <p class="sub">No Kodi, o <strong>YouTube oficial</strong> exige sua chave pessoal do Google Cloud (Data API v3) para busca e conta. Se nao quiser configurar chaves, use o <strong>YouTube Livre (Sem API)</strong> abaixo sem nenhuma conta.</p>
+  <div class="badges" id="ytSlotBadges" style="margin-bottom:10px"></div>
+  <div class="sub" id="ytSummary" style="color:#e6edf3;font-weight:600">Carregando estado do YouTube...</div>
+
+  <div class="row" style="background:var(--card2);padding:10px;border-radius:10px;border:1px solid var(--border)">
+    <div style="flex:1;min-width:220px">
+      <input type="text" id="ytFreeQuery" placeholder="YouTube Livre: digite busca ou cole link/ID do video">
+    </div>
+    <button type="button" class="btn" onclick="playYtFree()">Buscar / Tocar na TV</button>
+    <button type="button" class="btn btn-sec" onclick="openServiceId('ytfree')">Abrir YouTube Livre</button>
+    <button type="button" class="btn btn-mut" onclick="openServiceId('youtube')">Abrir YouTube Oficial</button>
+  </div>
+
+  <details id="detGoogleWizard">
+    <summary>Assistente Google Cloud (YouTube Data API v3 + OAuth)</summary>
+    <ol class="steps">
+      <li>No <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener" style="color:var(--accent)">Google Cloud Console</a>, crie/escolha um projeto e clique em <strong>Ativar YouTube Data API v3</strong>.</li>
+      <li>Em <strong>Credenciais</strong>: gere uma <strong>Chave de API (API Key)</strong> e um <strong>ID do cliente OAuth 2.0 (App para TVs e dispositivos limitados)</strong>, baixando o JSON (<code>client_secret_*.json</code>).</li>
+      <li>Importe o JSON abaixo, cole a API Key, clique em <strong>Testar API Key</strong> e depois em <strong>Salvar &amp; Aplicar + Iniciar OAuth na TV</strong>.</li>
+    </ol>
+    <div class="field">Importar JSON OAuth do Google (<code>client_secret_*.json</code>)
+      <input type="file" id="fGoogleJson" accept=".json,application/json" onchange="importGoogleJsonFile(this)">
+    </div>
+    <div class="grid" style="margin-bottom:4px">
+      <div class="field">API Key (<code>AIza...</code>)<input type="text" id="gYtKey" placeholder="AIza..."></div>
+      <div class="field">OAuth Client ID<input type="text" id="gYtCid" placeholder="12345-xxxx.apps.googleusercontent.com"></div>
+      <div class="field">OAuth Client Secret<input type="password" id="gYtSec" placeholder="GOCSPX-..."></div>
+    </div>
+    <div id="ytValidationMsg" class="sub" style="margin-bottom:6px"></div>
+    <div class="row">
+      <button type="button" class="btn btn-mut" onclick="validateYtKey()">Testar API Key</button>
+      <button type="button" class="btn btn-sec" onclick="applyYtWizard(false)">Salvar &amp; Aplicar no Kodi</button>
+      <button type="button" class="btn" onclick="applyYtWizard(true)">Aplicar &amp; Iniciar OAuth na TV</button>
+    </div>
+  </details>
+</div>
+
+<div class="card" id="streaming" style="margin-bottom:16px">
+  <h2>Trilha 2 — Assinaturas de Streaming (Disney+, Netflix, Prime Video, Max, Paramount+)</h2>
+  <p class="sub">Selecione uma conta salva abaixo e toque em <strong>Conectar na TV</strong>. Login por codigo aparece no banner acima; login por teclado preenche e-mail/senha sozinho.</p>
   <div class="row">
     <span style="font-size:12px;color:var(--muted)">Conta ativa para envio rapido:</span>
     <select id="selQuickProfile" style="max-width:320px"></select>
@@ -1914,6 +2065,7 @@ summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--accent)}
   <div class="card">
     <h2>Cofre Local de Contas</h2>
     <p class="sub">Salvo localmente na Box (<code>~/.config/btv/accounts.json</code>, permissao <code>0600</code>). Senhas nao sao exibidas de volta na API.</p>
+    <div id="discoveredBox" style="margin-bottom:10px"></div>
     <div id="profileList"></div>
     <hr style="border:none;border-top:1px solid var(--border);margin:12px 0">
     <input type="hidden" id="pId">
@@ -1931,7 +2083,7 @@ summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--accent)}
       </div>
     </details>
     <details>
-      <summary>Chaves pessoais YouTube Data API v3 (opcional)</summary>
+      <summary>Vincular chaves YouTube API v3 a este perfil (opcional)</summary>
       <div style="margin-top:10px">
         <div class="field">API Key<input type="text" id="pYtKey" placeholder="AIza..."></div>
         <div class="field">Client ID<input type="text" id="pYtCid" placeholder="...apps.googleusercontent.com"></div>
@@ -1946,8 +2098,22 @@ summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--accent)}
   </div>
 
   <div class="card">
+    <h2>Netflix AuthKey &amp; Teclado Remoto na TV</h2>
+    <div style="background:var(--card2);border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:14px">
+      <div class="svc-top">
+        <strong>Netflix via NFAuthenticationKey.key</strong>
+        <span class="pill pill-na" id="pillNfKey">Verificando...</span>
+      </div>
+      <p class="sub" style="margin-top:6px">Se o login normal pedir captcha, envie aqui o arquivo <code>NFAuthenticationKey.key</code> (0600) e digite o PIN na TV.</p>
+      <div class="field"><input type="file" id="fNfKey" accept=".key,*/*"></div>
+      <div class="row">
+        <button type="button" class="btn btn-sec" onclick="uploadNfKey(false)">Enviar Chave</button>
+        <button type="button" class="btn" onclick="uploadNfKey(true)">Enviar &amp; Abrir Netflix</button>
+      </div>
+    </div>
+
     <h2>Teclado Remoto na TV (Kodi)</h2>
-    <p class="sub">Quando um app abrir o teclado na TV pedindo e-mail, senha ou codigo 2FA, envie diretamente do celular sem usar o controle IR.</p>
+    <p class="sub">Quando um app abrir o teclado na TV pedindo e-mail, senha, PIN ou 2FA, envie diretamente do celular.</p>
     <div class="field">Servico alvo (usa senha especifica se houver)
       <select id="selKbdService">
         <option value="">Padrao do Perfil</option>
@@ -1963,14 +2129,20 @@ summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--accent)}
       <button type="button" class="btn btn-sec" onclick="sendKodiQuick('email')">Enviar E-mail na TV</button>
       <button type="button" class="btn btn-sec" onclick="sendKodiQuick('password')">Enviar Senha na TV</button>
     </div>
-    <div class="field" style="margin-top:10px">Texto ou Codigo 2FA avulso
-      <input type="text" id="txtKodiCustom" placeholder="Digite codigo OTP, email ou texto">
+    <div class="field" style="margin-top:10px">Texto, PIN Netflix ou Codigo 2FA
+      <input type="text" id="txtKodiCustom" placeholder="Digite codigo OTP, PIN ou texto">
     </div>
     <div class="row">
       <button type="button" class="btn" onclick="sendKodiCustom(true)">Enviar &amp; Confirmar (Enter)</button>
       <button type="button" class="btn btn-mut" onclick="sendKodiCustom(false)">Apenas Digitar</button>
     </div>
   </div>
+</div>
+
+<div class="card" id="free" style="margin-bottom:16px">
+  <h2>Trilha 3 — TV &amp; Videos Gratuitos (Sem Login)</h2>
+  <p class="sub">Acesso imediato sem conta ou senha. Basta tocar em <strong>Abrir</strong>.</p>
+  <div class="svc-grid" id="freeGrid"></div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -1989,10 +2161,10 @@ function showToast(msg, isErr) {
   el.textContent = msg;
   el.className = "toast show" + (isErr ? " err" : "");
   clearTimeout(window._at);
-  window._at = setTimeout(function() { el.className = "toast"; }, 2600);
+  window._at = setTimeout(function() { el.className = "toast"; }, 2800);
 }
 
-function postAccounts(payload, toastOk) {
+function postAccounts(payload, toastOk, onDone) {
   fetch("/api/accounts", {
     method: "POST",
     headers: {"Content-Type": "application/json", "X-CSRF-Token": CSRF_TOKEN},
@@ -2007,6 +2179,7 @@ function postAccounts(payload, toastOk) {
     ACC_STATE = res.data;
     renderAccounts();
     if (toastOk) showToast(toastOk, false);
+    if (onDone) onDone(res.data);
   })
   .catch(function(e) { showToast("Erro de comunicacao: " + e, true); });
 }
@@ -2026,6 +2199,94 @@ function copyActiveCode() {
   } else {
     showToast("Codigo: " + qr.code, false);
   }
+}
+
+function openServiceId(sid) {
+  postAccounts({action: "open_service", service_id: sid}, "Abrindo na TV");
+}
+
+function playYtFree() {
+  var q = document.getElementById("ytFreeQuery").value.trim();
+  postAccounts({action: "play_youtube_free", query_or_url: q}, q ? "Enviado para YouTube Livre na TV" : "Abrindo YouTube Livre");
+}
+
+function importGoogleJsonFile(inp) {
+  var file = inp && inp.files && inp.files[0];
+  if (!file) return;
+  var reader = new FileReader();
+  reader.onload = function() {
+    postAccounts({action: "parse_google_json", json_text: String(reader.result || "")}, "JSON Google importado", function(data) {
+      var pg = data.parsed_google || {};
+      if (pg.client_id) {
+        document.getElementById("gYtCid").value = pg.client_id;
+        document.getElementById("pYtCid").value = pg.client_id;
+      }
+      if (pg.client_secret) {
+        document.getElementById("gYtSec").value = pg.client_secret;
+        document.getElementById("pYtSec").value = pg.client_secret;
+      }
+      if (pg.api_key) {
+        document.getElementById("gYtKey").value = pg.api_key;
+        document.getElementById("pYtKey").value = pg.api_key;
+      }
+    });
+  };
+  reader.readAsText(file);
+}
+
+function _readYtWizardFields() {
+  var ak = document.getElementById("gYtKey").value.trim() || document.getElementById("pYtKey").value.trim();
+  var cid = document.getElementById("gYtCid").value.trim() || document.getElementById("pYtCid").value.trim();
+  var sec = document.getElementById("gYtSec").value.trim() || document.getElementById("pYtSec").value.trim();
+  return {api_key: ak, client_id: cid, client_secret: sec};
+}
+
+function validateYtKey() {
+  var k = _readYtWizardFields();
+  var msgEl = document.getElementById("ytValidationMsg");
+  msgEl.textContent = "Testando API Key no Google...";
+  postAccounts({action: "validate_youtube_api", api_key: k.api_key, client_id: k.client_id, client_secret: k.client_secret}, null, function(data) {
+    var v = data.validation || {};
+    msgEl.textContent = v.message || "";
+    msgEl.style.color = v.valid ? "#86efac" : "#fca5a5";
+    showToast(v.message || "Teste concluido", !v.valid);
+  });
+}
+
+function applyYtWizard(startOauth) {
+  var k = _readYtWizardFields();
+  var pid = document.getElementById("selQuickProfile").value;
+  postAccounts({
+    action: "apply_youtube_api",
+    id: pid,
+    api_key: k.api_key,
+    client_id: k.client_id,
+    client_secret: k.client_secret,
+    start_oauth: !!startOauth
+  }, startOauth ? "API aplicada! Iniciando OAuth na TV" : "Chaves API YouTube aplicadas no Kodi");
+}
+
+function uploadNfKey(openAfter) {
+  var inp = document.getElementById("fNfKey");
+  var file = inp && inp.files && inp.files[0];
+  if (!file) {
+    showToast("Selecione o arquivo NFAuthenticationKey.key primeiro", true);
+    return;
+  }
+  var reader = new FileReader();
+  reader.onload = function() {
+    var bytes = new Uint8Array(reader.result || new ArrayBuffer(0));
+    var bin = "";
+    for (var i = 0; i < bytes.length; i++) {
+      bin += String.fromCharCode(bytes[i]);
+    }
+    postAccounts({action: "upload_netflix_authkey", content_b64: btoa(bin), open_netflix: !!openAfter}, "NFAuthenticationKey.key salva (0600)");
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function importDiscoveredEmail(email) {
+  postAccounts({action: "import_discovered_email", email: email}, "Conta importada para o cofre");
 }
 
 function collectProfilePayload(setDef) {
@@ -2069,8 +2330,9 @@ function applyYtApiForm() {
 }
 
 function clearSecretsOnly() {
-  ["pPass", "pPassDisney", "pPassNetflix", "pPassPrime", "pPassMax", "pPassParamount", "pYtSec"].forEach(function(id) {
-    document.getElementById(id).value = "";
+  ["pPass", "pPassDisney", "pPassNetflix", "pPassPrime", "pPassMax", "pPassParamount", "pYtSec", "gYtSec"].forEach(function(id) {
+    var el = document.getElementById(id);
+    if (el) el.value = "";
   });
 }
 
@@ -2103,50 +2365,15 @@ function sendKodiCustom(doneFlag) {
   postAccounts({action: "send_kodi_text", mode: "custom", text: txt, done: !!doneFlag}, "Texto enviado para a TV");
 }
 
-function renderAccounts() {
-  var qr = ACC_STATE.active_qr || null;
-  var banner = document.getElementById("qrBanner");
-  if (qr && qr.active && qr.qr_url) {
-    banner.className = "qr-banner active";
-    document.getElementById("qrHeading").textContent = qr.heading || "Codigo de ativacao ativo na TV";
-    document.getElementById("qrCode").textContent = qr.code || "Abrir link";
-    document.getElementById("qrUrl").textContent = qr.qr_url;
-    document.getElementById("qrOpenLink").href = qr.qr_url;
-    var nextSrc = "/api/qr.png?data=" + encodeURIComponent(qr.qr_url);
-    if (nextSrc !== LAST_QR_SRC) {
-      document.getElementById("qrImg").src = nextSrc;
-      LAST_QR_SRC = nextSrc;
-    }
-  } else {
-    banner.className = "qr-banner";
-    LAST_QR_SRC = "";
-  }
-
-  var services = ACC_STATE.services || [];
-  var vault = ACC_STATE.vault || {};
-  var profiles = vault.profiles || [];
-  var defId = vault.default_profile || "";
-  var defProf = profiles.filter(function(p) { return p.id === defId; })[0];
-  var connCount = services.filter(function(s) { return s.connected; }).length;
-
-  document.getElementById("bKodi").textContent = "Kodi LinuxTV: " + (ACC_STATE.kodi_alive ? "Ativo (:8085)" : "Inativo");
-  document.getElementById("bDefAcc").textContent = "Conta Padrao: " + (defProf ? ((defProf.label || defProf.id) + " (" + (defProf.email || "") + ")") : "nenhuma");
-  document.getElementById("bConn").textContent = "Conectados: " + connCount;
-
-  var sel = document.getElementById("selQuickProfile");
-  var prevSel = sel.value || defId;
-  sel.innerHTML = profiles.length
-    ? profiles.map(function(p) {
-        return '<option value="' + escH(p.id) + '"' + (p.id === prevSel ? " selected" : "") + ">" + escH((p.label || p.id) + " (" + (p.email || "") + ")") + "</option>";
-      }).join("")
-    : '<option value="">(nenhuma conta salva)</option>';
-
-  var grid = document.getElementById("svcGrid");
+function _renderServiceCards(containerId, items) {
+  var grid = document.getElementById(containerId);
   grid.innerHTML = "";
-  services.forEach(function(s) {
+  items.forEach(function(s) {
     var pillCls = "pill-off";
     var pillTxt = "Desconectado";
     if (s.status === "connected") { pillCls = "pill-on"; pillTxt = "Conectado"; }
+    else if (s.status === "partial" || s.status === "ready_for_oauth") { pillCls = "pill-warn"; pillTxt = "Parcial"; }
+    else if (s.status === "api_missing") { pillCls = "pill-off"; pillTxt = "Falta API"; }
     else if (s.status === "free") { pillCls = "pill-free"; pillTxt = "Livre"; }
     else if (s.status === "not_installed") { pillCls = "pill-na"; pillTxt = "Nao instalado"; }
 
@@ -2180,11 +2407,105 @@ function renderAccounts() {
     card.appendChild(actions);
     grid.appendChild(card);
   });
+}
+
+function renderAccounts() {
+  var qr = ACC_STATE.active_qr || null;
+  var banner = document.getElementById("qrBanner");
+  if (qr && qr.active && qr.qr_url) {
+    banner.className = "qr-banner active";
+    document.getElementById("qrHeading").textContent = qr.heading || "Codigo de ativacao ativo na TV";
+    document.getElementById("qrCode").textContent = qr.code || "Abrir link";
+    document.getElementById("qrHint").textContent = qr.hint || "";
+    var isLocalHub = qr.qr_url.indexOf("#google") >= 0;
+    document.getElementById("qrUrl").textContent = qr.qr_url;
+    var linkEl = document.getElementById("qrOpenLink");
+    linkEl.href = qr.qr_url;
+    linkEl.target = isLocalHub ? "_self" : "_blank";
+    var nextSrc = "/api/qr.png?data=" + encodeURIComponent(qr.qr_url);
+    if (nextSrc !== LAST_QR_SRC) {
+      document.getElementById("qrImg").src = nextSrc;
+      LAST_QR_SRC = nextSrc;
+    }
+  } else {
+    banner.className = "qr-banner";
+    LAST_QR_SRC = "";
+  }
+
+  var services = ACC_STATE.services || [];
+  var vault = ACC_STATE.vault || {};
+  var profiles = vault.profiles || [];
+  var defId = vault.default_profile || "";
+  var defProf = profiles.filter(function(p) { return p.id === defId; })[0];
+  var connCount = services.filter(function(s) { return s.connected; }).length;
+  var yt = ACC_STATE.youtube_state || {};
+  var ytSlots = yt.slots || {};
+
+  document.getElementById("bKodi").textContent = "Kodi LinuxTV: " + (ACC_STATE.kodi_alive ? "Ativo (:8085)" : "Inativo");
+  document.getElementById("bDefAcc").textContent = "Conta Padrao: " + (defProf ? ((defProf.label || defProf.id) + " (" + (defProf.email || "") + ")") : "nenhuma");
+  document.getElementById("bConn").textContent = "Conectados: " + connCount;
+
+  var ytBadges = [
+    ["API v3", !!yt.api_v3_ready],
+    ["YouTube TV", !!ytSlots.tv],
+    ["OAuth User", !!ytSlots.user],
+    ["YouTube VR", !!ytSlots.vr]
+  ];
+  document.getElementById("ytSlotBadges").innerHTML = ytBadges.map(function(b) {
+    return '<span class="pill ' + (b[1] ? "pill-on" : "pill-off") + '">' + b[0] + ": " + (b[1] ? "OK" : "Falta") + "</span>";
+  }).join("");
+  document.getElementById("ytSummary").textContent = yt.summary || "YouTube sem chaves Google API v3.";
+  if (yt && !yt.api_v3_ready && yt.status) {
+    document.getElementById("detGoogleWizard").open = true;
+  }
+
+  var nfPill = document.getElementById("pillNfKey");
+  if (ACC_STATE.netflix_authkey_present) {
+    nfPill.className = "pill pill-on";
+    nfPill.textContent = "Chave presente";
+  } else {
+    nfPill.className = "pill pill-na";
+    nfPill.textContent = "Sem chave";
+  }
+
+  var sel = document.getElementById("selQuickProfile");
+  var prevSel = sel.value || defId;
+  sel.innerHTML = profiles.length
+    ? profiles.map(function(p) {
+        return '<option value="' + escH(p.id) + '"' + (p.id === prevSel ? " selected" : "") + ">" + escH((p.label || p.id) + " (" + (p.email || "") + ")") + "</option>";
+      }).join("")
+    : '<option value="">(nenhuma conta salva)</option>';
+
+  _renderServiceCards("svcGrid", services.filter(function(s) { return s.category === "streaming"; }));
+  _renderServiceCards("freeGrid", services.filter(function(s) { return s.category === "free"; }));
+
+  var disc = ACC_STATE.discovered_accounts || [];
+  var existingEmails = profiles.map(function(p) { return (p.email || "").toLowerCase(); });
+  var freshDisc = disc.filter(function(d) { return d.email && existingEmails.indexOf(d.email.toLowerCase()) < 0; });
+  var dBox = document.getElementById("discoveredBox");
+  dBox.innerHTML = "";
+  if (freshDisc.length) {
+    var hdr = document.createElement("div");
+    hdr.className = "sub";
+    hdr.textContent = "Contas ja conectadas na TV disponiveis para importar:";
+    dBox.appendChild(hdr);
+    var dRow = document.createElement("div");
+    dRow.className = "row";
+    freshDisc.forEach(function(d) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-sec";
+      btn.textContent = "Importar " + d.source_name + ": " + d.email;
+      btn.onclick = function() { importDiscoveredEmail(d.email); };
+      dRow.appendChild(btn);
+    });
+    dBox.appendChild(dRow);
+  }
 
   var pBox = document.getElementById("profileList");
   pBox.innerHTML = "";
   if (!profiles.length) {
-    pBox.innerHTML = '<div class="sub">Nenhuma conta salva ainda. Preencha abaixo para facilitar login e 2FA em outros streamings.</div>';
+    pBox.innerHTML = '<div class="sub">Nenhuma conta salva ainda. Importe acima ou preencha abaixo para facilitar login e 2FA em outros streamings.</div>';
   }
   profiles.forEach(function(p) {
     var row = document.createElement("div");
@@ -2256,7 +2577,7 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def _handle_json_api(self, apply_fn):
-        length = min(16384, max(0, int(self.headers.get("Content-Length", "0") or 0)))
+        length = min(131072, max(0, int(self.headers.get("Content-Length", "0") or 0)))
         raw = self.rfile.read(length).decode("utf-8", errors="ignore")
         try:
             body_obj = json.loads(raw) if raw.strip() else {}
