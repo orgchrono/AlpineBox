@@ -80,6 +80,9 @@ class TestLinuxTV(unittest.TestCase):
                     "keymaps/btv_remote.xml",
                     "inputstream.adaptive/settings.xml",
                     "plugin.video.youtube/settings.xml",
+                    "skin",
+                    "estuary_settings",
+                    "slyguy_settings",
                     "guisettings",
                     "addons_db",
                 },
@@ -90,6 +93,8 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(first["keymaps/btv_remote.xml"], "written")
             self.assertEqual(first["inputstream.adaptive/settings.xml"], "written")
             self.assertEqual(first["plugin.video.youtube/settings.xml"], "written")
+            self.assertEqual(first["estuary_settings"], "written")
+            self.assertEqual(first["slyguy_settings"], "absent")
             self.assertEqual(first["guisettings"], "removed_stub")
             self.assertFalse(stale_gui.exists())
             self.assertTrue((home / ".kodi" / "cdm").is_dir())
@@ -101,6 +106,21 @@ class TestLinuxTV(unittest.TestCase):
             km_root = ET.parse(userdata / "keymaps" / "btv_remote.xml").getroot()
             self.assertEqual(km_root.findtext("./global/keyboard/power"), "noop")
             self.assertEqual(km_root.findtext("./global/remote/power"), "noop")
+            self.assertEqual(km_root.findtext("./global/keyboard/home"), "ActivateWindow(Home)")
+            self.assertEqual(km_root.findtext("./global/keyboard/browser_back"), "Back")
+            self.assertIsNone(km_root.find("./global/keyboard/back"))
+            self.assertEqual(km_root.findtext("./global/remote/back"), "Back")
+
+            # Legado btv_remote.xml com <back> dentro de <keyboard> deve atualizar automaticamente
+            (userdata / "keymaps" / "btv_remote.xml").write_text(
+                "<keymap><global><keyboard><home>ActivateWindow(Home)</home><back>Back</back></keyboard></global></keymap>\n",
+                encoding="utf-8",
+            )
+            km_upgraded = mod.init_userdata(home, force=False)
+            self.assertEqual(km_upgraded["keymaps/btv_remote.xml"], "written")
+            km_after = ET.parse(userdata / "keymaps" / "btv_remote.xml").getroot()
+            self.assertIsNone(km_after.find("./global/keyboard/back"))
+            self.assertEqual(km_after.findtext("./global/remote/back"), "Back")
             ia_root = ET.parse(userdata / "addon_data" / "inputstream.adaptive" / "settings.xml").getroot()
             ia_settings = {el.attrib["id"]: el.text for el in ia_root.findall("./setting")}
             self.assertEqual(ia_settings["adaptivestream.res.max"], "720p")
@@ -112,12 +132,14 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(yt_settings["kodion.setup_wizard"], "false")
 
             adv = ET.parse(userdata / "advancedsettings.xml").getroot()
+            self.assertEqual(adv.findtext("./imageres"), "540")
+            self.assertEqual(adv.findtext("./fanartres"), "720")
             self.assertEqual(adv.findtext("./cache/memorysize"), "20971520")
             self.assertEqual(adv.findtext("./gui/algorithmdirtyregions"), "3")
 
             fav = ET.parse(userdata / "favourites.xml").getroot()
             fav_texts = [el.text for el in fav.findall("./favourite")]
-            self.assertEqual(fav_texts[0], "Quit()")
+            self.assertNotIn("Quit()", fav_texts)
             self.assertTrue(any("slyguy.disney.plus" in t for t in fav_texts))
             self.assertTrue(any("plugin.video.netflix" in t for t in fav_texts))
 
@@ -132,7 +154,7 @@ class TestLinuxTV(unittest.TestCase):
             )
             upgraded = mod.init_userdata(home, force=False)
             self.assertEqual(upgraded["favourites.xml"], "written")
-            self.assertIn("Quit()", (userdata / "favourites.xml").read_text(encoding="utf-8"))
+            self.assertNotIn(">Quit<", (userdata / "favourites.xml").read_text(encoding="utf-8"))
 
             # Nao sobrescreve edicoes manuais sem --force
             (userdata / "favourites.xml").write_text(
@@ -147,6 +169,183 @@ class TestLinuxTV(unittest.TestCase):
             third = mod.init_userdata(home, force=True)
             self.assertEqual(third["favourites.xml"], "written")
             self.assertNotIn("Custom", (userdata / "favourites.xml").read_text(encoding="utf-8"))
+
+    def test_build_favourites_resolves_real_addon_icons(self) -> None:
+        mod = load_module("btv_linuxtv_init", INIT_SCRIPT)
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "box"
+            addons = home / ".kodi" / "addons"
+
+            nf_dir = addons / "plugin.video.netflix"
+            (nf_dir / "resources" / "media").mkdir(parents=True)
+            (nf_dir / "resources" / "media" / "icon.png").write_bytes(b"png")
+            (nf_dir / "addon.xml").write_text(
+                '<addon id="plugin.video.netflix"><extension point="xbmc.addon.metadata"><assets><icon>resources/media/icon.png</icon></assets></extension></addon>\n',
+                encoding="utf-8",
+            )
+
+            dp_dir = addons / "slyguy.disney.plus"
+            dp_dir.mkdir(parents=True)
+            (dp_dir / "icon.png").write_bytes(b"png")
+            (dp_dir / "addon.xml").write_text(
+                '<addon id="slyguy.disney.plus"><extension point="xbmc.addon.metadata"><assets><icon>icon.png</icon></assets></extension></addon>\n',
+                encoding="utf-8",
+            )
+
+            fav_xml = mod.build_favourites_xml(home)
+            root = ET.fromstring(fav_xml)
+            thumbs = {el.attrib.get("name"): el.attrib.get("thumb", "") for el in root.findall("./favourite")}
+            self.assertTrue(thumbs["Netflix"].endswith("/plugin.video.netflix/resources/media/icon.png"))
+            self.assertTrue(thumbs["Disney+"].endswith("/slyguy.disney.plus/icon.png"))
+            self.assertNotIn("Quit()", fav_xml)
+
+    def test_sync_alpinebox_skin_and_slyguy_and_guisettings(self) -> None:
+        import sqlite3
+
+        mod = load_module("btv_linuxtv_init", INIT_SCRIPT)
+        with tempfile.TemporaryDirectory() as tmp:
+            root_dir = Path(tmp)
+            home = root_dir / "box"
+            base_skin = root_dir / "skin.estuary"
+            (base_skin / "colors").mkdir(parents=True)
+            (base_skin / "xml").mkdir(parents=True)
+            (base_skin / "media").mkdir(parents=True)
+            (base_skin / "media" / "pixel.png").write_bytes(b"png")
+
+            (base_skin / "addon.xml").write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<addon id="skin.estuary" version="4.0.0" name="Estuary" provider-name="team">'
+                '<requires><import addon="xbmc.gui" version="5.17.0"/></requires>'
+                '<extension point="xbmc.gui.skin" debugging="false"><res width="1920" height="1080" aspect="16:9" default="true" folder="xml"/></extension>'
+                '</addon>\n',
+                encoding="utf-8",
+            )
+            (base_skin / "colors" / "defaults.xml").write_text("<colors><color name=\"background\">FF000000</color></colors>\n", encoding="utf-8")
+            (base_skin / "xml" / "Variables.xml").write_text("<includes><variable name=\"Foo\"><value>1</value></variable></includes>\n", encoding="utf-8")
+            (base_skin / "xml" / "MyVideoNav.xml").write_text(
+                "<window><defaultcontrol always=\"true\">50</defaultcontrol><views>50,51,52,53,54,55,500,501,502</views></window>\n",
+                encoding="utf-8",
+            )
+            (base_skin / "xml" / "View_54_InfoWall.xml").write_text(
+                '<includes><include name="InfoWallEpisodeLayout"><definition><control type="image"><texture>$VAR[InfoWallThumbVar]</texture></control></definition></include>'
+                '<include name="View_54_InfoWall"><control type="panel" id="54"><scrolltime tween="cubic" easing="out">500</scrolltime><visible>Container.Content(movies)</visible></control></include></includes>\n',
+                encoding="utf-8",
+            )
+            (base_skin / "xml" / "Includes_Home.xml").write_text(
+                '<includes><include name="WidgetListCommon"><scrolltime tween="cubic" easing="out">500</scrolltime></include></includes>\n',
+                encoding="utf-8",
+            )
+            (base_skin / "xml" / "View_500_Wall.xml").write_text("<includes/>\n", encoding="utf-8")
+            (base_skin / "xml" / "Home.xml").write_text("<window><defaultcontrol>9000</defaultcontrol></window>\n", encoding="utf-8")
+
+            userdata = home / ".kodi" / "userdata"
+            db_dir = userdata / "Database"
+            sly_dir = userdata / "addon_data" / "script.module.slyguy"
+            addons_dir = home / ".kodi" / "addons"
+            db_dir.mkdir(parents=True)
+            sly_dir.mkdir(parents=True)
+            for aid in ("resource.language.pt_br", "slyguy.disney.plus"):
+                (addons_dir / aid).mkdir(parents=True)
+                (addons_dir / aid / "addon.xml").write_text(f'<addon id="{aid}" version="1.0.0"/>\n', encoding="utf-8")
+
+            sly_db = sly_dir / "settings.db"
+            con = sqlite3.connect(str(sly_db))
+            con.execute('CREATE TABLE "settings" ("addon_id" VARCHAR(255) NOT NULL, "key" VARCHAR(255) NOT NULL, "value" TEXT NOT NULL, PRIMARY KEY ("addon_id", "key"))')
+            con.execute("INSERT INTO settings VALUES ('slyguy.disney.plus', 'userdata_access_token', '\"keep-secret-token\"')")
+            con.execute("INSERT INTO settings VALUES ('script.module.slyguy', 'pagination_multiplier', '2')")
+            con.commit()
+            con.close()
+
+            gui_xml = (
+                '<settings version="2">\n'
+                '  <setting id="addons.unknownsources" default="true">false</setting>\n'
+                '  <setting id="lookandfeel.enablerssfeeds" default="true">true</setting>\n'
+                '  <setting id="lookandfeel.skin" default="true">skin.estuary</setting>\n'
+                '  <setting id="locale.language" default="true">resource.language.en_gb</setting>\n'
+                '  <setting id="locale.country" default="true">USA (12h)</setting>\n'
+                '  <setting id="videoscreen.limitguisize" default="false">720</setting>\n'
+                '  <setting id="videoplayer.useprimedecoder" default="true">false</setting>\n'
+                '  <setting id="videoplayer.useprimedecoderforhw" default="true">false</setting>\n'
+                '  <setting id="services.webserver" default="true">false</setting>\n'
+                '  <setting id="services.webserverport" default="true">8080</setting>\n'
+                '  <setting id="services.webserverauthentication" default="true">true</setting>\n'
+                '  <setting id="services.esenabled" default="true">false</setting>\n'
+                '  <viewstates><videofiles><viewmode>720896</viewmode></videofiles><videonavtitles><viewmode>131572</viewmode></videonavtitles></viewstates>\n'
+                f'  <setting id="test.padding" default="true">{"x" * 4096}</setting>\n'
+                '</settings>\n'
+            )
+            (userdata / "guisettings.xml").write_text(gui_xml, encoding="utf-8")
+
+            add_db = db_dir / "Addons33.db"
+            con = sqlite3.connect(str(add_db))
+            con.execute("CREATE TABLE installed (id INTEGER PRIMARY KEY, addonID TEXT, enabled BOOLEAN, installDate TEXT, lastUpdated TEXT, lastUsed TEXT, origin TEXT NOT NULL DEFAULT '', disabledReason INTEGER NOT NULL DEFAULT 0)")
+            con.commit()
+            con.close()
+
+            res1 = mod.init_userdata(home, force=False, base_skin_dir=base_skin)
+            self.assertEqual(res1["skin"], "written")
+            self.assertEqual(res1["estuary_settings"], "written")
+            self.assertEqual(res1["slyguy_settings"], "ok(ins=3,upd=1)")
+            self.assertEqual(res1["guisettings"], "patched")
+
+            skin_dir = addons_dir / "skin.alpinebox"
+            skin_addon = ET.parse(skin_dir / "addon.xml").getroot()
+            self.assertEqual(skin_addon.attrib["id"], "skin.alpinebox")
+            self.assertEqual(skin_addon.attrib["name"], "AlpineBox TV")
+
+            for xml_rel in ("addon.xml", "colors/defaults.xml", "xml/Variables.xml", "xml/MyVideoNav.xml", "xml/View_54_InfoWall.xml", "xml/Includes_Home.xml", "xml/View_500_Wall.xml", "xml/Home.xml"):
+                ET.parse(skin_dir / xml_rel)
+
+            self.assertIn("AlpineCardThumbVar", (skin_dir / "xml" / "Variables.xml").read_text(encoding="utf-8"))
+            self.assertIn("<views>500,54,51,53,52,50,55,501,502</views>", (skin_dir / "xml" / "MyVideoNav.xml").read_text(encoding="utf-8"))
+            v500_txt = (skin_dir / "xml" / "View_500_Wall.xml").read_text(encoding="utf-8")
+            self.assertIn("AlpineStreamingCardLayout", v500_txt)
+            self.assertIn("<viewtype label=\"31102\">list</viewtype>", v500_txt)
+            self.assertIn("<aspectratio>keep</aspectratio>", v500_txt)
+
+            home_txt = (skin_dir / "xml" / "Home.xml").read_text(encoding="utf-8")
+            self.assertNotIn('content_path="plugin://', home_txt)
+            self.assertNotIn("<content>plugin://", home_txt)
+            for route in ("?_=brands", "?_=movies", "?_=series", "?_=originals", "?_=continue_watching", "?_=watchlist", "?_=search"):
+                self.assertIn(route, home_txt)
+
+            home_root = ET.parse(skin_dir / "xml" / "Home.xml").getroot()
+            menu_items = [el.findtext("label") for el in home_root.findall(".//control[@id='9000']/content/item")]
+            self.assertEqual(len(menu_items), 7)
+            self.assertIn("Início", menu_items)
+            self.assertIn("Disney+", menu_items)
+            self.assertIn("Voltar ao Desktop", menu_items)
+
+            # Tokens intactos e ajustes aplicados
+            con = sqlite3.connect(str(sly_db))
+            sly_rows = {(r[0], r[1]): r[2] for r in con.execute("SELECT addon_id, key, value FROM settings").fetchall()}
+            con.close()
+            self.assertEqual(sly_rows[("slyguy.disney.plus", "userdata_access_token")], '"keep-secret-token"')
+            self.assertEqual(sly_rows[("script.module.slyguy", "max_height")], "720")
+            self.assertEqual(sly_rows[("script.module.slyguy", "h265")], "false")
+            self.assertEqual(sly_rows[("script.module.slyguy", "video_view_menus")], "true")
+            self.assertEqual(sly_rows[("script.module.slyguy", "pagination_multiplier")], "1")
+
+            gui_root = ET.parse(userdata / "guisettings.xml").getroot()
+            setting_elems = {el.attrib["id"]: el for el in gui_root.findall("./setting")}
+            self.assertEqual(setting_elems["lookandfeel.skin"].text, "skin.alpinebox")
+            self.assertEqual(setting_elems["locale.country"].text, "Brazil")
+            self.assertEqual(setting_elems["videoscreen.limitguisize"].text, "0")
+            self.assertEqual(setting_elems["videoscreen.limitguisize"].attrib.get("default"), "true")
+            self.assertEqual(gui_root.findtext(".//viewstates/videofiles/viewmode"), "66036")
+            self.assertEqual(gui_root.findtext(".//viewstates/videonavtitles/viewmode"), "66036")
+
+            # Addons33.db habilita skin.alpinebox
+            con = sqlite3.connect(str(add_db))
+            en_map = dict(con.execute("SELECT addonID, enabled FROM installed").fetchall())
+            con.close()
+            self.assertEqual(en_map["skin.alpinebox"], 1)
+
+            # Segunda execucao idempotente
+            res2 = mod.init_userdata(home, force=False, base_skin_dir=base_skin)
+            self.assertEqual(res2["skin"], "kept")
+            self.assertEqual(res2["slyguy_settings"], "kept")
+            self.assertEqual(res2["guisettings"], "ok")
 
     def test_patch_guisettings_and_sync_addons_db(self) -> None:
         import sqlite3
