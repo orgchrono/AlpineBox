@@ -13,7 +13,7 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
-ALPINEBOX_SKIN_REV = "3"
+ALPINEBOX_SKIN_REV = "4"
 
 ADVANCED_SETTINGS_XML = """<advancedsettings version="1.0">
   <imageres>540</imageres>
@@ -70,6 +70,9 @@ REMOTE_KEYMAP_XML = """<keymap>
       <backspace>Back</backspace>
       <escape>Back</escape>
       <menu>ContextMenu</menu>
+      <config>ActivateWindow(Settings)</config>
+      <f7>ActivateWindow(Settings)</f7>
+      <f12>Info</f12>
       <play_pause>PlayPause</play_pause>
       <volume_up>VolumeUp</volume_up>
       <volume_down>VolumeDown</volume_down>
@@ -86,6 +89,21 @@ REMOTE_KEYMAP_XML = """<keymap>
       <mute>Mute</mute>
     </remote>
   </global>
+  <FullscreenVideo>
+    <keyboard>
+      <play_pause>PlayPause</play_pause>
+      <menu>OSD</menu>
+      <f12>PlayerProcessInfo</f12>
+      <volume_up>VolumeUp</volume_up>
+      <volume_down>VolumeDown</volume_down>
+      <volume_mute>Mute</volume_mute>
+    </keyboard>
+  </FullscreenVideo>
+  <VirtualKeyboard>
+    <keyboard>
+      <backspace>BackSpace</backspace>
+    </keyboard>
+  </VirtualKeyboard>
 </keymap>
 """
 
@@ -125,6 +143,12 @@ ALPINEBOX_COLORS_DEFAULTS_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t<color name="red">FFCE4421</color>
 \t<color name="button_focus">FF00A8E8</color>
 \t<color name="button_alt_focus">8000A8E8</color>
+\t<color name="disney_accent">FF00A8E8</color>
+\t<color name="netflix_accent">FFE50914</color>
+\t<color name="youtube_accent">FFFF2626</color>
+\t<color name="card_surface">F0141B2D</color>
+\t<color name="card_surface_focus">FF1B253E</color>
+\t<color name="hero_glass">D80A0F1A</color>
 \t<color name="text_shadow">33000000</color>
 \t<color name="border_alpha">60FFFFFF</color>
 \t<color name="disabled">40FFFFFF</color>
@@ -137,9 +161,23 @@ ALPINE_CARD_THUMB_VAR_XML = """\t<variable name="AlpineCardThumbVar">
 \t\t<value condition="ListItem.IsParentFolder">DefaultFolderBack.png</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Art(landscape))">$INFO[ListItem.Art(landscape)]</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Art(thumb))">$INFO[ListItem.Art(thumb)]</value>
-\t\t<value condition="!String.IsEmpty(ListItem.Art(poster))">$INFO[ListItem.Art(poster)]</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Art(fanart))">$INFO[ListItem.Art(fanart)]</value>
+\t\t<value condition="!String.IsEmpty(ListItem.Art(poster))">$INFO[ListItem.Art(poster)]</value>
 \t\t<value>$INFO[ListItem.Icon]</value>
+\t</variable>
+\t<variable name="AlpineCardSubVar">
+\t\t<value condition="ListItem.IsParentFolder">Pasta anterior</value>
+\t\t<value condition="!String.IsEmpty(ListItem.Year) + !String.IsEmpty(ListItem.Rating)">$INFO[ListItem.Year] • ★ $INFO[ListItem.Rating]</value>
+\t\t<value condition="!String.IsEmpty(ListItem.Year)">$INFO[ListItem.Year]</value>
+\t\t<value condition="!String.IsEmpty(ListItem.Rating)">★ $INFO[ListItem.Rating]</value>
+\t\t<value>$INFO[ListItem.Label2]</value>
+\t</variable>
+\t<variable name="AlpineHeroMetaVar">
+\t\t<value condition="!String.IsEmpty(ListItem.Year) + !String.IsEmpty(ListItem.Genre) + !String.IsEmpty(ListItem.Rating)">$INFO[ListItem.Year]  •  ★ $INFO[ListItem.Rating]  •  $INFO[ListItem.Genre]</value>
+\t\t<value condition="!String.IsEmpty(ListItem.Year) + !String.IsEmpty(ListItem.Genre)">$INFO[ListItem.Year]  •  $INFO[ListItem.Genre]</value>
+\t\t<value condition="!String.IsEmpty(ListItem.Genre)">$INFO[ListItem.Genre]</value>
+\t\t<value condition="!String.IsEmpty(ListItem.Year)">$INFO[ListItem.Year]</value>
+\t\t<value>$INFO[Container.FolderName,,  •  ]$INFO[Container.NumItems,, itens]</value>
 \t</variable>"""
 
 ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -148,77 +186,283 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t<param name="focused">false</param>
 \t\t<definition>
 \t\t\t<control type="image">
-\t\t\t\t<left>-10</left>
-\t\t\t\t<top>-10</top>
-\t\t\t\t<width>368</width>
-\t\t\t\t<height>282</height>
-\t\t\t\t<texture>dialogs/dialog-bg-nobo.png</texture>
+\t\t\t\t<left>7</left>
+\t\t\t\t<top>7</top>
+\t\t\t\t<width>432</width>
+\t\t\t\t<height>342</height>
+\t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
 \t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t<bordersize>20</bordersize>
-\t\t\t</control>
-\t\t\t<control type="image">
-\t\t\t\t<left>-14</left>
-\t\t\t\t<top>-14</top>
-\t\t\t\t<width>376</width>
-\t\t\t\t<height>290</height>
-\t\t\t\t<texture colordiffuse="button_focus">colors/grey.png</texture>
-\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t<bordersize>20</bordersize>
-\t\t\t\t<visible>$PARAM[focused]</visible>
+\t\t\t\t<bordersize>8</bordersize>
+\t\t\t\t<visible>$PARAM[focused] + String.Contains(Container.PluginName,netflix)</visible>
 \t\t\t\t<include condition="$PARAM[focused]">Animation_FocusTextureFade</include>
 \t\t\t</control>
 \t\t\t<control type="image">
-\t\t\t\t<left>16</left>
-\t\t\t\t<top>16</top>
-\t\t\t\t<width>336</width>
-\t\t\t\t<height>189</height>
-\t\t\t\t<texture fallback="DefaultVideo.png" background="true">$VAR[AlpineCardThumbVar]</texture>
-\t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t<visible>!ListItem.IsParentFolder</visible>
+\t\t\t\t<left>7</left>
+\t\t\t\t<top>7</top>
+\t\t\t\t<width>432</width>
+\t\t\t\t<height>342</height>
+\t\t\t\t<texture colordiffuse="youtube_accent">colors/white.png</texture>
+\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
+\t\t\t\t<bordersize>8</bordersize>
+\t\t\t\t<visible>$PARAM[focused] + String.Contains(Container.PluginName,youtube)</visible>
+\t\t\t\t<include condition="$PARAM[focused]">Animation_FocusTextureFade</include>
 \t\t\t</control>
 \t\t\t<control type="image">
-\t\t\t\t<left>16</left>
-\t\t\t\t<top>16</top>
-\t\t\t\t<width>336</width>
-\t\t\t\t<height>189</height>
+\t\t\t\t<left>7</left>
+\t\t\t\t<top>7</top>
+\t\t\t\t<width>432</width>
+\t\t\t\t<height>342</height>
+\t\t\t\t<texture colordiffuse="button_focus">colors/white.png</texture>
+\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
+\t\t\t\t<bordersize>8</bordersize>
+\t\t\t\t<visible>$PARAM[focused] + !String.Contains(Container.PluginName,netflix) + !String.Contains(Container.PluginName,youtube)</visible>
+\t\t\t\t<include condition="$PARAM[focused]">Animation_FocusTextureFade</include>
+\t\t\t</control>
+\t\t\t<control type="image">
+\t\t\t\t<left>11</left>
+\t\t\t\t<top>11</top>
+\t\t\t\t<width>424</width>
+\t\t\t\t<height>334</height>
+\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
+\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
+\t\t\t\t<bordersize>4</bordersize>
+\t\t\t</control>
+\t\t\t<control type="image">
+\t\t\t\t<left>15</left>
+\t\t\t\t<top>15</top>
+\t\t\t\t<width>416</width>
+\t\t\t\t<height>234</height>
+\t\t\t\t<texture colordiffuse="FF0B101B">colors/black.png</texture>
+\t\t\t</control>
+\t\t\t<control type="image">
+\t\t\t\t<left>15</left>
+\t\t\t\t<top>15</top>
+\t\t\t\t<width>416</width>
+\t\t\t\t<height>234</height>
+\t\t\t\t<texture fallback="DefaultVideo.png" background="true">$VAR[AlpineCardThumbVar]</texture>
+\t\t\t\t<aspectratio>scale</aspectratio>
+\t\t\t\t<visible>!ListItem.IsParentFolder + [!String.IsEmpty(ListItem.Art(landscape)) | !String.IsEmpty(ListItem.Art(fanart))]</visible>
+\t\t\t</control>
+\t\t\t<control type="image">
+\t\t\t\t<left>15</left>
+\t\t\t\t<top>15</top>
+\t\t\t\t<width>416</width>
+\t\t\t\t<height>234</height>
+\t\t\t\t<texture fallback="DefaultVideo.png" background="true">$VAR[AlpineCardThumbVar]</texture>
+\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t<visible>!ListItem.IsParentFolder + String.IsEmpty(ListItem.Art(landscape)) + String.IsEmpty(ListItem.Art(fanart))</visible>
+\t\t\t</control>
+\t\t\t<control type="image">
+\t\t\t\t<left>15</left>
+\t\t\t\t<top>15</top>
+\t\t\t\t<width>416</width>
+\t\t\t\t<height>234</height>
 \t\t\t\t<texture background="true">DefaultFolderBack.png</texture>
 \t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t<visible>ListItem.IsParentFolder</visible>
 \t\t\t</control>
+\t\t\t<control type="group">
+\t\t\t\t<left>356</left>
+\t\t\t\t<top>23</top>
+\t\t\t\t<width>66</width>
+\t\t\t\t<height>26</height>
+\t\t\t\t<visible>!ListItem.IsParentFolder + Integer.IsGreater(ListItem.PlayCount,0)</visible>
+\t\t\t\t<control type="image">
+\t\t\t\t\t<left>0</left>
+\t\t\t\t\t<top>0</top>
+\t\t\t\t\t<width>66</width>
+\t\t\t\t\t<height>26</height>
+\t\t\t\t\t<texture colordiffuse="D80A0F1A">colors/black.png</texture>
+\t\t\t\t</control>
+\t\t\t\t<control type="label">
+\t\t\t\t\t<left>0</left>
+\t\t\t\t\t<top>0</top>
+\t\t\t\t\t<width>66</width>
+\t\t\t\t\t<height>26</height>
+\t\t\t\t\t<font>font_flag</font>
+\t\t\t\t\t<textcolor>button_focus</textcolor>
+\t\t\t\t\t<align>center</align>
+\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t<label>VISTO</label>
+\t\t\t\t</control>
+\t\t\t</control>
 \t\t\t<control type="progress">
-\t\t\t\t<left>16</left>
-\t\t\t\t<top>202</top>
-\t\t\t\t<width>336</width>
+\t\t\t\t<left>15</left>
+\t\t\t\t<top>245</top>
+\t\t\t\t<width>416</width>
 \t\t\t\t<height>4</height>
-\t\t\t\t<texturebg></texturebg>
+\t\t\t\t<texturebg colordiffuse="40FFFFFF">colors/white.png</texturebg>
+\t\t\t\t<midtexture colordiffuse="netflix_accent">progress/texturebg_alt_white.png</midtexture>
+\t\t\t\t<info>ListItem.PercentPlayed</info>
+\t\t\t\t<visible>!Integer.IsEqual(ListItem.PercentPlayed,0) + String.Contains(Container.PluginName,netflix)</visible>
+\t\t\t</control>
+\t\t\t<control type="progress">
+\t\t\t\t<left>15</left>
+\t\t\t\t<top>245</top>
+\t\t\t\t<width>416</width>
+\t\t\t\t<height>4</height>
+\t\t\t\t<texturebg colordiffuse="40FFFFFF">colors/white.png</texturebg>
 \t\t\t\t<midtexture colordiffuse="button_focus">progress/texturebg_alt_white.png</midtexture>
 \t\t\t\t<info>ListItem.PercentPlayed</info>
-\t\t\t\t<visible>!Integer.IsEqual(ListItem.PercentPlayed,0)</visible>
+\t\t\t\t<visible>!Integer.IsEqual(ListItem.PercentPlayed,0) + !String.Contains(Container.PluginName,netflix)</visible>
 \t\t\t</control>
 \t\t\t<control type="textbox">
-\t\t\t\t<left>20</left>
-\t\t\t\t<top>209</top>
-\t\t\t\t<width>328</width>
+\t\t\t\t<left>22</left>
+\t\t\t\t<top>252</top>
+\t\t\t\t<width>402</width>
 \t\t\t\t<height>56</height>
 \t\t\t\t<font>font12</font>
+\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t<align>center</align>
 \t\t\t\t<aligny>center</aligny>
 \t\t\t\t<label>$INFO[ListItem.Label]</label>
 \t\t\t</control>
+\t\t\t<control type="label">
+\t\t\t\t<left>22</left>
+\t\t\t\t<top>309</top>
+\t\t\t\t<width>402</width>
+\t\t\t\t<height>28</height>
+\t\t\t\t<font>font10</font>
+\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t<align>center</align>
+\t\t\t\t<aligny>center</aligny>
+\t\t\t\t<label>$VAR[AlpineCardSubVar]</label>
+\t\t\t</control>
 \t\t</definition>
 \t</include>
 \t<include name="View_500_Wall">
+\t\t<control type="group">
+\t\t\t<visible>Control.IsVisible(500)</visible>
+\t\t\t<control type="image">
+\t\t\t\t<left>0</left>
+\t\t\t\t<top>0</top>
+\t\t\t\t<width>1920</width>
+\t\t\t\t<height>1080</height>
+\t\t\t\t<aspectratio>scale</aspectratio>
+\t\t\t\t<fadetime>250</fadetime>
+\t\t\t\t<texture background="true">$INFO[ListItem.Art(fanart)]</texture>
+\t\t\t\t<visible>!String.IsEmpty(ListItem.Art(fanart)) + !Container.Content(images)</visible>
+\t\t\t</control>
+\t\t\t<control type="image">
+\t\t\t\t<left>0</left>
+\t\t\t\t<top>0</top>
+\t\t\t\t<width>1920</width>
+\t\t\t\t<height>1080</height>
+\t\t\t\t<texture colordiffuse="CC070A10">colors/black.png</texture>
+\t\t\t\t<visible>!String.IsEmpty(ListItem.Art(fanart)) + !Container.Content(images)</visible>
+\t\t\t</control>
+\t\t</control>
 \t\t<control type="group">
 \t\t\t<include>OpenClose_Right</include>
 \t\t\t<left>50</left>
 \t\t\t<top>0</top>
 \t\t\t<visible>Control.IsVisible(500)</visible>
 \t\t\t<include>Visible_Right</include>
+\t\t\t<control type="group">
+\t\t\t\t<left>10</left>
+\t\t\t\t<top>84</top>
+\t\t\t\t<width>1800</width>
+\t\t\t\t<height>162</height>
+\t\t\t\t<control type="image">
+\t\t\t\t\t<left>0</left>
+\t\t\t\t\t<top>0</top>
+\t\t\t\t\t<width>1800</width>
+\t\t\t\t\t<height>162</height>
+\t\t\t\t\t<texture colordiffuse="hero_glass">colors/black.png</texture>
+\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
+\t\t\t\t\t<bordersize>4</bordersize>
+\t\t\t\t</control>
+\t\t\t\t<control type="image">
+\t\t\t\t\t<left>0</left>
+\t\t\t\t\t<top>0</top>
+\t\t\t\t\t<width>6</width>
+\t\t\t\t\t<height>162</height>
+\t\t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
+\t\t\t\t\t<visible>String.Contains(Container.PluginName,netflix)</visible>
+\t\t\t\t</control>
+\t\t\t\t<control type="image">
+\t\t\t\t\t<left>0</left>
+\t\t\t\t\t<top>0</top>
+\t\t\t\t\t<width>6</width>
+\t\t\t\t\t<height>162</height>
+\t\t\t\t\t<texture colordiffuse="youtube_accent">colors/white.png</texture>
+\t\t\t\t\t<visible>String.Contains(Container.PluginName,youtube)</visible>
+\t\t\t\t</control>
+\t\t\t\t<control type="image">
+\t\t\t\t\t<left>0</left>
+\t\t\t\t\t<top>0</top>
+\t\t\t\t\t<width>6</width>
+\t\t\t\t\t<height>162</height>
+\t\t\t\t\t<texture colordiffuse="button_focus">colors/white.png</texture>
+\t\t\t\t\t<visible>!String.Contains(Container.PluginName,netflix) + !String.Contains(Container.PluginName,youtube)</visible>
+\t\t\t\t</control>
+\t\t\t\t<control type="image">
+\t\t\t\t\t<left>24</left>
+\t\t\t\t\t<top>12</top>
+\t\t\t\t\t<width>380</width>
+\t\t\t\t\t<height>52</height>
+\t\t\t\t\t<aspectratio align="left" aligny="center">keep</aspectratio>
+\t\t\t\t\t<texture background="true">$INFO[ListItem.Art(clearlogo)]</texture>
+\t\t\t\t\t<visible>!String.IsEmpty(ListItem.Art(clearlogo))</visible>
+\t\t\t\t</control>
+\t\t\t\t<control type="label">
+\t\t\t\t\t<left>24</left>
+\t\t\t\t\t<top>12</top>
+\t\t\t\t\t<width>1320</width>
+\t\t\t\t\t<height>52</height>
+\t\t\t\t\t<font>font36_title</font>
+\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t<visible>String.IsEmpty(ListItem.Art(clearlogo))</visible>
+\t\t\t\t</control>
+\t\t\t\t<control type="label">
+\t\t\t\t\t<left>1370</left>
+\t\t\t\t\t<top>14</top>
+\t\t\t\t\t<width>406</width>
+\t\t\t\t\t<height>34</height>
+\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t\t<align>right</align>
+\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t<label>$INFO[Container.FolderName] • $INFO[Container.NumItems,, itens]</label>
+\t\t\t\t</control>
+\t\t\t\t<control type="label">
+\t\t\t\t\t<left>24</left>
+\t\t\t\t\t<top>66</top>
+\t\t\t\t\t<width>1740</width>
+\t\t\t\t\t<height>30</height>
+\t\t\t\t\t<font>font12</font>
+\t\t\t\t\t<textcolor>blue</textcolor>
+\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t<label>$VAR[AlpineHeroMetaVar]</label>
+\t\t\t\t</control>
+\t\t\t\t<control type="textbox">
+\t\t\t\t\t<left>24</left>
+\t\t\t\t\t<top>98</top>
+\t\t\t\t\t<width>1750</width>
+\t\t\t\t\t<height>56</height>
+\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t\t<label>$INFO[ListItem.Plot]</label>
+\t\t\t\t\t<visible>!String.IsEmpty(ListItem.Plot)</visible>
+\t\t\t\t</control>
+\t\t\t\t<control type="label">
+\t\t\t\t\t<left>24</left>
+\t\t\t\t\t<top>104</top>
+\t\t\t\t\t<width>1750</width>
+\t\t\t\t\t<height>34</height>
+\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t\t<label>OK para abrir ou reproduzir  •  Menu para opções e legenda  •  Voltar para retornar</label>
+\t\t\t\t\t<visible>String.IsEmpty(ListItem.Plot)</visible>
+\t\t\t\t</control>
+\t\t\t</control>
 \t\t\t<control type="panel" id="500">
 \t\t\t\t<left>0</left>
-\t\t\t\t<top>0</top>
-\t\t\t\t<width>98%</width>
-\t\t\t\t<height>100%</height>
+\t\t\t\t<top>256</top>
+\t\t\t\t<width>1820</width>
+\t\t\t\t<height>754</height>
 \t\t\t\t<onleft>9000</onleft>
 \t\t\t\t<onright>531</onright>
 \t\t\t\t<onup condition="Integer.IsGreater(Container.NumPages,1)">500</onup>
@@ -229,47 +473,47 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<pagecontrol>531</pagecontrol>
 \t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
 \t\t\t\t<visible>true</visible>
-\t\t\t\t<itemlayout height="286" width="364" condition="!Container.Content(artists) + !Container.Content(albums) + !Container.Content(addons) + !Container.Content(favourites) + !Container.Content(images)">
+\t\t\t\t<itemlayout height="356" width="446" condition="!Container.Content(artists) + !Container.Content(albums) + !Container.Content(addons) + !Container.Content(favourites) + !Container.Content(images)">
 \t\t\t\t\t<control type="group">
-\t\t\t\t\t\t<top>110</top>
+\t\t\t\t\t\t<top>0</top>
 \t\t\t\t\t\t<include content="AlpineStreamingCardLayout">
 \t\t\t\t\t\t\t<param name="focused" value="false" />
 \t\t\t\t\t\t</include>
 \t\t\t\t\t</control>
 \t\t\t\t</itemlayout>
-\t\t\t\t<focusedlayout height="286" width="364" condition="!Container.Content(artists) + !Container.Content(albums) + !Container.Content(addons) + !Container.Content(favourites) + !Container.Content(images)">
+\t\t\t\t<focusedlayout height="356" width="446" condition="!Container.Content(artists) + !Container.Content(albums) + !Container.Content(addons) + !Container.Content(favourites) + !Container.Content(images)">
 \t\t\t\t\t<control type="group">
 \t\t\t\t\t\t<depth>DepthContentPopout</depth>
-\t\t\t\t\t\t<animation effect="zoom" start="100" end="105" time="120" tween="sine" easing="inout" center="182,250">Focus</animation>
-\t\t\t\t\t\t<animation effect="zoom" start="105" end="100" time="120" tween="sine" easing="inout" center="182,250">UnFocus</animation>
-\t\t\t\t\t\t<top>110</top>
+\t\t\t\t\t\t<animation effect="zoom" start="100" end="104" time="120" tween="sine" easing="inout" center="223,178">Focus</animation>
+\t\t\t\t\t\t<animation effect="zoom" start="104" end="100" time="120" tween="sine" easing="inout" center="223,178">UnFocus</animation>
+\t\t\t\t\t\t<top>0</top>
 \t\t\t\t\t\t<include content="AlpineStreamingCardLayout">
 \t\t\t\t\t\t\t<param name="focused" value="true" />
 \t\t\t\t\t\t</include>
 \t\t\t\t\t</control>
 \t\t\t\t</focusedlayout>
-\t\t\t\t<itemlayout height="425" width="442" condition="Container.Content(images)">
+\t\t\t\t<itemlayout height="356" width="446" condition="Container.Content(images)">
 \t\t\t\t\t<control type="group">
-\t\t\t\t\t\t<left>40</left>
-\t\t\t\t\t\t<top>150</top>
-\t\t\t\t\t\t<include>InfoWallPictureLayout</include>
+\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t<include content="AlpineStreamingCardLayout">
+\t\t\t\t\t\t\t<param name="focused" value="false" />
+\t\t\t\t\t\t</include>
 \t\t\t\t\t</control>
 \t\t\t\t</itemlayout>
-\t\t\t\t<focusedlayout height="425" width="442" condition="Container.Content(images)">
+\t\t\t\t<focusedlayout height="356" width="446" condition="Container.Content(images)">
 \t\t\t\t\t<control type="group">
 \t\t\t\t\t\t<depth>DepthContentPopout</depth>
-\t\t\t\t\t\t<animation effect="zoom" start="100" end="106" time="120" tween="sine" easing="inout" center="220,330">Focus</animation>
-\t\t\t\t\t\t<animation effect="zoom" start="106" end="100" time="120" tween="sine" easing="inout" center="220,330">UnFocus</animation>
-\t\t\t\t\t\t<left>40</left>
-\t\t\t\t\t\t<top>150</top>
-\t\t\t\t\t\t<include content="InfoWallPictureLayout">
+\t\t\t\t\t\t<animation effect="zoom" start="100" end="104" time="120" tween="sine" easing="inout" center="223,178">Focus</animation>
+\t\t\t\t\t\t<animation effect="zoom" start="104" end="100" time="120" tween="sine" easing="inout" center="223,178">UnFocus</animation>
+\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t<include content="AlpineStreamingCardLayout">
 \t\t\t\t\t\t\t<param name="focused" value="true" />
 \t\t\t\t\t\t</include>
 \t\t\t\t\t</control>
 \t\t\t\t</focusedlayout>
 \t\t\t\t<itemlayout height="401" width="300" condition="Container.Content(artists) | Container.Content(albums)">
 \t\t\t\t\t<control type="group">
-\t\t\t\t\t\t<top>150</top>
+\t\t\t\t\t\t<top>20</top>
 \t\t\t\t\t\t<include content="InfoWallMusicLayout">
 \t\t\t\t\t\t\t<param name="fallback_image" value="DefaultMusicSongs.png" />
 \t\t\t\t\t\t</include>
@@ -278,9 +522,9 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<focusedlayout height="401" width="300" condition="Container.Content(artists) | Container.Content(albums)">
 \t\t\t\t\t<control type="group">
 \t\t\t\t\t\t<depth>DepthContentPopout</depth>
-\t\t\t\t\t\t<top>150</top>
-\t\t\t\t\t\t<animation effect="zoom" start="100" end="106" time="120" tween="sine" easing="inout" center="160,350">Focus</animation>
-\t\t\t\t\t\t<animation effect="zoom" start="106" end="100" time="120" tween="sine" easing="inout" center="160,350">UnFocus</animation>
+\t\t\t\t\t\t<top>20</top>
+\t\t\t\t\t\t<animation effect="zoom" start="100" end="106" time="120" tween="sine" easing="inout" center="160,220">Focus</animation>
+\t\t\t\t\t\t<animation effect="zoom" start="106" end="100" time="120" tween="sine" easing="inout" center="160,220">UnFocus</animation>
 \t\t\t\t\t\t<include content="InfoWallMusicLayout">
 \t\t\t\t\t\t\t<param name="fallback_image" value="DefaultMusicSongs.png" />
 \t\t\t\t\t\t\t<param name="focused" value="true" />
@@ -289,7 +533,7 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t</focusedlayout>
 \t\t\t\t<itemlayout height="401" width="300" condition="Container.Content(addons)">
 \t\t\t\t\t<control type="group">
-\t\t\t\t\t\t<top>150</top>
+\t\t\t\t\t\t<top>20</top>
 \t\t\t\t\t\t<include content="InfoWallMusicLayout">
 \t\t\t\t\t\t\t<param name="fallback_image" value="DefaultAddon.png" />
 \t\t\t\t\t\t</include>
@@ -298,9 +542,9 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<focusedlayout height="401" width="300" condition="Container.Content(addons)">
 \t\t\t\t\t<control type="group">
 \t\t\t\t\t\t<depth>DepthContentPopout</depth>
-\t\t\t\t\t\t<top>150</top>
-\t\t\t\t\t\t<animation effect="zoom" start="100" end="106" time="120" tween="sine" easing="inout" center="160,350">Focus</animation>
-\t\t\t\t\t\t<animation effect="zoom" start="106" end="100" time="120" tween="sine" easing="inout" center="160,350">UnFocus</animation>
+\t\t\t\t\t\t<top>20</top>
+\t\t\t\t\t\t<animation effect="zoom" start="100" end="106" time="120" tween="sine" easing="inout" center="160,220">Focus</animation>
+\t\t\t\t\t\t<animation effect="zoom" start="106" end="100" time="120" tween="sine" easing="inout" center="160,220">UnFocus</animation>
 \t\t\t\t\t\t<include content="InfoWallMusicLayout">
 \t\t\t\t\t\t\t<param name="fallback_image" value="DefaultAddon.png" />
 \t\t\t\t\t\t\t<param name="focused" value="true" />
@@ -309,7 +553,7 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t</focusedlayout>
 \t\t\t\t<itemlayout height="401" width="300" condition="Container.Content(favourites)">
 \t\t\t\t\t<control type="group">
-\t\t\t\t\t\t<top>150</top>
+\t\t\t\t\t\t<top>20</top>
 \t\t\t\t\t\t<include content="InfoWallMusicLayout">
 \t\t\t\t\t\t\t<param name="fallback_image" value="DefaultFavourites.png" />
 \t\t\t\t\t\t</include>
@@ -318,9 +562,9 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<focusedlayout height="401" width="300" condition="Container.Content(favourites)">
 \t\t\t\t\t<control type="group">
 \t\t\t\t\t\t<depth>DepthContentPopout</depth>
-\t\t\t\t\t\t<top>150</top>
-\t\t\t\t\t\t<animation effect="zoom" start="100" end="106" time="120" tween="sine" easing="inout" center="160,350">Focus</animation>
-\t\t\t\t\t\t<animation effect="zoom" start="106" end="100" time="120" tween="sine" easing="inout" center="160,350">UnFocus</animation>
+\t\t\t\t\t\t<top>20</top>
+\t\t\t\t\t\t<animation effect="zoom" start="100" end="106" time="120" tween="sine" easing="inout" center="160,220">Focus</animation>
+\t\t\t\t\t\t<animation effect="zoom" start="106" end="100" time="120" tween="sine" easing="inout" center="160,220">UnFocus</animation>
 \t\t\t\t\t\t<include content="InfoWallMusicLayout">
 \t\t\t\t\t\t\t<param name="fallback_image" value="DefaultFavourites.png" />
 \t\t\t\t\t\t\t<param name="focused" value="true" />
@@ -385,7 +629,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t</include>
 \t\t\t\t\t<control type="group">
 \t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t<height>490</height>
+\t\t\t\t\t\t<height>460</height>
 \t\t\t\t\t\t<control type="grouplist" id="19001">
 \t\t\t\t\t\t\t<include>WidgetGroupListCommon</include>
 \t\t\t\t\t\t\t<ondown>19200</ondown>
@@ -403,138 +647,204 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="group">
 \t\t\t\t\t\t<left>50</left>
-\t\t\t\t\t\t<top>490</top>
+\t\t\t\t\t\t<top>470</top>
 \t\t\t\t\t\t<right>30</right>
 \t\t\t\t\t\t<bottom>75</bottom>
 \t\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t\t<left>15</left>
+\t\t\t\t\t\t\t<left>12</left>
 \t\t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t\t<width>900</width>
+\t\t\t\t\t\t\t<width>1100</width>
 \t\t\t\t\t\t\t<height>44</height>
-\t\t\t\t\t\t\t<font>font24_title</font>
+\t\t\t\t\t\t\t<font>font30_title</font>
 \t\t\t\t\t\t\t<textcolor>white</textcolor>
-\t\t\t\t\t\t\t<label>Disney+ • Acesso Rápido</label>
+\t\t\t\t\t\t\t<label>Acesso Rápido • Disney+ &amp; Netflix</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="panel" id="19200">
 \t\t\t\t\t\t\t<left>0</left>
-\t\t\t\t\t\t\t<top>48</top>
-\t\t\t\t\t\t\t<width>100%</width>
-\t\t\t\t\t\t\t<height>260</height>
-\t\t\t\t\t\t\t<orientation>horizontal</orientation>
+\t\t\t\t\t\t\t<top>50</top>
+\t\t\t\t\t\t\t<width>1370</width>
+\t\t\t\t\t\t\t<height>450</height>
+\t\t\t\t\t\t\t<orientation>vertical</orientation>
 \t\t\t\t\t\t\t<onleft>9000</onleft>
-\t\t\t\t\t\t\t<onright>19200</onright>
+\t\t\t\t\t\t\t<onright>9000</onright>
 \t\t\t\t\t\t\t<onup>19100</onup>
 \t\t\t\t\t\t\t<ondown>19200</ondown>
 \t\t\t\t\t\t\t<preloaditems>2</preloaditems>
 \t\t\t\t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
-\t\t\t\t\t\t\t<itemlayout width="275" height="220">
+\t\t\t\t\t\t\t<itemlayout width="336" height="218">
 \t\t\t\t\t\t\t\t<control type="group">
 \t\t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t\t<left>0</left>
-\t\t\t\t\t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t\t\t\t\t<width>265</width>
-\t\t\t\t\t\t\t\t\t\t<height>210</height>
-\t\t\t\t\t\t\t\t\t\t<texture>dialogs/dialog-bg-nobo.png</texture>
+\t\t\t\t\t\t\t\t\t\t<left>6</left>
+\t\t\t\t\t\t\t\t\t\t<top>6</top>
+\t\t\t\t\t\t\t\t\t\t<width>320</width>
+\t\t\t\t\t\t\t\t\t\t<height>204</height>
+\t\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
 \t\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t\t\t\t<bordersize>20</bordersize>
+\t\t\t\t\t\t\t\t\t\t<bordersize>4</bordersize>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t\t<left>52</left>
-\t\t\t\t\t\t\t\t\t\t<top>28</top>
-\t\t\t\t\t\t\t\t\t\t<width>160</width>
-\t\t\t\t\t\t\t\t\t\t<height>104</height>
+\t\t\t\t\t\t\t\t\t\t<left>10</left>
+\t\t\t\t\t\t\t\t\t\t<top>10</top>
+\t\t\t\t\t\t\t\t\t\t<width>312</width>
+\t\t\t\t\t\t\t\t\t\t<height>4</height>
+\t\t\t\t\t\t\t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t\t<visible>String.IsEqual(ListItem.Property(brand),netflix)</visible>
+\t\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t\t<left>10</left>
+\t\t\t\t\t\t\t\t\t\t<top>10</top>
+\t\t\t\t\t\t\t\t\t\t<width>312</width>
+\t\t\t\t\t\t\t\t\t\t<height>4</height>
+\t\t\t\t\t\t\t\t\t\t<texture colordiffuse="disney_accent">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t\t<visible>!String.IsEqual(ListItem.Property(brand),netflix)</visible>
+\t\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t\t<left>92</left>
+\t\t\t\t\t\t\t\t\t\t<top>26</top>
+\t\t\t\t\t\t\t\t\t\t<width>148</width>
+\t\t\t\t\t\t\t\t\t\t<height>92</height>
 \t\t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
 \t\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="textbox">
-\t\t\t\t\t\t\t\t\t\t<left>24</left>
-\t\t\t\t\t\t\t\t\t\t<top>140</top>
-\t\t\t\t\t\t\t\t\t\t<width>217</width>
-\t\t\t\t\t\t\t\t\t\t<height>48</height>
+\t\t\t\t\t\t\t\t\t\t<left>20</left>
+\t\t\t\t\t\t\t\t\t\t<top>124</top>
+\t\t\t\t\t\t\t\t\t\t<width>292</width>
+\t\t\t\t\t\t\t\t\t\t<height>46</height>
 \t\t\t\t\t\t\t\t\t\t<font>font12</font>
+\t\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t\t\t\t<align>center</align>
 \t\t\t\t\t\t\t\t\t\t<aligny>center</aligny>
 \t\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t\t\t\t<left>20</left>
+\t\t\t\t\t\t\t\t\t\t<top>170</top>
+\t\t\t\t\t\t\t\t\t\t<width>292</width>
+\t\t\t\t\t\t\t\t\t\t<height>28</height>
+\t\t\t\t\t\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t\t\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Property(sub)]</label>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t</itemlayout>
-\t\t\t\t\t\t\t<focusedlayout width="275" height="220">
+\t\t\t\t\t\t\t<focusedlayout width="336" height="218">
 \t\t\t\t\t\t\t\t<control type="group">
-\t\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="105" time="120" tween="sine" easing="inout" center="132,105">Focus</animation>
-\t\t\t\t\t\t\t\t\t<animation effect="zoom" start="105" end="100" time="120" tween="sine" easing="inout" center="132,105">UnFocus</animation>
+\t\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="105" time="120" tween="sine" easing="inout" center="166,108">Focus</animation>
+\t\t\t\t\t\t\t\t\t<animation effect="zoom" start="105" end="100" time="120" tween="sine" easing="inout" center="166,108">UnFocus</animation>
 \t\t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t\t<left>0</left>
-\t\t\t\t\t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t\t\t\t\t<width>265</width>
-\t\t\t\t\t\t\t\t\t\t<height>210</height>
-\t\t\t\t\t\t\t\t\t\t<texture>dialogs/dialog-bg-nobo.png</texture>
-\t\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t\t\t\t<bordersize>20</bordersize>
+\t\t\t\t\t\t\t\t\t\t<left>2</left>
+\t\t\t\t\t\t\t\t\t\t<top>2</top>
+\t\t\t\t\t\t\t\t\t\t<width>328</width>
+\t\t\t\t\t\t\t\t\t\t<height>212</height>
+\t\t\t\t\t\t\t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t\t<visible>String.IsEqual(ListItem.Property(brand),netflix)</visible>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t\t<left>-4</left>
-\t\t\t\t\t\t\t\t\t\t<top>-4</top>
-\t\t\t\t\t\t\t\t\t\t<width>273</width>
-\t\t\t\t\t\t\t\t\t\t<height>218</height>
-\t\t\t\t\t\t\t\t\t\t<texture colordiffuse="button_focus">colors/grey.png</texture>
-\t\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t\t\t\t<bordersize>20</bordersize>
+\t\t\t\t\t\t\t\t\t\t<left>2</left>
+\t\t\t\t\t\t\t\t\t\t<top>2</top>
+\t\t\t\t\t\t\t\t\t\t<width>328</width>
+\t\t\t\t\t\t\t\t\t\t<height>212</height>
+\t\t\t\t\t\t\t\t\t\t<texture colordiffuse="disney_accent">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t\t<visible>!String.IsEqual(ListItem.Property(brand),netflix)</visible>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t\t<left>52</left>
-\t\t\t\t\t\t\t\t\t\t<top>28</top>
-\t\t\t\t\t\t\t\t\t\t<width>160</width>
-\t\t\t\t\t\t\t\t\t\t<height>104</height>
+\t\t\t\t\t\t\t\t\t\t<left>6</left>
+\t\t\t\t\t\t\t\t\t\t<top>6</top>
+\t\t\t\t\t\t\t\t\t\t<width>320</width>
+\t\t\t\t\t\t\t\t\t\t<height>204</height>
+\t\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface_focus">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
+\t\t\t\t\t\t\t\t\t\t<bordersize>4</bordersize>
+\t\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t\t<left>92</left>
+\t\t\t\t\t\t\t\t\t\t<top>26</top>
+\t\t\t\t\t\t\t\t\t\t<width>148</width>
+\t\t\t\t\t\t\t\t\t\t<height>92</height>
 \t\t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
 \t\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="textbox">
-\t\t\t\t\t\t\t\t\t\t<left>24</left>
-\t\t\t\t\t\t\t\t\t\t<top>140</top>
-\t\t\t\t\t\t\t\t\t\t<width>217</width>
-\t\t\t\t\t\t\t\t\t\t<height>48</height>
+\t\t\t\t\t\t\t\t\t\t<left>20</left>
+\t\t\t\t\t\t\t\t\t\t<top>124</top>
+\t\t\t\t\t\t\t\t\t\t<width>292</width>
+\t\t\t\t\t\t\t\t\t\t<height>46</height>
 \t\t\t\t\t\t\t\t\t\t<font>font12</font>
+\t\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t\t\t\t<align>center</align>
 \t\t\t\t\t\t\t\t\t\t<aligny>center</aligny>
 \t\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t\t\t\t<left>20</left>
+\t\t\t\t\t\t\t\t\t\t<top>170</top>
+\t\t\t\t\t\t\t\t\t\t<width>292</width>
+\t\t\t\t\t\t\t\t\t\t<height>28</height>
+\t\t\t\t\t\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Property(sub)]</label>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t</focusedlayout>
 \t\t\t\t\t\t\t<content>
 \t\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t\t<label>Marcas</label>
-\t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=brands&quot;,return)</onclick>
-\t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/addons.png</thumb>
+\t\t\t\t\t\t\t\t\t<label>Disney+ Continuar</label>
+\t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=continue_watching&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t\t<thumb>special://home/addons/slyguy.disney.plus/icon.png</thumb>
+\t\t\t\t\t\t\t\t\t<property name="brand">disney</property>
+\t\t\t\t\t\t\t\t\t<property name="sub">Retomar no Disney+</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t\t<label>Filmes</label>
+\t\t\t\t\t\t\t\t\t<label>Disney+ Filmes</label>
 \t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=movies&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/movies.png</thumb>
+\t\t\t\t\t\t\t\t\t<property name="brand">disney</property>
+\t\t\t\t\t\t\t\t\t<property name="sub">Catálogo Disney+</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t\t<label>Séries</label>
+\t\t\t\t\t\t\t\t\t<label>Disney+ Séries</label>
 \t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=series&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/tv.png</thumb>
+\t\t\t\t\t\t\t\t\t<property name="brand">disney</property>
+\t\t\t\t\t\t\t\t\t<property name="sub">Séries e temporadas</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t\t<label>Originais</label>
-\t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=originals&quot;,return)</onclick>
-\t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/videos.png</thumb>
+\t\t\t\t\t\t\t\t\t<label>Disney+ Marcas</label>
+\t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=brands&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/addons.png</thumb>
+\t\t\t\t\t\t\t\t\t<property name="brand">disney</property>
+\t\t\t\t\t\t\t\t\t<property name="sub">Pixar, Marvel, Star Wars</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t\t<label>Continuar Assistindo</label>
-\t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=continue_watching&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t\t<label>Netflix Continuar</label>
+\t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list/continueWatching/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.netflix/resources/media/icon.png</thumb>
+\t\t\t\t\t\t\t\t\t<property name="brand">netflix</property>
+\t\t\t\t\t\t\t\t\t<property name="sub">Retomar na Netflix</property>
+\t\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t\t<label>Netflix Minha Lista</label>
+\t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list_sorted/myList/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/favourites.png</thumb>
+\t\t\t\t\t\t\t\t\t<property name="brand">netflix</property>
+\t\t\t\t\t\t\t\t\t<property name="sub">Favoritos Netflix</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t\t<label>Minha Lista</label>
-\t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=watchlist&quot;,return)</onclick>
-\t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/favourites.png</thumb>
+\t\t\t\t\t\t\t\t\t<label>Netflix Filmes</label>
+\t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/genres/movies/34399/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/movies.png</thumb>
+\t\t\t\t\t\t\t\t\t<property name="brand">netflix</property>
+\t\t\t\t\t\t\t\t\t<property name="sub">Catálogo Netflix</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t\t<label>Buscar</label>
-\t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=search&quot;,return)</onclick>
-\t\t\t\t\t\t\t\t\t<thumb>icons/search.png</thumb>
+\t\t\t\t\t\t\t\t\t<label>Netflix Séries</label>
+\t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/genres/tvshows/83/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/tv.png</thumb>
+\t\t\t\t\t\t\t\t\t<property name="brand">netflix</property>
+\t\t\t\t\t\t\t\t\t<property name="sub">Séries e Originais</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t</content>
 \t\t\t\t\t\t</control>
@@ -545,18 +855,75 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<include content="Visible_Right_Delayed">
 \t\t\t\t\t\t<param name="id" value="disney"/>
 \t\t\t\t\t</include>
-\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t<left>65</left>
-\t\t\t\t\t\t<top>95</top>
-\t\t\t\t\t\t<width>900</width>
-\t\t\t\t\t\t<height>48</height>
-\t\t\t\t\t\t<font>font32_title</font>
-\t\t\t\t\t\t<textcolor>white</textcolor>
-\t\t\t\t\t\t<label>Disney+ • Catálogo</label>
+\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t<left>0</left>
+\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t<width>1458</width>
+\t\t\t\t\t\t<height>1080</height>
+\t\t\t\t\t\t<aspectratio>scale</aspectratio>
+\t\t\t\t\t\t<colordiffuse>34FFFFFF</colordiffuse>
+\t\t\t\t\t\t<texture background="true">special://home/addons/slyguy.disney.plus/fanart.jpg</texture>
+\t\t\t\t\t</control>
+\t\t\t\t\t<control type="group">
+\t\t\t\t\t\t<left>56</left>
+\t\t\t\t\t\t<top>92</top>
+\t\t\t\t\t\t<width>1340</width>
+\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>0</left>
+\t\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t\t<width>1340</width>
+\t\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t\t<texture colordiffuse="hero_glass">colors/black.png</texture>
+\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
+\t\t\t\t\t\t\t<bordersize>4</bordersize>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>0</left>
+\t\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t\t<width>6</width>
+\t\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t\t<texture colordiffuse="disney_accent">colors/white.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>24</left>
+\t\t\t\t\t\t\t<top>22</top>
+\t\t\t\t\t\t\t<width>116</width>
+\t\t\t\t\t\t\t<height>116</height>
+\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">special://home/addons/slyguy.disney.plus/icon.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>164</left>
+\t\t\t\t\t\t\t<top>22</top>
+\t\t\t\t\t\t\t<width>1140</width>
+\t\t\t\t\t\t\t<height>48</height>
+\t\t\t\t\t\t\t<font>font36_title</font>
+\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t<label>Disney+ • Catálogo &amp; Streaming</label>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>164</left>
+\t\t\t\t\t\t\t<top>76</top>
+\t\t\t\t\t\t\t<width>1140</width>
+\t\t\t\t\t\t\t<height>34</height>
+\t\t\t\t\t\t\t<font>font12</font>
+\t\t\t\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t\t\t\t<label>1080p • VPU Hardware RK3229 • Widevine L3 • Áudio HDMI 48 kHz</label>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>164</left>
+\t\t\t\t\t\t\t<top>112</top>
+\t\t\t\t\t\t\t<width>1140</width>
+\t\t\t\t\t\t\t<height>30</height>
+\t\t\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t\t\t<textcolor>disney_accent</textcolor>
+\t\t\t\t\t\t\t<label>Selecione uma seção abaixo ou pressione OK em Menu Completo</label>
+\t\t\t\t\t\t</control>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="panel" id="19510">
 \t\t\t\t\t\t<left>50</left>
-\t\t\t\t\t\t<top>155</top>
+\t\t\t\t\t\t<top>274</top>
 \t\t\t\t\t\t<right>30</right>
 \t\t\t\t\t\t<bottom>80</bottom>
 \t\t\t\t\t\t<orientation>vertical</orientation>
@@ -566,76 +933,103 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t<ondown>19510</ondown>
 \t\t\t\t\t\t<preloaditems>2</preloaditems>
 \t\t\t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
-\t\t\t\t\t\t<itemlayout width="340" height="230">
+\t\t\t\t\t\t<itemlayout width="336" height="292">
 \t\t\t\t\t\t\t<control type="group">
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>0</left>
-\t\t\t\t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t\t\t\t<width>324</width>
-\t\t\t\t\t\t\t\t\t<height>214</height>
-\t\t\t\t\t\t\t\t\t<texture>dialogs/dialog-bg-nobo.png</texture>
+\t\t\t\t\t\t\t\t\t<left>6</left>
+\t\t\t\t\t\t\t\t\t<top>6</top>
+\t\t\t\t\t\t\t\t\t<width>320</width>
+\t\t\t\t\t\t\t\t\t<height>272</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
 \t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t\t\t<bordersize>20</bordersize>
+\t\t\t\t\t\t\t\t\t<bordersize>4</bordersize>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>72</left>
-\t\t\t\t\t\t\t\t\t<top>28</top>
-\t\t\t\t\t\t\t\t\t<width>180</width>
-\t\t\t\t\t\t\t\t\t<height>106</height>
+\t\t\t\t\t\t\t\t\t<left>10</left>
+\t\t\t\t\t\t\t\t\t<top>10</top>
+\t\t\t\t\t\t\t\t\t<width>312</width>
+\t\t\t\t\t\t\t\t\t<height>4</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="disney_accent">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>82</left>
+\t\t\t\t\t\t\t\t\t<top>38</top>
+\t\t\t\t\t\t\t\t\t<width>168</width>
+\t\t\t\t\t\t\t\t\t<height>110</height>
 \t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
 \t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="textbox">
-\t\t\t\t\t\t\t\t\t<left>24</left>
-\t\t\t\t\t\t\t\t\t<top>142</top>
-\t\t\t\t\t\t\t\t\t<width>276</width>
-\t\t\t\t\t\t\t\t\t<height>48</height>
-\t\t\t\t\t\t\t\t\t<font>font12</font>
+\t\t\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t\t\t<top>160</top>
+\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<height>50</height>
+\t\t\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t\t\t<align>center</align>
 \t\t\t\t\t\t\t\t\t<aligny>center</aligny>
 \t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t\t\t<top>216</top>
+\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<height>32</height>
+\t\t\t\t\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Property(sub)]</label>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t</itemlayout>
-\t\t\t\t\t\t<focusedlayout width="340" height="230">
+\t\t\t\t\t\t<focusedlayout width="336" height="292">
 \t\t\t\t\t\t\t<control type="group">
-\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="105" time="120" tween="sine" easing="inout" center="162,107">Focus</animation>
-\t\t\t\t\t\t\t\t<animation effect="zoom" start="105" end="100" time="120" tween="sine" easing="inout" center="162,107">UnFocus</animation>
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="105" time="120" tween="sine" easing="inout" center="166,142">Focus</animation>
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="105" end="100" time="120" tween="sine" easing="inout" center="166,142">UnFocus</animation>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>0</left>
-\t\t\t\t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t\t\t\t<width>324</width>
-\t\t\t\t\t\t\t\t\t<height>214</height>
-\t\t\t\t\t\t\t\t\t<texture>dialogs/dialog-bg-nobo.png</texture>
-\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t\t\t<bordersize>20</bordersize>
+\t\t\t\t\t\t\t\t\t<left>2</left>
+\t\t\t\t\t\t\t\t\t<top>2</top>
+\t\t\t\t\t\t\t\t\t<width>328</width>
+\t\t\t\t\t\t\t\t\t<height>280</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="disney_accent">colors/white.png</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>-4</left>
-\t\t\t\t\t\t\t\t\t<top>-4</top>
-\t\t\t\t\t\t\t\t\t<width>332</width>
-\t\t\t\t\t\t\t\t\t<height>222</height>
-\t\t\t\t\t\t\t\t\t<texture colordiffuse="button_focus">colors/grey.png</texture>
+\t\t\t\t\t\t\t\t\t<left>6</left>
+\t\t\t\t\t\t\t\t\t<top>6</top>
+\t\t\t\t\t\t\t\t\t<width>320</width>
+\t\t\t\t\t\t\t\t\t<height>272</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface_focus">colors/white.png</texture>
 \t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
-\t\t\t\t\t\t\t\t\t<bordersize>20</bordersize>
+\t\t\t\t\t\t\t\t\t<bordersize>4</bordersize>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t\t\t<left>72</left>
-\t\t\t\t\t\t\t\t\t<top>28</top>
-\t\t\t\t\t\t\t\t\t<width>180</width>
-\t\t\t\t\t\t\t\t\t<height>106</height>
+\t\t\t\t\t\t\t\t\t<left>82</left>
+\t\t\t\t\t\t\t\t\t<top>38</top>
+\t\t\t\t\t\t\t\t\t<width>168</width>
+\t\t\t\t\t\t\t\t\t<height>110</height>
 \t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
 \t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="textbox">
-\t\t\t\t\t\t\t\t\t<left>24</left>
-\t\t\t\t\t\t\t\t\t<top>142</top>
-\t\t\t\t\t\t\t\t\t<width>276</width>
-\t\t\t\t\t\t\t\t\t<height>48</height>
-\t\t\t\t\t\t\t\t\t<font>font12</font>
+\t\t\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t\t\t<top>160</top>
+\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<height>50</height>
+\t\t\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t\t\t<align>center</align>
 \t\t\t\t\t\t\t\t\t<aligny>center</aligny>
 \t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t\t\t<top>216</top>
+\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<height>32</height>
+\t\t\t\t\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Property(sub)]</label>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t</focusedlayout>
@@ -643,42 +1037,50 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>Menu Completo</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/&quot;,return)</onclick>
-\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/movies.png</thumb>
-\t\t\t\t\t\t\t</item>
-\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Marcas</label>
-\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=brands&quot;,return)</onclick>
-\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/addons.png</thumb>
-\t\t\t\t\t\t\t</item>
-\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Filmes</label>
-\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=movies&quot;,return)</onclick>
-\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/movies.png</thumb>
-\t\t\t\t\t\t\t</item>
-\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Séries</label>
-\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=series&quot;,return)</onclick>
-\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/tv.png</thumb>
-\t\t\t\t\t\t\t</item>
-\t\t\t\t\t\t\t<item>
-\t\t\t\t\t\t\t\t<label>Originais</label>
-\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=originals&quot;,return)</onclick>
-\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/videos.png</thumb>
+\t\t\t\t\t\t\t\t<thumb>special://home/addons/slyguy.disney.plus/icon.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Página inicial Disney+</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>Continuar Assistindo</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=continue_watching&quot;,return)</onclick>
-\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/favourites.png</thumb>
+\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/videos.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Retomar de onde parou</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>Minha Lista</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=watchlist&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/favourites.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Títulos salvos</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>Marcas</label>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=brands&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/addons.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Disney, Pixar, Marvel, Star Wars</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>Filmes</label>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=movies&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/movies.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Catálogo completo</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>Séries</label>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=series&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/tv.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Temporadas e episódios</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>Originais</label>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=originals&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/videos.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Exclusivos Disney+</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>Buscar</label>
 \t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://slyguy.disney.plus/?_=search&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/search.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Pesquisar no Disney+</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t</content>
 \t\t\t\t\t</control>
@@ -688,32 +1090,234 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<include content="Visible_Right_Delayed">
 \t\t\t\t\t\t<param name="id" value="netflix"/>
 \t\t\t\t\t</include>
-\t\t\t\t\t<control type="group">
-\t\t\t\t\t\t<top>85</top>
-\t\t\t\t\t\t<height>220</height>
-\t\t\t\t\t\t<include content="ImageWidget">
-\t\t\t\t\t\t\t<param name="text_label" value="Netflix (Widevine L3 • 720p)" />
-\t\t\t\t\t\t\t<param name="button_label" value="Abrir Netflix" />
-\t\t\t\t\t\t\t<param name="button_onclick" value='ActivateWindow(10025,"plugin://plugin.video.netflix/",return)' />
-\t\t\t\t\t\t\t<param name="button_id" value="19610" />
-\t\t\t\t\t\t\t<param name="visible_2" value="false" />
-\t\t\t\t\t\t</include>
+\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t<left>0</left>
+\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t<width>1458</width>
+\t\t\t\t\t\t<height>1080</height>
+\t\t\t\t\t\t<aspectratio>scale</aspectratio>
+\t\t\t\t\t\t<colordiffuse>34FFFFFF</colordiffuse>
+\t\t\t\t\t\t<texture background="true">special://home/addons/plugin.video.netflix/resources/media/fanart.jpg</texture>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="group">
-\t\t\t\t\t\t<top>320</top>
-\t\t\t\t\t\t<bottom>0</bottom>
-\t\t\t\t\t\t<control type="grouplist" id="19601">
-\t\t\t\t\t\t\t<include>WidgetGroupListCommon</include>
-\t\t\t\t\t\t\t<include content="WidgetListSquare">
-\t\t\t\t\t\t\t\t<param name="content_path" value="addons://sources/video/"/>
-\t\t\t\t\t\t\t\t<param name="widget_header" value="Apps de Streaming"/>
-\t\t\t\t\t\t\t\t<param name="widget_target" value="videos"/>
-\t\t\t\t\t\t\t\t<param name="sortby" value="lastused"/>
-\t\t\t\t\t\t\t\t<param name="sortorder" value="descending"/>
-\t\t\t\t\t\t\t\t<param name="list_id" value="19620"/>
-\t\t\t\t\t\t\t\t<param name="fallback_icon" value="DefaultAddon.png"/>
-\t\t\t\t\t\t\t</include>
+\t\t\t\t\t\t<left>56</left>
+\t\t\t\t\t\t<top>92</top>
+\t\t\t\t\t\t<width>1340</width>
+\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>0</left>
+\t\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t\t<width>1340</width>
+\t\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t\t<texture colordiffuse="hero_glass">colors/black.png</texture>
+\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
+\t\t\t\t\t\t\t<bordersize>4</bordersize>
 \t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>0</left>
+\t\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t\t<width>6</width>
+\t\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>24</left>
+\t\t\t\t\t\t\t<top>22</top>
+\t\t\t\t\t\t\t<width>116</width>
+\t\t\t\t\t\t\t<height>116</height>
+\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">special://home/addons/plugin.video.netflix/resources/media/icon.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>164</left>
+\t\t\t\t\t\t\t<top>22</top>
+\t\t\t\t\t\t\t<width>1140</width>
+\t\t\t\t\t\t\t<height>48</height>
+\t\t\t\t\t\t\t<font>font36_title</font>
+\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t<label>Netflix • Catálogo &amp; Streaming</label>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>164</left>
+\t\t\t\t\t\t\t<top>76</top>
+\t\t\t\t\t\t\t<width>1140</width>
+\t\t\t\t\t\t\t<height>34</height>
+\t\t\t\t\t\t\t<font>font12</font>
+\t\t\t\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t\t\t\t<label>1080p • VP9 / HEVC VPU RK3229 • Widevine L3 • Áudio HDMI 48 kHz</label>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>164</left>
+\t\t\t\t\t\t\t<top>112</top>
+\t\t\t\t\t\t\t<width>1140</width>
+\t\t\t\t\t\t\t<height>30</height>
+\t\t\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t\t\t<textcolor>netflix_accent</textcolor>
+\t\t\t\t\t\t\t<label>Perfis, Recomendações, Filmes e Séries em modo Wall 16:9</label>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t</control>
+\t\t\t\t\t<control type="panel" id="19610">
+\t\t\t\t\t\t<left>50</left>
+\t\t\t\t\t\t<top>274</top>
+\t\t\t\t\t\t<right>30</right>
+\t\t\t\t\t\t<bottom>80</bottom>
+\t\t\t\t\t\t<orientation>vertical</orientation>
+\t\t\t\t\t\t<onleft>9000</onleft>
+\t\t\t\t\t\t<onright>9000</onright>
+\t\t\t\t\t\t<onup>19610</onup>
+\t\t\t\t\t\t<ondown>19610</ondown>
+\t\t\t\t\t\t<preloaditems>2</preloaditems>
+\t\t\t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
+\t\t\t\t\t\t<itemlayout width="336" height="292">
+\t\t\t\t\t\t\t<control type="group">
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>6</left>
+\t\t\t\t\t\t\t\t\t<top>6</top>
+\t\t\t\t\t\t\t\t\t<width>320</width>
+\t\t\t\t\t\t\t\t\t<height>272</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
+\t\t\t\t\t\t\t\t\t<bordersize>4</bordersize>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>10</left>
+\t\t\t\t\t\t\t\t\t<top>10</top>
+\t\t\t\t\t\t\t\t\t<width>312</width>
+\t\t\t\t\t\t\t\t\t<height>4</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>82</left>
+\t\t\t\t\t\t\t\t\t<top>38</top>
+\t\t\t\t\t\t\t\t\t<width>168</width>
+\t\t\t\t\t\t\t\t\t<height>110</height>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
+\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="textbox">
+\t\t\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t\t\t<top>160</top>
+\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<height>50</height>
+\t\t\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t\t\t<top>216</top>
+\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<height>32</height>
+\t\t\t\t\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Property(sub)]</label>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t</itemlayout>
+\t\t\t\t\t\t<focusedlayout width="336" height="292">
+\t\t\t\t\t\t\t<control type="group">
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="105" time="120" tween="sine" easing="inout" center="166,142">Focus</animation>
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="105" end="100" time="120" tween="sine" easing="inout" center="166,142">UnFocus</animation>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>2</left>
+\t\t\t\t\t\t\t\t\t<top>2</top>
+\t\t\t\t\t\t\t\t\t<width>328</width>
+\t\t\t\t\t\t\t\t\t<height>280</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>6</left>
+\t\t\t\t\t\t\t\t\t<top>6</top>
+\t\t\t\t\t\t\t\t\t<width>320</width>
+\t\t\t\t\t\t\t\t\t<height>272</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface_focus">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
+\t\t\t\t\t\t\t\t\t<bordersize>4</bordersize>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>82</left>
+\t\t\t\t\t\t\t\t\t<top>38</top>
+\t\t\t\t\t\t\t\t\t<width>168</width>
+\t\t\t\t\t\t\t\t\t<height>110</height>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
+\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="textbox">
+\t\t\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t\t\t<top>160</top>
+\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<height>50</height>
+\t\t\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t\t\t<top>216</top>
+\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<height>32</height>
+\t\t\t\t\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Property(sub)]</label>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t</focusedlayout>
+\t\t\t\t\t\t<content>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>Menu Completo</label>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.netflix/resources/media/icon.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Perfis e início Netflix</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>Continuar Assistindo</label>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list/continueWatching/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/videos.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Retomar de onde parou</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>Minha Lista</label>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list_sorted/myList/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/favourites.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Títulos salvos</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>Novidades</label>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list_sorted/newRelease/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/addons.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Lançamentos recentes</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>Originais Netflix</label>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list_sorted/netflixOriginals/839338/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/videos.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Produções originais</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>Filmes</label>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/genres/movies/34399/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/movies.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Filmes por gênero</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>Séries</label>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/genres/tvshows/83/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/tv.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Séries e temporadas</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>Buscar</label>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/search/search/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<thumb>icons/search.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Pesquisar na Netflix</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t</content>
 \t\t\t\t\t</control>
 \t\t\t\t</control>
 \t\t\t\t<control type="group" id="19700">
@@ -721,32 +1325,195 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<include content="Visible_Right_Delayed">
 \t\t\t\t\t\t<param name="id" value="youtube"/>
 \t\t\t\t\t</include>
-\t\t\t\t\t<control type="group">
-\t\t\t\t\t\t<top>85</top>
-\t\t\t\t\t\t<height>220</height>
-\t\t\t\t\t\t<include content="ImageWidget">
-\t\t\t\t\t\t\t<param name="text_label" value="YouTube" />
-\t\t\t\t\t\t\t<param name="button_label" value="Abrir YouTube" />
-\t\t\t\t\t\t\t<param name="button_onclick" value='ActivateWindow(10025,"plugin://plugin.video.youtube/",return)' />
-\t\t\t\t\t\t\t<param name="button_id" value="19710" />
-\t\t\t\t\t\t\t<param name="visible_2" value="false" />
-\t\t\t\t\t\t</include>
+\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t<left>0</left>
+\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t<width>1458</width>
+\t\t\t\t\t\t<height>1080</height>
+\t\t\t\t\t\t<aspectratio>scale</aspectratio>
+\t\t\t\t\t\t<colordiffuse>34FFFFFF</colordiffuse>
+\t\t\t\t\t\t<texture background="true">special://home/addons/plugin.video.youtube/resources/media/fanart.jpg</texture>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="group">
-\t\t\t\t\t\t<top>320</top>
-\t\t\t\t\t\t<bottom>0</bottom>
-\t\t\t\t\t\t<control type="grouplist" id="19701">
-\t\t\t\t\t\t\t<include>WidgetGroupListCommon</include>
-\t\t\t\t\t\t\t<include content="WidgetListSquare">
-\t\t\t\t\t\t\t\t<param name="content_path" value="addons://sources/video/"/>
-\t\t\t\t\t\t\t\t<param name="widget_header" value="Apps de Streaming"/>
-\t\t\t\t\t\t\t\t<param name="widget_target" value="videos"/>
-\t\t\t\t\t\t\t\t<param name="sortby" value="lastused"/>
-\t\t\t\t\t\t\t\t<param name="sortorder" value="descending"/>
-\t\t\t\t\t\t\t\t<param name="list_id" value="19720"/>
-\t\t\t\t\t\t\t\t<param name="fallback_icon" value="DefaultAddon.png"/>
-\t\t\t\t\t\t\t</include>
+\t\t\t\t\t\t<left>56</left>
+\t\t\t\t\t\t<top>92</top>
+\t\t\t\t\t\t<width>1340</width>
+\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>0</left>
+\t\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t\t<width>1340</width>
+\t\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t\t<texture colordiffuse="hero_glass">colors/black.png</texture>
+\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
+\t\t\t\t\t\t\t<bordersize>4</bordersize>
 \t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>0</left>
+\t\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t\t<width>6</width>
+\t\t\t\t\t\t\t<height>160</height>
+\t\t\t\t\t\t\t<texture colordiffuse="youtube_accent">colors/white.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>24</left>
+\t\t\t\t\t\t\t<top>22</top>
+\t\t\t\t\t\t\t<width>116</width>
+\t\t\t\t\t\t\t<height>116</height>
+\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">special://home/addons/plugin.video.youtube/resources/media/icon.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>164</left>
+\t\t\t\t\t\t\t<top>22</top>
+\t\t\t\t\t\t\t<width>1140</width>
+\t\t\t\t\t\t\t<height>48</height>
+\t\t\t\t\t\t\t<font>font36_title</font>
+\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t<label>YouTube • Vídeos &amp; Ao Vivo</label>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>164</left>
+\t\t\t\t\t\t\t<top>76</top>
+\t\t\t\t\t\t\t<width>1140</width>
+\t\t\t\t\t\t\t<height>34</height>
+\t\t\t\t\t\t\t<font>font12</font>
+\t\t\t\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t\t\t\t<label>1080p • H.264 / VP9 VPU Hardware • Áudio HDMI 48 kHz</label>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t</control>
+\t\t\t\t\t<control type="panel" id="19710">
+\t\t\t\t\t\t<left>50</left>
+\t\t\t\t\t\t<top>274</top>
+\t\t\t\t\t\t<right>30</right>
+\t\t\t\t\t\t<bottom>80</bottom>
+\t\t\t\t\t\t<orientation>horizontal</orientation>
+\t\t\t\t\t\t<onleft>9000</onleft>
+\t\t\t\t\t\t<onright>9000</onright>
+\t\t\t\t\t\t<onup>19710</onup>
+\t\t\t\t\t\t<ondown>19710</ondown>
+\t\t\t\t\t\t<preloaditems>2</preloaditems>
+\t\t\t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
+\t\t\t\t\t\t<itemlayout width="336" height="292">
+\t\t\t\t\t\t\t<control type="group">
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>6</left>
+\t\t\t\t\t\t\t\t\t<top>6</top>
+\t\t\t\t\t\t\t\t\t<width>320</width>
+\t\t\t\t\t\t\t\t\t<height>272</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
+\t\t\t\t\t\t\t\t\t<bordersize>4</bordersize>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>10</left>
+\t\t\t\t\t\t\t\t\t<top>10</top>
+\t\t\t\t\t\t\t\t\t<width>312</width>
+\t\t\t\t\t\t\t\t\t<height>4</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="youtube_accent">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>82</left>
+\t\t\t\t\t\t\t\t\t<top>38</top>
+\t\t\t\t\t\t\t\t\t<width>168</width>
+\t\t\t\t\t\t\t\t\t<height>110</height>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
+\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="textbox">
+\t\t\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t\t\t<top>160</top>
+\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<height>50</height>
+\t\t\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t\t\t<top>216</top>
+\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<height>32</height>
+\t\t\t\t\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Property(sub)]</label>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t</itemlayout>
+\t\t\t\t\t\t<focusedlayout width="336" height="292">
+\t\t\t\t\t\t\t<control type="group">
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="105" time="120" tween="sine" easing="inout" center="166,142">Focus</animation>
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="105" end="100" time="120" tween="sine" easing="inout" center="166,142">UnFocus</animation>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>2</left>
+\t\t\t\t\t\t\t\t\t<top>2</top>
+\t\t\t\t\t\t\t\t\t<width>328</width>
+\t\t\t\t\t\t\t\t\t<height>280</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="youtube_accent">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>6</left>
+\t\t\t\t\t\t\t\t\t<top>6</top>
+\t\t\t\t\t\t\t\t\t<width>320</width>
+\t\t\t\t\t\t\t\t\t<height>272</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface_focus">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t<bordertexture border="21" infill="false">overlays/shadow.png</bordertexture>
+\t\t\t\t\t\t\t\t\t<bordersize>4</bordersize>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>82</left>
+\t\t\t\t\t\t\t\t\t<top>38</top>
+\t\t\t\t\t\t\t\t\t<width>168</width>
+\t\t\t\t\t\t\t\t\t<height>110</height>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
+\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="textbox">
+\t\t\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t\t\t<top>160</top>
+\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<height>50</height>
+\t\t\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t\t\t<top>216</top>
+\t\t\t\t\t\t\t\t\t<width>288</width>
+\t\t\t\t\t\t\t\t\t<height>32</height>
+\t\t\t\t\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Property(sub)]</label>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t</focusedlayout>
+\t\t\t\t\t\t<content>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>Abrir YouTube</label>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.youtube/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.youtube/resources/media/icon.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Menu inicial e inscrições</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>Buscar Vídeos</label>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.youtube/kodion/search/input/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<thumb>icons/search.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Pesquisar no YouTube</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>Apps de Streaming</label>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(Videos,addons://sources/video/,return)</onclick>
+\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/addons.png</thumb>
+\t\t\t\t\t\t\t\t<property name="sub">Todos os add-ons instalados</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t</content>
 \t\t\t\t\t</control>
 \t\t\t\t</control>
 \t\t\t\t<control type="group" id="14000">
@@ -834,7 +1601,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t<param name="id" value="desktop"/>
 \t\t\t\t\t</include>
 \t\t\t\t\t<include content="ImageWidget">
-\t\t\t\t\t\t<param name="text_label" value="Alternar para o modo Desktop AlpineBox (E16 + Navegador + Web Hub)" />
+\t\t\t\t\t\t<param name="text_label" value="Alternar para o modo Desktop AlpineBox (E16 + Navegador + Web Hub) — Atalho: botão TV do controle" />
 \t\t\t\t\t\t<param name="button_label" value="Voltar ao Desktop AlpineBox (E16)" />
 \t\t\t\t\t\t<param name="button_onclick" value="Quit()" />
 \t\t\t\t\t\t<param name="button_id" value="19810" />
@@ -1191,7 +1958,7 @@ def _copy_or_link_dir(src: Path, dst: Path) -> None:
 
 def _patch_estuary_variables_xml(xml_text: str) -> str:
     cleaned = re.sub(
-        r"\s*<variable name=\"AlpineCardThumbVar\">.*?</variable>\s*",
+        r"\s*<variable name=\"Alpine(?:CardThumb|CardSub|HeroMeta)Var\">.*?</variable>\s*",
         "\n",
         xml_text,
         flags=re.DOTALL,
@@ -1442,6 +2209,69 @@ def sync_slyguy_settings(
     return f"ok(ins={inserted})"
 
 
+NETFLIX_VIEWMODE_KEYS: tuple[str, ...] = (
+    "viewmodeprofilesid",
+    "viewmodemainmenuid",
+    "viewmodemylistid",
+    "viewmodefolderid",
+    "viewmodemovieid",
+    "viewmodeshowid",
+    "viewmodeseasonid",
+    "viewmodeepisodeid",
+    "viewmodesearchid",
+    "viewmodeexportedid",
+)
+
+
+def sync_netflix_settings(
+    home_dir: Path,
+    vpu_lib_dir: Path = Path("/usr/local/lib/btv-ffmpeg-v4l2request"),
+) -> str:
+    """Ativa viewmode Wall 500 e perfis VPU no plugin.video.netflix sem tocar no banco/sessao."""
+    settings_path = home_dir / ".kodi" / "userdata" / "addon_data" / "plugin.video.netflix" / "settings.xml"
+    if not settings_path.is_file():
+        return "absent"
+
+    try:
+        root = ET.parse(settings_path).getroot()
+    except (ET.ParseError, OSError):
+        root = ET.Element("settings", {"version": "2"})
+
+    by_id = {el.attrib.get("id", ""): el for el in root.findall("./setting")}
+    desired: dict[str, str] = {
+        "customview": "true",
+        "enable_vp9_profiles": "true",
+    }
+    for vm_key in NETFLIX_VIEWMODE_KEYS:
+        desired[vm_key] = "500"
+    if (vpu_lib_dir / "libavcodec.so.60").is_file():
+        desired["enable_hevc_profiles"] = "true"
+
+    changed = False
+    for sid, want in desired.items():
+        el = by_id.get(sid)
+        if el is None:
+            el = ET.SubElement(root, "setting", {"id": sid, "default": "false"})
+            el.text = want
+            by_id[sid] = el
+            changed = True
+        else:
+            if (el.text or "").strip() != want or el.attrib.get("default") != "false":
+                el.text = want
+                el.attrib["default"] = "false"
+                changed = True
+
+    if changed:
+        tmp_path = settings_path.with_name(f".{settings_path.name}.tmp.{os.getpid()}")
+        tmp_path.write_text(ET.tostring(root, encoding="unicode") + "\n", encoding="utf-8", newline="\n")
+        os.replace(tmp_path, settings_path)
+        return "patched"
+    return "kept"
+
+
+ALSA_HDMI_DEFAULT_DEVICE = "ALSA:default|Default (HDMI 100c0000.i2s0-i2s-hifi i2s-hifi-0)"
+
+
 def patch_guisettings(home_dir: Path) -> str:
     """Atualiza configuracoes seguras no guisettings.xml gerado pelo Kodi (>= 4096 bytes)."""
     gui_path = home_dir / ".kodi" / "userdata" / "guisettings.xml"
@@ -1461,6 +2291,13 @@ def patch_guisettings(home_dir: Path) -> str:
         "addons.unknownsources": "true",
         "lookandfeel.enablerssfeeds": "false",
         "locale.country": "Brazil",
+        "audiooutput.audiodevice": ALSA_HDMI_DEFAULT_DEVICE,
+        "audiooutput.channels": "1",
+        "audiooutput.config": "1",
+        "audiooutput.samplerate": "48000",
+        "audiooutput.passthrough": "false",
+        "audiooutput.streamsilence": "1",
+        "audiooutput.guisoundmode": "1",
         "videoplayer.useprimedecoder": "true",
         "videoplayer.useprimedecoderforhw": "true",
         "videoplayer.useprimerenderer": "0",
@@ -1483,7 +2320,15 @@ def patch_guisettings(home_dir: Path) -> str:
     changed = False
     for el in root.findall(".//setting"):
         sid = el.attrib.get("id", "")
-        if sid in desired:
+        if sid == "audiooutput.audiodevice":
+            cur_dev = (el.text or "").strip()
+            already_alsa_hdmi = cur_dev.startswith("ALSA:default|Default (HDMI") or cur_dev == desired[sid]
+            if not already_alsa_hdmi or el.attrib.get("default") != "false":
+                if not already_alsa_hdmi:
+                    el.text = desired[sid]
+                el.attrib["default"] = "false"
+                changed = True
+        elif sid in desired:
             want = desired[sid]
             if (el.text or "") != want or el.attrib.get("default") != "false":
                 el.text = want
@@ -1585,7 +2430,12 @@ def _should_upgrade_existing(target: Path, userdata: Path, key: str, home_dir: P
     if key == "keymaps/btv_remote.xml":
         kb_match = re.search(r"<keyboard>(.*?)</keyboard>", txt, re.DOTALL)
         has_kb_back = bool(kb_match and "<back>" in kb_match.group(1))
-        return "<home>" not in txt or has_kb_back
+        return (
+            "<home>" not in txt
+            or has_kb_back
+            or "<VirtualKeyboard>" not in txt
+            or "<config>" not in txt
+        )
     return False
 
 
@@ -1628,6 +2478,7 @@ def init_userdata(
     status["skin"] = sync_alpinebox_skin(home_dir, base_skin_dir=base_skin_dir, force=force)
     status["estuary_settings"] = sync_estuary_fallback_settings(home_dir)
     status["slyguy_settings"] = sync_slyguy_settings(home_dir, vpu_lib_dir=vpu_lib_dir)
+    status["netflix_settings"] = sync_netflix_settings(home_dir, vpu_lib_dir=vpu_lib_dir)
     status["guisettings"] = patch_guisettings(home_dir)
     status["addons_db"] = sync_addons_db(home_dir)
 

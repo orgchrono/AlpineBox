@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
 """Daemon seguro para Controle IR + Botoes fisicos SARADC na BTV E9."""
 
+import argparse
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 import glob
 import os
+import re
 import select
 import shutil
 import struct
 import subprocess
+import sys
 import threading
 import time
 
@@ -16,23 +23,90 @@ EV_KEY = 0x01
 EV_MSC = 0x04
 MSC_SCAN = 0x04
 
-KEY_POWER = 116
-KEY_SLEEP = 142
-KEY_WAKEUP = 143
+EVIOCGKEYCODE_V2 = 0x80284504
+EVIOCSKEYCODE_V2 = 0x40284504
+
+KEY_ESC = 1
+KEY_BACKSPACE = 14
+KEY_ENTER = 28
+KEY_F12 = 88
+KEY_HOME = 102
 KEY_UP = 103
-KEY_DOWN = 108
 KEY_LEFT = 105
 KEY_RIGHT = 106
-KEY_ENTER = 28
-KEY_OK = 352
-KEY_BACK = 158
-KEY_ESC = 1
-KEY_MENU = 139
-KEY_VOLUP = 115
+KEY_DOWN = 108
+KEY_MUTE = 113
 KEY_VOLDOWN = 114
-KEY_F12 = 88
+KEY_VOLUP = 115
+KEY_POWER = 116
+KEY_MENU = 139
+KEY_SETUP = 141
+KEY_SLEEP = 142
+KEY_WAKEUP = 143
+KEY_BACK = 158
+KEY_PLAYPAUSE = 164
+KEY_CONFIG = 171
 BTN_MOUSE = 0x110
+KEY_OK = 352
 KEY_TV = 377
+KEY_VIDEO = 393
+
+LINUX_KEYCODES = {
+    "KEY_ESC": KEY_ESC,
+    "KEY_1": 2,
+    "KEY_2": 3,
+    "KEY_3": 4,
+    "KEY_4": 5,
+    "KEY_5": 6,
+    "KEY_6": 7,
+    "KEY_7": 8,
+    "KEY_8": 9,
+    "KEY_9": 10,
+    "KEY_0": 11,
+    "KEY_BACKSPACE": KEY_BACKSPACE,
+    "KEY_ENTER": KEY_ENTER,
+    "KEY_F1": 59,
+    "KEY_F2": 60,
+    "KEY_F3": 61,
+    "KEY_F4": 62,
+    "KEY_F5": 63,
+    "KEY_F6": 64,
+    "KEY_F7": 65,
+    "KEY_F8": 66,
+    "KEY_F9": 67,
+    "KEY_F10": 68,
+    "KEY_F11": 87,
+    "KEY_F12": KEY_F12,
+    "KEY_HOME": KEY_HOME,
+    "KEY_UP": KEY_UP,
+    "KEY_LEFT": KEY_LEFT,
+    "KEY_RIGHT": KEY_RIGHT,
+    "KEY_DOWN": KEY_DOWN,
+    "KEY_MUTE": KEY_MUTE,
+    "KEY_VOLUMEDOWN": KEY_VOLDOWN,
+    "KEY_VOLUMEUP": KEY_VOLUP,
+    "KEY_POWER": KEY_POWER,
+    "KEY_STOP": 128,
+    "KEY_MENU": KEY_MENU,
+    "KEY_SETUP": KEY_SETUP,
+    "KEY_SLEEP": KEY_SLEEP,
+    "KEY_WAKEUP": KEY_WAKEUP,
+    "KEY_BACK": KEY_BACK,
+    "KEY_NEXTSONG": 163,
+    "KEY_PLAYPAUSE": KEY_PLAYPAUSE,
+    "KEY_PREVIOUSSONG": 165,
+    "KEY_CONFIG": KEY_CONFIG,
+    "BTN_MOUSE": BTN_MOUSE,
+    "KEY_OK": KEY_OK,
+    "KEY_INFO": 358,
+    "KEY_TV": KEY_TV,
+    "KEY_TEXT": 388,
+    "KEY_VIDEO": KEY_VIDEO,
+    "KEY_CHANNELUP": 402,
+    "KEY_CHANNELDOWN": 403,
+}
+
+KEYCODE_NAMES = {v: k for k, v in LINUX_KEYCODES.items()}
 
 
 def load_runtime_env():
@@ -41,7 +115,7 @@ def load_runtime_env():
         "BTV_SARADC_THRESHOLD": "120",
         "BTV_MASKROM_HOLD_SEC": "5",
         "BTV_ALLOW_DESTRUCTIVE_MASKROM": "0",
-        "BTV_POWER_SCANCODES": "0x140,0x145,0x40,0x00ff40,0xfe0140,0xfb0408",
+        "BTV_POWER_SCANCODES": "0x140,0x145,0x40,0x00ff40,0xfe0140,0xfb0408,0x40404d",
         "BTV_MODE_TOGGLE_SCANCODES": "",
         "BTV_IR_POWER_ACTION": "standby_3tap_poweroff",
         "BTV_POWER_TRIPLE_TAP_WINDOW_MS": "2500",
@@ -86,6 +160,8 @@ def is_linuxtv_mode(mode_file: str = SESSION_MODE_FILE) -> bool:
             return fh.read().strip().lower() == "linuxtv"
     except OSError:
         return False
+
+
 for tok in CFG["BTV_POWER_SCANCODES"].split(","):
     tok = tok.strip()
     if tok:
@@ -107,6 +183,98 @@ last_power_ts = 0.0
 last_mode_toggle_ts = 0.0
 power_tap_count = 0
 STEP = 18
+
+
+def parse_rc_keymap_toml(keymap_path="/etc/rc_keymaps/btv_e9.toml"):
+    """Extrai pares (scancode_int, keycode_int) de um arquivo rc_keymaps TOML."""
+    if not os.path.exists(keymap_path):
+        return []
+    entries = []
+    in_scancodes = False
+    with open(keymap_path, "r", encoding="utf-8", errors="ignore") as fh:
+        for raw in fh:
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            if line.startswith("["):
+                in_scancodes = line == "[protocols.scancodes]"
+                continue
+            if not in_scancodes or "=" not in line:
+                continue
+            left, right = line.split("=", 1)
+            sc_str = left.strip()
+            key_name = right.strip().strip('"').strip("'")
+            if not sc_str or key_name not in LINUX_KEYCODES:
+                continue
+            try:
+                scancode = int(sc_str, 0)
+            except ValueError:
+                continue
+            entries.append((scancode, LINUX_KEYCODES[key_name]))
+    return entries
+
+
+def _pack_keymap_entry(scancode: int, keycode: int, sc_len: int = 8) -> bytearray:
+    """Empacota struct input_keymap_entry de 40 bytes para EVIOCSKEYCODE_V2."""
+    sc_val = scancode & 0xFFFFFFFFFFFFFFFF
+    if sc_len == 4:
+        return bytearray(struct.pack("<BBHII28s", 0, 4, 0, keycode, sc_val & 0xFFFFFFFF, b"\x00" * 28))
+    return bytearray(struct.pack("<BBHIQ24s", 0, 8, 0, keycode, sc_val, b"\x00" * 24))
+
+
+def find_rc_event_devices():
+    """Retorna apenas /dev/input/event* vinculados a receptores rc-core."""
+    devs = []
+    for ev in sorted(glob.glob("/dev/input/event*")):
+        ev_name = os.path.basename(ev)
+        sys_dev = f"/sys/class/input/{ev_name}/device"
+        try:
+            real_dev = os.path.realpath(sys_dev).lower()
+            if "/rc/" in real_dev or glob.glob(os.path.join(sys_dev, "rc*")):
+                devs.append(ev)
+        except OSError:
+            pass
+    return devs
+
+
+def load_ir_keymap(keymap_path="/etc/rc_keymaps/btv_e9.toml", devices=None):
+    """Carrega scancodes no kernel via ioctl EVIOCSKEYCODE_V2 sem depender de ir-keytable."""
+    if fcntl is None:
+        return {}
+    entries = parse_rc_keymap_toml(keymap_path)
+    if not entries:
+        return {}
+    targets = find_rc_event_devices() if devices is None else list(devices)
+    results = {}
+    for ev in targets:
+        applied = 0
+        try:
+            fd = os.open(ev, os.O_RDWR)
+        except OSError:
+            try:
+                fd = os.open(ev, os.O_RDONLY)
+            except OSError:
+                continue
+        try:
+            for scancode, keycode in entries:
+                ok = False
+                for sc_len in (8, 4):
+                    buf = _pack_keymap_entry(scancode, keycode, sc_len=sc_len)
+                    try:
+                        fcntl.ioctl(fd, EVIOCSKEYCODE_V2, buf, True)
+                        ok = True
+                        break
+                    except OSError:
+                        continue
+                if ok:
+                    applied += 1
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        results[ev] = applied
+    return results
 
 
 def find_emmc_block_devices():
@@ -156,7 +324,8 @@ def user_x11_env():
     env = os.environ.copy()
     env["DISPLAY"] = ":0"
     env["HOME"] = home
-    env["XDG_RUNTIME_DIR"] = f"/run/user/{uid}"
+    btv_rt = f"/tmp/btv-runtime-{uid}"
+    env["XDG_RUNTIME_DIR"] = btv_rt if os.path.isdir(btv_rt) else f"/run/user/{uid}"
     for auth in (f"{home}/.Xauthority", "/root/.Xauthority"):
         if os.path.exists(auth):
             env["XAUTHORITY"] = auth
@@ -169,6 +338,31 @@ def run_as_user(cmd):
     su_exec_bin = shutil.which("su-exec")
     prefix = [su_exec_bin, BTV_USER] if su_exec_bin else []
     subprocess.Popen(prefix + cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def adjust_desktop_volume(action: str):
+    """Ajusta volume ou mudo no Desktop via pactl (com fallback ALSA amixer HDMI)."""
+    if action not in ("up", "down", "mute"):
+        return False
+    pactl_bin = shutil.which("pactl")
+    amixer_bin = shutil.which("amixer")
+    if pactl_bin:
+        args = {
+            "up": [pactl_bin, "set-sink-volume", "@DEFAULT_SINK@", "+5%"],
+            "down": [pactl_bin, "set-sink-volume", "@DEFAULT_SINK@", "-5%"],
+            "mute": [pactl_bin, "set-sink-mute", "@DEFAULT_SINK@", "toggle"],
+        }[action]
+        run_as_user(args)
+        return True
+    if amixer_bin:
+        args = {
+            "up": [amixer_bin, "-c", "HDMI", "set", "Master", "5%+"],
+            "down": [amixer_bin, "-c", "HDMI", "set", "Master", "5%-"],
+            "mute": [amixer_bin, "-c", "HDMI", "sset", "Master", "toggle"],
+        }[action]
+        subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    return False
 
 
 def restart_desktop_session():
@@ -308,8 +502,59 @@ def open_input_devices():
     return fds
 
 
+def capture_ir_scancodes(duration_sec: float = 25.0):
+    """Captura scancodes NEC brutos (MSC_SCAN) e EV_KEY ao vivo dos receptores IR."""
+    devs = find_rc_event_devices()
+    if not devs:
+        print("Nenhum receptor /sys/class/rc encontrado.", flush=True)
+        return 1
+    fds = {}
+    for ev in devs:
+        try:
+            fds[os.open(ev, os.O_RDONLY | os.O_NONBLOCK)] = ev
+        except OSError as exc:
+            print(f"Falha ao abrir {ev}: {exc}", flush=True)
+    if not fds:
+        return 1
+    print(f"Capturando IR em {list(fds.values())} por {duration_sec:.1f}s...", flush=True)
+    deadline = time.time() + max(1.0, float(duration_sec))
+    last_scan = None
+    last_scan_ts = 0.0
+    try:
+        while time.time() < deadline:
+            rlist, _, _ = select.select(list(fds.keys()), [], [], 0.5)
+            for fd in rlist:
+                try:
+                    data = os.read(fd, EVENT_SIZE * 8)
+                except OSError:
+                    continue
+                for offset in range(0, len(data) - EVENT_SIZE + 1, EVENT_SIZE):
+                    _, _, ev_type, code, val = struct.unpack(EVENT_FORMAT, data[offset : offset + EVENT_SIZE])
+                    now = time.time()
+                    if ev_type == EV_MSC and code == MSC_SCAN:
+                        sc = val & 0xFFFFFFFF
+                        if sc != last_scan or (now - last_scan_ts) > 0.25:
+                            print(f"SCAN dev={fds[fd]} scancode=0x{sc:06x}", flush=True)
+                            last_scan = sc
+                            last_scan_ts = now
+                    elif ev_type == EV_KEY and val == 1:
+                        kname = KEYCODE_NAMES.get(code, f"KEY_{code}")
+                        print(f"KEY  dev={fds[fd]} code={code} name={kname}", flush=True)
+    finally:
+        for fd in list(fds.keys()):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+    return 0
+
+
 def main():
     global mouse_mode
+    try:
+        load_ir_keymap()
+    except Exception:
+        pass
     threading.Thread(target=monitor_physical_update_button, daemon=True).start()
 
     while True:
@@ -348,6 +593,18 @@ def main():
                             continue
                         if is_linuxtv_mode():
                             continue
+                        if code == KEY_VOLUP:
+                            adjust_desktop_volume("up")
+                            continue
+                        if code == KEY_VOLDOWN:
+                            adjust_desktop_volume("down")
+                            continue
+                        if code == KEY_MUTE and val == 1:
+                            adjust_desktop_volume("mute")
+                            continue
+                        if code in (KEY_CONFIG, KEY_SETUP) and val == 1:
+                            run_as_user(["/usr/local/bin/btv-settings-gui"])
+                            continue
                         cur_step = STEP * (2 if val == 2 else 1)
                         if code in (KEY_MENU, KEY_F12, BTN_MOUSE) and val == 1:
                             mouse_mode = not mouse_mode
@@ -366,10 +623,6 @@ def main():
                             run_as_user(["xdotool", "click", "1"])
                         elif code in (KEY_BACK, KEY_ESC) and val == 1:
                             run_as_user(["xdotool", "click", "3"])
-                        elif code == KEY_VOLUP:
-                            run_as_user(["xdotool", "click", "4"])
-                        elif code == KEY_VOLDOWN:
-                            run_as_user(["xdotool", "click", "5"])
         finally:
             for fd in list(fds.keys()):
                 try:
@@ -379,4 +632,14 @@ def main():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Daemon IR e mouse X11 BTV E9")
+    parser.add_argument("--load-keymap", nargs="?", const="/etc/rc_keymaps/btv_e9.toml", help="Carrega rc_keymap via EVIOCSKEYCODE_V2 e sai")
+    parser.add_argument("--capture", type=float, nargs="?", const=25.0, help="Captura scancodes IR ao vivo em segundos")
+    args = parser.parse_args()
+    if args.load_keymap:
+        res = load_ir_keymap(args.load_keymap)
+        print("OK:", res)
+        sys.exit(0)
+    if args.capture is not None:
+        sys.exit(capture_ir_scancodes(args.capture))
     main()

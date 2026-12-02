@@ -83,6 +83,7 @@ class TestLinuxTV(unittest.TestCase):
                     "skin",
                     "estuary_settings",
                     "slyguy_settings",
+                    "netflix_settings",
                     "guisettings",
                     "addons_db",
                 },
@@ -95,6 +96,7 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(first["plugin.video.youtube/settings.xml"], "written")
             self.assertEqual(first["estuary_settings"], "written")
             self.assertEqual(first["slyguy_settings"], "absent")
+            self.assertEqual(first["netflix_settings"], "absent")
             self.assertEqual(first["guisettings"], "removed_stub")
             self.assertFalse(stale_gui.exists())
             self.assertTrue((home / ".kodi" / "cdm").is_dir())
@@ -108,10 +110,13 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(km_root.findtext("./global/remote/power"), "noop")
             self.assertEqual(km_root.findtext("./global/keyboard/home"), "ActivateWindow(Home)")
             self.assertEqual(km_root.findtext("./global/keyboard/browser_back"), "Back")
+            self.assertEqual(km_root.findtext("./global/keyboard/config"), "ActivateWindow(Settings)")
+            self.assertEqual(km_root.findtext("./FullscreenVideo/keyboard/menu"), "OSD")
+            self.assertEqual(km_root.findtext("./VirtualKeyboard/keyboard/backspace"), "BackSpace")
             self.assertIsNone(km_root.find("./global/keyboard/back"))
             self.assertEqual(km_root.findtext("./global/remote/back"), "Back")
 
-            # Legado btv_remote.xml com <back> dentro de <keyboard> deve atualizar automaticamente
+            # Legado btv_remote.xml sem VirtualKeyboard ou com <back> em <keyboard> deve atualizar automaticamente
             (userdata / "keymaps" / "btv_remote.xml").write_text(
                 "<keymap><global><keyboard><home>ActivateWindow(Home)</home><back>Back</back></keyboard></global></keymap>\n",
                 encoding="utf-8",
@@ -121,6 +126,7 @@ class TestLinuxTV(unittest.TestCase):
             km_after = ET.parse(userdata / "keymaps" / "btv_remote.xml").getroot()
             self.assertIsNone(km_after.find("./global/keyboard/back"))
             self.assertEqual(km_after.findtext("./global/remote/back"), "Back")
+            self.assertEqual(km_after.findtext("./VirtualKeyboard/keyboard/backspace"), "BackSpace")
             ia_root = ET.parse(userdata / "addon_data" / "inputstream.adaptive" / "settings.xml").getroot()
             ia_settings = {el.attrib["id"]: el.text for el in ia_root.findall("./setting")}
             self.assertEqual(ia_settings["adaptivestream.res.max"], "1080p")
@@ -283,6 +289,13 @@ class TestLinuxTV(unittest.TestCase):
                 '  <setting id="lookandfeel.skin" default="true">skin.estuary</setting>\n'
                 '  <setting id="locale.language" default="true">resource.language.en_gb</setting>\n'
                 '  <setting id="locale.country" default="true">USA (12h)</setting>\n'
+                '  <setting id="audiooutput.audiodevice" default="true">PULSE:Default</setting>\n'
+                '  <setting id="audiooutput.channels" default="true">2</setting>\n'
+                '  <setting id="audiooutput.config" default="true">2</setting>\n'
+                '  <setting id="audiooutput.samplerate" default="true">44100</setting>\n'
+                '  <setting id="audiooutput.passthrough" default="true">true</setting>\n'
+                '  <setting id="audiooutput.streamsilence" default="true">0</setting>\n'
+                '  <setting id="audiooutput.guisoundmode" default="true">0</setting>\n'
                 '  <setting id="videoscreen.limitguisize" default="false">720</setting>\n'
                 '  <setting id="videoplayer.useprimedecoder" default="true">false</setting>\n'
                 '  <setting id="videoplayer.useprimedecoderforhw" default="true">false</setting>\n'
@@ -308,17 +321,24 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(res1["skin"], "written")
             self.assertEqual(res1["estuary_settings"], "written")
             self.assertEqual(res1["slyguy_settings"], "ok(ins=3,upd=1)")
+            self.assertEqual(res1["netflix_settings"], "absent")
             self.assertEqual(res1["guisettings"], "patched")
 
             skin_dir = addons_dir / "skin.alpinebox"
             skin_addon = ET.parse(skin_dir / "addon.xml").getroot()
             self.assertEqual(skin_addon.attrib["id"], "skin.alpinebox")
             self.assertEqual(skin_addon.attrib["name"], "AlpineBox TV")
+            self.assertEqual((skin_dir / ".alpinebox_skin_rev").read_text(encoding="utf-8").strip(), "4")
 
             for xml_rel in ("addon.xml", "colors/defaults.xml", "xml/Variables.xml", "xml/MyVideoNav.xml", "xml/View_54_InfoWall.xml", "xml/Includes_Home.xml", "xml/View_500_Wall.xml", "xml/Home.xml"):
                 ET.parse(skin_dir / xml_rel)
 
-            self.assertIn("AlpineCardThumbVar", (skin_dir / "xml" / "Variables.xml").read_text(encoding="utf-8"))
+            vars_txt = (skin_dir / "xml" / "Variables.xml").read_text(encoding="utf-8")
+            self.assertIn("AlpineCardThumbVar", vars_txt)
+            self.assertIn("AlpineCardSubVar", vars_txt)
+            self.assertIn("AlpineHeroMetaVar", vars_txt)
+            # Re-aplicacao em Variables.xml ja patcheado nao duplica variaveis
+            self.assertEqual(mod._patch_estuary_variables_xml(vars_txt).count('name="AlpineHeroMetaVar"'), 1)
             vidnav_txt = (skin_dir / "xml" / "MyVideoNav.xml").read_text(encoding="utf-8")
             self.assertIn("<views>500,54,51,53,52,50,55,501,502</views>", vidnav_txt)
             self.assertIn("<defaultcontrol>500</defaultcontrol>", vidnav_txt)
@@ -327,12 +347,27 @@ class TestLinuxTV(unittest.TestCase):
             self.assertIn("AlpineStreamingCardLayout", v500_txt)
             self.assertIn("<viewtype label=\"31102\">list</viewtype>", v500_txt)
             self.assertIn("<aspectratio>keep</aspectratio>", v500_txt)
+            self.assertIn("<aspectratio>scale</aspectratio>", v500_txt)
+            self.assertIn("ListItem.Plot", v500_txt)
+            self.assertIn("ListItem.Art(clearlogo)", v500_txt)
+            self.assertIn("netflix_accent", v500_txt)
 
             home_txt = (skin_dir / "xml" / "Home.xml").read_text(encoding="utf-8")
             self.assertNotIn('content_path="plugin://', home_txt)
             self.assertNotIn("<content>plugin://", home_txt)
+            self.assertNotIn("720p", home_txt)
             for route in ("?_=brands", "?_=movies", "?_=series", "?_=originals", "?_=continue_watching", "?_=watchlist", "?_=search"):
                 self.assertIn(route, home_txt)
+            for nf_route in (
+                "plugin://plugin.video.netflix/directory/video_list/continueWatching/",
+                "plugin://plugin.video.netflix/directory/video_list_sorted/myList/",
+                "plugin://plugin.video.netflix/directory/video_list_sorted/newRelease/",
+                "plugin://plugin.video.netflix/directory/video_list_sorted/netflixOriginals/839338/",
+                "plugin://plugin.video.netflix/directory/genres/movies/34399/",
+                "plugin://plugin.video.netflix/directory/genres/tvshows/83/",
+                "plugin://plugin.video.netflix/directory/search/search/",
+            ):
+                self.assertIn(nf_route, home_txt)
 
             home_root = ET.parse(skin_dir / "xml" / "Home.xml").getroot()
             menu_items = [el.findtext("label") for el in home_root.findall(".//control[@id='9000']/content/item")]
@@ -355,6 +390,13 @@ class TestLinuxTV(unittest.TestCase):
             setting_elems = {el.attrib["id"]: el for el in gui_root.findall("./setting")}
             self.assertEqual(setting_elems["lookandfeel.skin"].text, "skin.alpinebox")
             self.assertEqual(setting_elems["locale.country"].text, "Brazil")
+            self.assertEqual(setting_elems["audiooutput.audiodevice"].text, mod.ALSA_HDMI_DEFAULT_DEVICE)
+            self.assertEqual(setting_elems["audiooutput.channels"].text, "1")
+            self.assertEqual(setting_elems["audiooutput.config"].text, "1")
+            self.assertEqual(setting_elems["audiooutput.samplerate"].text, "48000")
+            self.assertEqual(setting_elems["audiooutput.passthrough"].text, "false")
+            self.assertEqual(setting_elems["audiooutput.streamsilence"].text, "1")
+            self.assertEqual(setting_elems["audiooutput.guisoundmode"].text, "1")
             self.assertEqual(setting_elems["videoplayer.useprimerenderer"].text, "0")
             self.assertEqual(setting_elems["videoscreen.limitguisize"].text, "0")
             self.assertEqual(setting_elems["videoscreen.limitguisize"].attrib.get("default"), "true")
@@ -446,6 +488,53 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(rows["resource.language.pt_br"], 1)
             self.assertEqual(rows["slyguy.disney.plus"], 1)
 
+    def test_sync_netflix_settings_and_preserves_db(self) -> None:
+        mod = load_module("btv_linuxtv_init_nf", INIT_SCRIPT)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "box"
+            nf_dir = home / ".kodi" / "userdata" / "addon_data" / "plugin.video.netflix"
+            db_dir = nf_dir / "database"
+            db_dir.mkdir(parents=True)
+            db_sentinel = db_dir / "nf_local.sqlite3"
+            db_sentinel.write_bytes(b"keep-nf-session")
+
+            missing_vpu = root / "no_vpu"
+            self.assertEqual(mod.sync_netflix_settings(home, vpu_lib_dir=missing_vpu), "absent")
+
+            settings_xml = nf_dir / "settings.xml"
+            settings_xml.write_text(
+                '<settings version="2">\n'
+                '  <setting id="customview" default="true">false</setting>\n'
+                '  <setting id="viewmodemainmenuid" default="true">0</setting>\n'
+                '  <setting id="viewmodeshowid" default="true">0</setting>\n'
+                '  <setting id="enable_vp9_profiles" default="true">false</setting>\n'
+                '  <setting id="enable_hevc_profiles" default="true">false</setting>\n'
+                '</settings>\n',
+                encoding="utf-8",
+            )
+
+            self.assertEqual(mod.sync_netflix_settings(home, vpu_lib_dir=missing_vpu), "patched")
+            nf_root = ET.parse(settings_xml).getroot()
+            vals = {el.attrib["id"]: (el.text, el.attrib.get("default")) for el in nf_root.findall("./setting")}
+            self.assertEqual(vals["customview"], ("true", "false"))
+            self.assertEqual(vals["enable_vp9_profiles"], ("true", "false"))
+            self.assertEqual(vals["enable_hevc_profiles"], ("false", "true"))
+            for k in mod.NETFLIX_VIEWMODE_KEYS:
+                self.assertEqual(vals[k], ("500", "false"))
+            self.assertEqual(db_sentinel.read_bytes(), b"keep-nf-session")
+
+            self.assertEqual(mod.sync_netflix_settings(home, vpu_lib_dir=missing_vpu), "kept")
+
+            fake_vpu = root / "vpu"
+            fake_vpu.mkdir()
+            (fake_vpu / "libavcodec.so.60").write_bytes(b"ELF")
+            self.assertEqual(mod.sync_netflix_settings(home, vpu_lib_dir=fake_vpu), "patched")
+            nf_root2 = ET.parse(settings_xml).getroot()
+            vals2 = {el.attrib["id"]: el.text for el in nf_root2.findall("./setting")}
+            self.assertEqual(vals2["enable_hevc_profiles"], "true")
+            self.assertEqual(db_sentinel.read_bytes(), b"keep-nf-session")
+
     def test_start_linuxtv_unsets_software_gl_and_display(self) -> None:
         text = START_SCRIPT.read_text(encoding="utf-8")
         self.assertIn("unset LIBGL_ALWAYS_SOFTWARE", text)
@@ -461,6 +550,9 @@ class TestLinuxTV(unittest.TestCase):
         self.assertIn("export LD_LIBRARY_PATH=", text)
         self.assertIn("unset LD_LIBRARY_PATH", text)
         self.assertLess(text.find("export LD_LIBRARY_PATH="), text.find("unset LD_LIBRARY_PATH"))
+        self.assertIn("--audio-backend=alsa", text)
+        self.assertIn("pkill -x pulseaudio", text)
+        self.assertIn("--load-keymap /etc/rc_keymaps/btv_e9.toml", text)
         self.assertIn("cpufreq-dt", text)
         self.assertIn("devfreq/*gpu*/governor", text)
         self.assertIn("performance", text)
@@ -476,6 +568,11 @@ class TestLinuxTV(unittest.TestCase):
         self.assertIn("BTV_BLACKLIST_MODULES", hdmi_txt)
         self.assertIn("/etc/modprobe.d/blacklist-uio.conf", hdmi_txt)
         self.assertIn("cpufreq[_-]dt", hdmi_txt)
+        self.assertIn("/etc/pulse/default.pa.d/99-btv-hdmi.pa", hdmi_txt)
+        self.assertIn("/etc/pulse/daemon.conf.d/99-btv-48k.conf", hdmi_txt)
+        self.assertIn("alsa_output.platform-hdmi-sound.stereo-fallback", hdmi_txt)
+        xinit_txt = (REPO_ROOT / "assets" / "desktop" / "xinitrc").read_text(encoding="utf-8")
+        self.assertIn("pactl set-default-sink alsa_output.platform-hdmi-sound.stereo-fallback", xinit_txt)
         ffmpeg_builder = (REPO_ROOT / "builder" / "build-ffmpeg-v4l2request.sh").read_text(encoding="utf-8")
         self.assertIn('WORK_DIR="/var/tmp/btv-ffmpeg-build"', ffmpeg_builder)
         self.assertIn("--enable-nonfree", ffmpeg_builder)

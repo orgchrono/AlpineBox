@@ -51,6 +51,9 @@ xset s off -dpms >/dev/null 2>&1 || true
     if [ -f /usr/share/backgrounds/nura_cyber_hd.ppm ] && command -v feh >/dev/null 2>&1; then
         feh --bg-scale /usr/share/backgrounds/nura_cyber_hd.ppm >/dev/null 2>&1 &
     fi
+    if [ "${BTV_AUDIO_OUTPUT:-hdmi}" = "hdmi" ] && command -v pactl >/dev/null 2>&1; then
+        pactl set-default-sink alsa_output.platform-hdmi-sound.stereo-fallback >/dev/null 2>&1 || true
+    fi
     /usr/local/bin/btv-theme-switcher >/dev/null 2>&1 || true
     sleep 1
     if command -v timeout >/dev/null 2>&1 && command -v eesh >/dev/null 2>&1; then

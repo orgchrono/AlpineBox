@@ -48,7 +48,7 @@ allow_destructive_maskrom = false
 [ir]
 keymap = "btv_e9.toml"
 protocol = "nec"
-power_scancodes = [0x140, 0x145, 0x00ff40, 0xfe0140, 0xfb0408]
+power_scancodes = [0x140, 0x145, 0x00ff40, 0xfe0140, 0xfb0408, 0x40404d]
 
 [[protected_gpios]]
 chip = "gpiochip1"

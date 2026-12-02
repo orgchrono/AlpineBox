@@ -23,6 +23,27 @@ for fb_blank in /sys/class/graphics/fb*/blank; do
     [ -e "$fb_blank" ] && echo 0 > "$fb_blank" 2>/dev/null || true
 done
 
+if [ "${BTV_AUDIO_OUTPUT:-hdmi}" = "hdmi" ]; then
+    if [ -d /etc/pulse ]; then
+        mkdir -p /etc/pulse/default.pa.d /etc/pulse/daemon.conf.d 2>/dev/null || true
+        printf 'set-default-sink alsa_output.platform-hdmi-sound.stereo-fallback\n' > /etc/pulse/default.pa.d/99-btv-hdmi.pa 2>/dev/null || true
+        printf 'default-sample-rate = 48000\nalternate-sample-rate = 48000\n' > /etc/pulse/daemon.conf.d/99-btv-48k.conf 2>/dev/null || true
+    fi
+    PULSE_DIR="/home/${BTV_USER:-box}/.config/pulse"
+    if [ -d "$PULSE_DIR" ]; then
+        for sf in "$PULSE_DIR"/*-default-sink; do
+            [ -f "$sf" ] || continue
+            SF_SIZE=$(wc -c < "$sf" 2>/dev/null || echo 0)
+            if [ "${SF_SIZE:-0}" -le 2 ] || grep -qi 'analog' "$sf" 2>/dev/null; then
+                rm -f "$sf" 2>/dev/null || true
+            fi
+        done
+    fi
+    if command -v amixer >/dev/null 2>&1; then
+        amixer -c HDMI sset Master 255 unmute >/dev/null 2>&1 || amixer -c HDMI set Master 255 >/dev/null 2>&1 || true
+    fi
+fi
+
 mkdir -p /etc/X11/xorg.conf.d /etc/X11
 rm -f /etc/X11/xorg.conf.d/20-lima-gpu.conf 2>/dev/null || true
 cat << 'EOF_XWRAP' > /etc/X11/Xwrapper.config

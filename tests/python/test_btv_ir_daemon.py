@@ -145,6 +145,61 @@ class TestBtvIrMouseDaemon(unittest.TestCase):
         self.assertIn(["killall", "tint2"], calls_desk)
         self.assertEqual(run_user_desk, [["tint2"]])
 
+    def test_parse_rc_keymap_toml_and_load_ir_keymap(self):
+        mod = self._load_daemon_with_env({})
+        keymap_path = REPO_ROOT / "assets" / "etc" / "rc_keymaps" / "btv_e9.toml"
+        entries = mod.parse_rc_keymap_toml(str(keymap_path))
+        by_sc = dict(entries)
+        self.assertEqual(by_sc[0x40404D], mod.KEY_POWER)
+        self.assertEqual(by_sc[0x404043], mod.KEY_MUTE)
+        self.assertEqual(by_sc[0x404015], mod.KEY_VOLUP)
+        self.assertEqual(by_sc[0x404018], mod.KEY_VOLUP)
+        self.assertEqual(by_sc[0x40401C], mod.KEY_VOLDOWN)
+        self.assertEqual(by_sc[0x404017], mod.KEY_VOLDOWN)
+        self.assertEqual(by_sc[0x140], mod.KEY_POWER)
+        self.assertEqual(len(mod._pack_keymap_entry(0x404015, mod.KEY_VOLUP, sc_len=8)), 40)
+        self.assertEqual(len(mod._pack_keymap_entry(0x404015, mod.KEY_VOLUP, sc_len=4)), 40)
+
+        fake_fcntl = mock.MagicMock()
+        ioctl_calls = []
+
+        def _fake_ioctl(fd, req, buf, mut=True):
+            ioctl_calls.append((fd, req, bytes(buf[:8]), mut))
+            if buf[1] == 8:
+                raise OSError("force 4-byte fallback")
+            return 0
+
+        fake_fcntl.ioctl.side_effect = _fake_ioctl
+        with mock.patch.object(mod, "fcntl", fake_fcntl), \
+             mock.patch.object(mod.os, "open", return_value=99) as open_mock, \
+             mock.patch.object(mod.os, "close") as close_mock:
+            res = mod.load_ir_keymap(str(keymap_path), devices=["/dev/input/event0"])
+
+        open_mock.assert_called_once()
+        close_mock.assert_called_once_with(99)
+        self.assertEqual(res["/dev/input/event0"], len(entries))
+        self.assertEqual(len(ioctl_calls), len(entries) * 2)
+        self.assertTrue(all(req == mod.EVIOCSKEYCODE_V2 for _, req, _, _ in ioctl_calls))
+
+    def test_adjust_desktop_volume(self):
+        mod = self._load_daemon_with_env({})
+        ran = []
+        with mock.patch.object(mod.shutil, "which", side_effect=lambda name: "/usr/bin/pactl" if name == "pactl" else None), \
+             mock.patch.object(mod, "run_as_user", side_effect=lambda cmd: ran.append(list(cmd))):
+            self.assertTrue(mod.adjust_desktop_volume("up"))
+            self.assertTrue(mod.adjust_desktop_volume("down"))
+            self.assertTrue(mod.adjust_desktop_volume("mute"))
+            self.assertFalse(mod.adjust_desktop_volume("invalid"))
+        self.assertEqual(ran[0], ["/usr/bin/pactl", "set-sink-volume", "@DEFAULT_SINK@", "+5%"])
+        self.assertEqual(ran[1], ["/usr/bin/pactl", "set-sink-volume", "@DEFAULT_SINK@", "-5%"])
+        self.assertEqual(ran[2], ["/usr/bin/pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"])
+
+        popens = []
+        with mock.patch.object(mod.shutil, "which", side_effect=lambda name: "/usr/sbin/amixer" if name == "amixer" else None), \
+             mock.patch.object(mod.subprocess, "Popen", side_effect=lambda cmd, **k: popens.append(list(cmd))):
+            self.assertTrue(mod.adjust_desktop_volume("mute"))
+        self.assertEqual(popens[0], ["/usr/sbin/amixer", "-c", "HDMI", "sset", "Master", "toggle"])
+
 
 if __name__ == "__main__":
     unittest.main()
