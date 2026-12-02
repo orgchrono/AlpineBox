@@ -13,7 +13,8 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
-ALPINEBOX_SKIN_REV = "7"
+ALPINEBOX_SKIN_REV = "8"
+ALPINEBOX_ACCOUNTS_ADDON_REV = "1"
 RUNTIME_ENV_DEFAULT_PATH = Path("/etc/btv/runtime.env")
 
 
@@ -238,6 +239,54 @@ ALPINEBOX_SKIN_STRINGS: tuple[tuple[int, str, str, str], ...] = (
         "Navegador, AlpineBox Web Hub (:8080), AdBlock, Jukebox y Terminal",
     ),
     (32071, "Return to AlpineBox Desktop (E16)", "Voltar ao Desktop AlpineBox (E16)", "Volver al Escritorio AlpineBox (E16)"),
+    (32072, "Accounts", "Contas", "Cuentas"),
+    (32073, "Streaming Accounts & QR Login", "Contas de Streaming e Login QR", "Cuentas de Streaming y Login QR"),
+    (
+        32074,
+        "Scan the QR code with your phone to manage saved accounts, fill logins, or activate devices",
+        "Escaneie o QR no celular para salvar contas, preencher logins ou ativar dispositivos",
+        "Escanea el QR con tu móvil para guardar cuentas, completar inicios de sesión o activar dispositivos",
+    ),
+    (32075, "Scan QR with phone", "Escaneie no celular", "Escanea con tu móvil"),
+    (32076, "Code", "Código", "Código"),
+    (32077, "Accounts & Status", "Contas e Status", "Cuentas y Estado"),
+    (
+        32078,
+        "View connected apps and connect with saved account",
+        "Ver apps conectados e entrar com conta salva",
+        "Ver apps conectadas e iniciar con cuenta guardada",
+    ),
+    (32079, "Connect YouTube", "Conectar YouTube", "Conectar YouTube"),
+    (
+        32080,
+        "Device login with automatic QR code",
+        "Login por código com QR automático",
+        "Inicio por código con QR automático",
+    ),
+    (32081, "Connect Disney+", "Conectar Disney+", "Conectar Disney+"),
+    (
+        32082,
+        "Connect with saved account or QR",
+        "Conectar com conta salva ou QR",
+        "Conectar con cuenta guardada o QR",
+    ),
+    (32083, "Connect Netflix", "Conectar Netflix", "Conectar Netflix"),
+    (
+        32084,
+        "Open Netflix login & profiles",
+        "Abrir login e perfis Netflix",
+        "Abrir inicio y perfiles Netflix",
+    ),
+    (32085, "Connect Prime Video", "Conectar Prime Video", "Conectar Prime Video"),
+    (
+        32086,
+        "Autofill saved email & password",
+        "Preencher e-mail e senha salvos",
+        "Autocompletar correo y contraseña",
+    ),
+    (32087, "Connect HBO Max", "Conectar HBO Max", "Conectar HBO Max"),
+    (32088, "Connect Paramount+", "Conectar Paramount+", "Conectar Paramount+"),
+    (32089, "Add Saved Account (TV)", "Salvar Conta (TV)", "Guardar Cuenta (TV)"),
 )
 
 INPUTSTREAM_ADAPTIVE_SETTINGS_XML = """<settings version="2">
@@ -1910,6 +1959,283 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t</content>
 \t\t\t\t\t</control>
 \t\t\t\t</control>
+\t\t\t\t<control type="group" id="19400">
+\t\t\t\t\t<visible>String.IsEqual(Container(9000).ListItem.Property(id),accounts)</visible>
+\t\t\t\t\t<include content="Visible_Right_Delayed">
+\t\t\t\t\t\t<param name="id" value="accounts"/>
+\t\t\t\t\t</include>
+\t\t\t\t\t<control type="group">
+\t\t\t\t\t\t<left>64</left>
+\t\t\t\t\t\t<top>14</top>
+\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t<height>210</height>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>0</left>
+\t\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t\t<height>210</height>
+\t\t\t\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>1</left>
+\t\t\t\t\t\t\t<top>1</top>
+\t\t\t\t\t\t\t<width>1790</width>
+\t\t\t\t\t\t\t<height>208</height>
+\t\t\t\t\t\t\t<texture colordiffuse="hero_glass">colors/black.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>0</left>
+\t\t\t\t\t\t\t<top>0</top>
+\t\t\t\t\t\t\t<width>6</width>
+\t\t\t\t\t\t\t<height>210</height>
+\t\t\t\t\t\t\t<texture colordiffuse="button_focus">colors/white.png</texture>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>22</left>
+\t\t\t\t\t\t\t<top>12</top>
+\t\t\t\t\t\t\t<width>186</width>
+\t\t\t\t\t\t\t<height>186</height>
+\t\t\t\t\t\t\t<texture colordiffuse="white">colors/white.png</texture>
+\t\t\t\t\t\t\t<visible>!String.IsEmpty(Window(Home).Property(AlpineHub.QR))</visible>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>28</left>
+\t\t\t\t\t\t\t<top>18</top>
+\t\t\t\t\t\t\t<width>174</width>
+\t\t\t\t\t\t\t<height>174</height>
+\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t<texture background="true">$INFO[Window(Home).Property(AlpineHub.QR)]</texture>
+\t\t\t\t\t\t\t<visible>!String.IsEmpty(Window(Home).Property(AlpineHub.QR))</visible>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t<left>44</left>
+\t\t\t\t\t\t\t<top>34</top>
+\t\t\t\t\t\t\t<width>142</width>
+\t\t\t\t\t\t\t<height>142</height>
+\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t<texture>icons/settings.png</texture>
+\t\t\t\t\t\t\t<visible>String.IsEmpty(Window(Home).Property(AlpineHub.QR))</visible>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>236</left>
+\t\t\t\t\t\t\t<top>26</top>
+\t\t\t\t\t\t\t<width>1510</width>
+\t\t\t\t\t\t\t<height>50</height>
+\t\t\t\t\t\t\t<font>font36_title</font>
+\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32073]</label>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>236</left>
+\t\t\t\t\t\t\t<top>86</top>
+\t\t\t\t\t\t\t<width>1510</width>
+\t\t\t\t\t\t\t<height>38</height>
+\t\t\t\t\t\t\t<font>font12</font>
+\t\t\t\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32074]</label>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t<left>236</left>
+\t\t\t\t\t\t\t<top>134</top>
+\t\t\t\t\t\t\t<width>1510</width>
+\t\t\t\t\t\t\t<height>40</height>
+\t\t\t\t\t\t\t<font>font25_title</font>
+\t\t\t\t\t\t\t<textcolor>button_focus</textcolor>
+\t\t\t\t\t\t\t<label>$INFO[Window(Home).Property(AlpineHub.Url)]</label>
+\t\t\t\t\t\t</control>
+\t\t\t\t\t</control>
+\t\t\t\t\t<control type="panel" id="19410">
+\t\t\t\t\t\t<left>64</left>
+\t\t\t\t\t\t<top>238</top>
+\t\t\t\t\t\t<width>1792</width>
+\t\t\t\t\t\t<height>590</height>
+\t\t\t\t\t\t<orientation>vertical</orientation>
+\t\t\t\t\t\t<onleft>9000</onleft>
+\t\t\t\t\t\t<onright>9000</onright>
+\t\t\t\t\t\t<onup>9000</onup>
+\t\t\t\t\t\t<ondown>19410</ondown>
+\t\t\t\t\t\t<preloaditems>2</preloaditems>
+\t\t\t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
+\t\t\t\t\t\t<itemlayout width="448" height="280">
+\t\t\t\t\t\t\t<control type="group">
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>8</left>
+\t\t\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t\t\t<width>432</width>
+\t\t\t\t\t\t\t\t\t<height>264</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>9</left>
+\t\t\t\t\t\t\t\t\t<top>9</top>
+\t\t\t\t\t\t\t\t\t<width>430</width>
+\t\t\t\t\t\t\t\t\t<height>262</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>9</left>
+\t\t\t\t\t\t\t\t\t<top>9</top>
+\t\t\t\t\t\t\t\t\t<width>430</width>
+\t\t\t\t\t\t\t\t\t<height>4</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="youtube_accent">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t<visible>String.IsEqual(ListItem.Property(brand),youtube)</visible>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>9</left>
+\t\t\t\t\t\t\t\t\t<top>9</top>
+\t\t\t\t\t\t\t\t\t<width>430</width>
+\t\t\t\t\t\t\t\t\t<height>4</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t<visible>String.IsEqual(ListItem.Property(brand),netflix)</visible>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>9</left>
+\t\t\t\t\t\t\t\t\t<top>9</top>
+\t\t\t\t\t\t\t\t\t<width>430</width>
+\t\t\t\t\t\t\t\t\t<height>4</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="button_focus">colors/white.png</texture>
+\t\t\t\t\t\t\t\t\t<visible>!String.IsEqual(ListItem.Property(brand),youtube) + !String.IsEqual(ListItem.Property(brand),netflix)</visible>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>154</left>
+\t\t\t\t\t\t\t\t\t<top>30</top>
+\t\t\t\t\t\t\t\t\t<width>140</width>
+\t\t\t\t\t\t\t\t\t<height>106</height>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
+\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="textbox">
+\t\t\t\t\t\t\t\t\t<left>20</left>
+\t\t\t\t\t\t\t\t\t<top>148</top>
+\t\t\t\t\t\t\t\t\t<width>408</width>
+\t\t\t\t\t\t\t\t\t<height>52</height>
+\t\t\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t\t\t<left>20</left>
+\t\t\t\t\t\t\t\t\t<top>204</top>
+\t\t\t\t\t\t\t\t\t<width>408</width>
+\t\t\t\t\t\t\t\t\t<height>34</height>
+\t\t\t\t\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Property(sub)]</label>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t</itemlayout>
+\t\t\t\t\t\t<focusedlayout width="448" height="280">
+\t\t\t\t\t\t\t<control type="group">
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="100" end="104" time="120" tween="sine" easing="inout" center="224,140">Focus</animation>
+\t\t\t\t\t\t\t\t<animation effect="zoom" start="104" end="100" time="120" tween="sine" easing="inout" center="224,140">UnFocus</animation>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>4</left>
+\t\t\t\t\t\t\t\t\t<top>4</top>
+\t\t\t\t\t\t\t\t\t<width>440</width>
+\t\t\t\t\t\t\t\t\t<height>272</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="button_focus">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>8</left>
+\t\t\t\t\t\t\t\t\t<top>8</top>
+\t\t\t\t\t\t\t\t\t<width>432</width>
+\t\t\t\t\t\t\t\t\t<height>264</height>
+\t\t\t\t\t\t\t\t\t<texture colordiffuse="card_surface_focus">colors/white.png</texture>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="image">
+\t\t\t\t\t\t\t\t\t<left>154</left>
+\t\t\t\t\t\t\t\t\t<top>30</top>
+\t\t\t\t\t\t\t\t\t<width>140</width>
+\t\t\t\t\t\t\t\t\t<height>106</height>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultVideo.png">$INFO[ListItem.Art(thumb)]</texture>
+\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="textbox">
+\t\t\t\t\t\t\t\t\t<left>20</left>
+\t\t\t\t\t\t\t\t\t<top>148</top>
+\t\t\t\t\t\t\t\t\t<width>408</width>
+\t\t\t\t\t\t\t\t\t<height>52</height>
+\t\t\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t\t<control type="label">
+\t\t\t\t\t\t\t\t\t<left>20</left>
+\t\t\t\t\t\t\t\t\t<top>204</top>
+\t\t\t\t\t\t\t\t\t<width>408</width>
+\t\t\t\t\t\t\t\t\t<height>34</height>
+\t\t\t\t\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t\t\t\t\t\t<align>center</align>
+\t\t\t\t\t\t\t\t\t<label>$INFO[ListItem.Property(sub)]</label>
+\t\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t\t</control>
+\t\t\t\t\t\t</focusedlayout>
+\t\t\t\t\t\t<content>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32077]</label>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,status)</onclick>
+\t\t\t\t\t\t\t\t<thumb>icons/settings.png</thumb>
+\t\t\t\t\t\t\t\t<property name="brand">alpine</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32078]</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32079]</label>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,connect,youtube)</onclick>
+\t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.youtube/resources/media/icon.png</thumb>
+\t\t\t\t\t\t\t\t<property name="brand">youtube</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32080]</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32081]</label>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,connect,disney)</onclick>
+\t\t\t\t\t\t\t\t<thumb>special://home/addons/slyguy.disney.plus/icon.png</thumb>
+\t\t\t\t\t\t\t\t<property name="brand">disney</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32082]</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32083]</label>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,connect,netflix)</onclick>
+\t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.netflix/resources/media/icon.png</thumb>
+\t\t\t\t\t\t\t\t<property name="brand">netflix</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32084]</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32085]</label>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,connect,prime)</onclick>
+\t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.amazon-test/icon.png</thumb>
+\t\t\t\t\t\t\t\t<property name="brand">alpine</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32086]</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32087]</label>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,connect,max)</onclick>
+\t\t\t\t\t\t\t\t<thumb>special://home/addons/slyguy.max/icon.png</thumb>
+\t\t\t\t\t\t\t\t<property name="brand">alpine</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32082]</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32088]</label>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,connect,paramount)</onclick>
+\t\t\t\t\t\t\t\t<thumb>special://home/addons/slyguy.paramount.plus/icon.png</thumb>
+\t\t\t\t\t\t\t\t<property name="brand">alpine</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32082]</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t\t<label>$LOCALIZE[32089]</label>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,add_account)</onclick>
+\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/favourites.png</thumb>
+\t\t\t\t\t\t\t\t<property name="brand">alpine</property>
+\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32074]</property>
+\t\t\t\t\t\t\t</item>
+\t\t\t\t\t\t</content>
+\t\t\t\t\t</control>
+\t\t\t\t</control>
 \t\t\t\t<control type="group" id="14000">
 \t\t\t\t\t<visible>String.IsEqual(Container(9000).ListItem.Property(id),favorites)</visible>
 \t\t\t\t\t<include content="Visible_Right_Delayed">
@@ -2272,51 +2598,51 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<onup>700</onup>
 \t\t\t\t\t<ondown>SetFocus($INFO[Container(9000).ListItem.Property(menu_id)])</ondown>
 \t\t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
-\t\t\t\t\t<focusedlayout width="180" height="72">
+\t\t\t\t\t<focusedlayout width="156" height="72">
 \t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t<left>6</left>
+\t\t\t\t\t\t\t<left>4</left>
 \t\t\t\t\t\t\t<top>8</top>
-\t\t\t\t\t\t\t<width>168</width>
+\t\t\t\t\t\t\t<width>148</width>
 \t\t\t\t\t\t\t<height>56</height>
 \t\t\t\t\t\t\t<texture colordiffuse="16FFFFFF">colors/white.png</texture>
 \t\t\t\t\t\t\t<visible>!Control.HasFocus(9000)</visible>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t<left>6</left>
+\t\t\t\t\t\t\t<left>4</left>
 \t\t\t\t\t\t\t<top>8</top>
-\t\t\t\t\t\t\t<width>168</width>
+\t\t\t\t\t\t\t<width>148</width>
 \t\t\t\t\t\t\t<height>56</height>
 \t\t\t\t\t\t\t<texture colordiffuse="2CFFFFFF">colors/white.png</texture>
 \t\t\t\t\t\t\t<visible>Control.HasFocus(9000)</visible>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t<left>18</left>
+\t\t\t\t\t\t\t<left>14</left>
 \t\t\t\t\t\t\t<top>60</top>
-\t\t\t\t\t\t\t<width>144</width>
+\t\t\t\t\t\t\t<width>128</width>
 \t\t\t\t\t\t\t<height>4</height>
 \t\t\t\t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
 \t\t\t\t\t\t\t<visible>String.IsEqual(ListItem.Property(id),netflix)</visible>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t<left>18</left>
+\t\t\t\t\t\t\t<left>14</left>
 \t\t\t\t\t\t\t<top>60</top>
-\t\t\t\t\t\t\t<width>144</width>
+\t\t\t\t\t\t\t<width>128</width>
 \t\t\t\t\t\t\t<height>4</height>
 \t\t\t\t\t\t\t<texture colordiffuse="youtube_accent">colors/white.png</texture>
 \t\t\t\t\t\t\t<visible>String.IsEqual(ListItem.Property(id),youtube)</visible>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t<left>18</left>
+\t\t\t\t\t\t\t<left>14</left>
 \t\t\t\t\t\t\t<top>60</top>
-\t\t\t\t\t\t\t<width>144</width>
+\t\t\t\t\t\t\t<width>128</width>
 \t\t\t\t\t\t\t<height>4</height>
 \t\t\t\t\t\t\t<texture colordiffuse="button_focus">colors/white.png</texture>
 \t\t\t\t\t\t\t<visible>!String.IsEqual(ListItem.Property(id),netflix) + !String.IsEqual(ListItem.Property(id),youtube)</visible>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t\t<left>6</left>
+\t\t\t\t\t\t\t<left>4</left>
 \t\t\t\t\t\t\t<top>8</top>
-\t\t\t\t\t\t\t<width>168</width>
+\t\t\t\t\t\t\t<width>148</width>
 \t\t\t\t\t\t\t<height>52</height>
 \t\t\t\t\t\t\t<font>font13</font>
 \t\t\t\t\t\t\t<textcolor>white</textcolor>
@@ -2325,11 +2651,11 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t</focusedlayout>
-\t\t\t\t\t<itemlayout width="180" height="72">
+\t\t\t\t\t<itemlayout width="156" height="72">
 \t\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t\t<left>6</left>
+\t\t\t\t\t\t\t<left>4</left>
 \t\t\t\t\t\t\t<top>8</top>
-\t\t\t\t\t\t\t<width>168</width>
+\t\t\t\t\t\t\t<width>148</width>
 \t\t\t\t\t\t\t<height>52</height>
 \t\t\t\t\t\t\t<font>font13</font>
 \t\t\t\t\t\t\t<textcolor>grey</textcolor>
@@ -2373,6 +2699,13 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<property name="menu_id">$NUMBER[14000]</property>
 \t\t\t\t\t\t\t<thumb>icons/sidemenu/favourites.png</thumb>
 \t\t\t\t\t\t\t<property name="id">favorites</property>
+\t\t\t\t\t\t</item>
+\t\t\t\t\t\t<item>
+\t\t\t\t\t\t\t<label>$LOCALIZE[32072]</label>
+\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,status)</onclick>
+\t\t\t\t\t\t\t<property name="menu_id">$NUMBER[19400]</property>
+\t\t\t\t\t\t\t<thumb>icons/settings.png</thumb>
+\t\t\t\t\t\t\t<property name="id">accounts</property>
 \t\t\t\t\t\t</item>
 \t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t<label>$LOCALIZE[32002]</label>
@@ -2728,6 +3061,110 @@ def _patch_dialog_seekbar_xml(xml_text: str) -> str:
     return out
 
 
+ALPINEBOX_DIALOG_QR_PANEL_XML = """\t\t<control type="group" id="9950">
+\t\t\t<visible>!String.IsEmpty(Window(Home).Property(AlpineQR.Image))</visible>
+\t\t\t<centertop>50%</centertop>
+\t\t\t<centerleft>50%</centerleft>
+\t\t\t<width>340</width>
+\t\t\t<height>380</height>
+\t\t\t<animation effect="slide" end="465,0" time="0" condition="true">Conditional</animation>
+\t\t\t<control type="image">
+\t\t\t\t<left>0</left>
+\t\t\t\t<top>0</top>
+\t\t\t\t<width>340</width>
+\t\t\t\t<height>380</height>
+\t\t\t\t<texture colordiffuse="card_border">colors/white.png</texture>
+\t\t\t</control>
+\t\t\t<control type="image">
+\t\t\t\t<left>2</left>
+\t\t\t\t<top>2</top>
+\t\t\t\t<width>336</width>
+\t\t\t\t<height>376</height>
+\t\t\t\t<texture colordiffuse="hero_glass">colors/black.png</texture>
+\t\t\t</control>
+\t\t\t<control type="image">
+\t\t\t\t<left>0</left>
+\t\t\t\t<top>0</top>
+\t\t\t\t<width>340</width>
+\t\t\t\t<height>5</height>
+\t\t\t\t<texture colordiffuse="button_focus">colors/white.png</texture>
+\t\t\t</control>
+\t\t\t<control type="image">
+\t\t\t\t<left>50</left>
+\t\t\t\t<top>22</top>
+\t\t\t\t<width>240</width>
+\t\t\t\t<height>240</height>
+\t\t\t\t<texture colordiffuse="white">colors/white.png</texture>
+\t\t\t</control>
+\t\t\t<control type="image">
+\t\t\t\t<left>56</left>
+\t\t\t\t<top>28</top>
+\t\t\t\t<width>228</width>
+\t\t\t\t<height>228</height>
+\t\t\t\t<aspectratio>keep</aspectratio>
+\t\t\t\t<texture>$INFO[Window(Home).Property(AlpineQR.Image)]</texture>
+\t\t\t</control>
+\t\t\t<control type="label">
+\t\t\t\t<left>16</left>
+\t\t\t\t<top>270</top>
+\t\t\t\t<width>308</width>
+\t\t\t\t<height>26</height>
+\t\t\t\t<font>font12</font>
+\t\t\t\t<textcolor>white</textcolor>
+\t\t\t\t<align>center</align>
+\t\t\t\t<label>$LOCALIZE[32075]</label>
+\t\t\t</control>
+\t\t\t<control type="label">
+\t\t\t\t<left>16</left>
+\t\t\t\t<top>298</top>
+\t\t\t\t<width>308</width>
+\t\t\t\t<height>38</height>
+\t\t\t\t<font>font25_title</font>
+\t\t\t\t<textcolor>button_focus</textcolor>
+\t\t\t\t<align>center</align>
+\t\t\t\t<label>$INFO[Window(Home).Property(AlpineQR.Code)]</label>
+\t\t\t</control>
+\t\t\t<control type="label">
+\t\t\t\t<left>16</left>
+\t\t\t\t<top>338</top>
+\t\t\t\t<width>308</width>
+\t\t\t\t<height>28</height>
+\t\t\t\t<font>font10</font>
+\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t<align>center</align>
+\t\t\t\t<label>$INFO[Window(Home).Property(AlpineQR.Url)]</label>
+\t\t\t</control>
+\t\t</control>"""
+
+
+def _patch_dialog_confirm_xml(xml_text: str) -> str:
+    """Inject side-by-side automatic QR Code card into Estuary DialogConfirm.xml."""
+    out = re.sub(
+        r'\s*<control type="group" id="9950">.*?</control>\s*(?=</controls>)',
+        "\n",
+        xml_text,
+        flags=re.DOTALL,
+    )
+    out = re.sub(
+        r'\s*<animation\b[^>]*AlpineQR\.Image[^>]*>Conditional</animation>',
+        "",
+        out,
+    )
+    slide_anim = (
+        '\n\t\t\t<animation effect="slide" end="-175,0" time="150" '
+        'condition="!String.IsEmpty(Window(Home).Property(AlpineQR.Image))">Conditional</animation>'
+    )
+    out = re.sub(
+        r'(<controls>\s*<control type="group"[^>]*>)',
+        r"\1" + slide_anim,
+        out,
+        count=1,
+    )
+    if "</controls>" in out:
+        out = out.replace("</controls>", f"\n{ALPINEBOX_DIALOG_QR_PANEL_XML}\n\t</controls>", 1)
+    return out
+
+
 def _escape_po(text: str) -> str:
     return text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
@@ -2817,7 +3254,7 @@ def sync_alpinebox_skin(
         skin_dir / "language" / "resource.language.pt_br" / "strings.po",
         skin_dir / "language" / "resource.language.es_es" / "strings.po",
     ]
-    for opt_name in ("VideoOSD.xml", "DialogSeekBar.xml"):
+    for opt_name in ("VideoOSD.xml", "DialogSeekBar.xml", "DialogConfirm.xml"):
         if (base_skin_dir / "xml" / opt_name).is_file():
             required_files.append(skin_dir / "xml" / opt_name)
     if (
@@ -2901,6 +3338,12 @@ def sync_alpinebox_skin(
         ET.fromstring(patched_seekbar)
         seekbar_path.write_text(patched_seekbar, encoding="utf-8", newline="\n")
 
+    confirm_path = skin_dir / "xml" / "DialogConfirm.xml"
+    if confirm_path.is_file():
+        patched_confirm = _patch_dialog_confirm_xml(confirm_path.read_text(encoding="utf-8", errors="replace"))
+        ET.fromstring(patched_confirm)
+        confirm_path.write_text(patched_confirm, encoding="utf-8", newline="\n")
+
     ET.fromstring(ALPINEBOX_VIEW_500_WALL_XML)
     (skin_dir / "xml" / "View_500_Wall.xml").write_text(ALPINEBOX_VIEW_500_WALL_XML, encoding="utf-8", newline="\n")
 
@@ -2910,6 +3353,370 @@ def sync_alpinebox_skin(
     sync_skin_languages(skin_dir)
     rev_file.write_text(f"{ALPINEBOX_SKIN_REV}\n", encoding="utf-8", newline="\n")
     return "updated" if existed_before else "written"
+
+
+ALPINEBOX_ACCOUNTS_ADDON_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="service.alpinebox.accounts" name="AlpineBox Accounts &amp; QR" version="1.0.0" provider-name="AlpineBox">
+  <requires>
+    <import addon="xbmc.python" version="3.0.1"/>
+  </requires>
+  <extension point="xbmc.service" library="service.py"/>
+  <extension point="xbmc.python.script" library="manager.py"/>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">Automatic QR login &amp; saved streaming account helper</summary>
+    <platform>all</platform>
+  </extension>
+</addon>
+"""
+
+ALPINEBOX_ACCOUNTS_SERVICE_PY = '''"""Background Kodi service for offline QR overlays, remote actions, and login autofill."""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import time
+
+import xbmc
+import xbmcgui
+
+HUB_MODULE_PATH = Path("/usr/local/bin/btv-account-hub")
+
+_EMAIL_PROMPT_KEYS = (
+    "email",
+    "e-mail",
+    "correo",
+    "user",
+    "usuário",
+    "usuario",
+    "login",
+    "account",
+    "conta",
+)
+_PASS_PROMPT_KEYS = ("password", "senha", "contraseña", "contrasena", "passphrase")
+_OTP_GUARD_KEYS = ("otp", "2fa", "captcha", "code", "código", "codigo", "pin")
+
+
+def _load_hub():
+    if not HUB_MODULE_PATH.is_file():
+        return None
+    loader = importlib.machinery.SourceFileLoader("btv_account_hub", str(HUB_MODULE_PATH))
+    spec = importlib.util.spec_from_loader("btv_account_hub", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def _set_home_prop(win, key, val):
+    if val:
+        win.setProperty(key, str(val))
+    else:
+        win.clearProperty(key)
+
+
+def _clear_qr_props(win):
+    for key in ("AlpineQR.Image", "AlpineQR.Url", "AlpineQR.Code", "AlpineQR.Heading"):
+        win.clearProperty(key)
+
+
+def main():
+    hub = _load_hub()
+    if hub is None:
+        xbmc.log("[service.alpinebox.accounts] btv-account-hub not found", xbmc.LOGWARNING)
+        return
+
+    monitor = xbmc.Monitor()
+    home_win = xbmcgui.Window(10000)
+    last_hub_url = ""
+    last_hub_refresh = 0.0
+    last_qr_key = None
+    last_kb_prompt = None
+
+    while not monitor.abortRequested():
+        now = time.time()
+        try:
+            if now - last_hub_refresh >= 30.0 or not last_hub_url:
+                last_hub_refresh = now
+                hub_url = f"http://{hub.detect_lan_ip()}:8080/accounts"
+                if hub_url != last_hub_url or not home_win.getProperty("AlpineHub.QR"):
+                    qr_path = hub.write_qr_png(hub_url, prefix="btv-qr-webhub-", box_size=8)
+                    _set_home_prop(home_win, "AlpineHub.Url", hub_url)
+                    _set_home_prop(home_win, "AlpineHub.QR", str(qr_path))
+                    last_hub_url = hub_url
+        except Exception as exc:
+            xbmc.log(f"[service.alpinebox.accounts] hub QR error: {exc}", xbmc.LOGWARNING)
+
+        try:
+            dialog_active = xbmc.getCondVisibility(
+                "Window.IsActive(progressdialog) | Window.IsActive(okdialog) | Window.IsActive(yesnodialog)"
+            )
+            if dialog_active:
+                heading = xbmc.getInfoLabel("Control.GetLabel(1)")
+                body = xbmc.getInfoLabel("Control.GetLabel(9)")
+                parsed = hub.extract_device_login(heading, body)
+                if parsed is not None:
+                    cur_key = (parsed["qr_url"], parsed["code"])
+                    if cur_key != last_qr_key:
+                        qr_img = hub.write_qr_png(parsed["qr_url"], prefix="btv-qr-login-", box_size=8)
+                        _set_home_prop(home_win, "AlpineQR.Image", str(qr_img))
+                        _set_home_prop(home_win, "AlpineQR.Url", parsed["url"])
+                        _set_home_prop(home_win, "AlpineQR.Code", parsed["code"])
+                        _set_home_prop(home_win, "AlpineQR.Heading", parsed["heading"])
+                        hub.write_active_qr(
+                            {
+                                "active": True,
+                                "url": parsed["url"],
+                                "qr_url": parsed["qr_url"],
+                                "code": parsed["code"],
+                                "heading": parsed["heading"],
+                                "image_path": str(qr_img),
+                            }
+                        )
+                        last_qr_key = cur_key
+                elif last_qr_key is not None:
+                    _clear_qr_props(home_win)
+                    hub.write_active_qr(None)
+                    last_qr_key = None
+            elif last_qr_key is not None:
+                _clear_qr_props(home_win)
+                hub.write_active_qr(None)
+                last_qr_key = None
+        except Exception as exc:
+            xbmc.log(f"[service.alpinebox.accounts] QR monitor error: {exc}", xbmc.LOGWARNING)
+
+        try:
+            if hub.KODI_ACTION_FILE.is_file():
+                raw = hub.KODI_ACTION_FILE.read_text(encoding="utf-8", errors="ignore")
+                try:
+                    hub.KODI_ACTION_FILE.unlink()
+                except OSError:
+                    pass
+                act = json.loads(raw)
+                builtin = str(act.get("builtin", "")).strip()
+                msg = str(act.get("label", "")).strip()
+                if builtin:
+                    if msg:
+                        xbmcgui.Dialog().notification("AlpineBox Contas", msg, xbmcgui.NOTIFICATION_INFO, 2500)
+                    xbmc.executebuiltin(builtin)
+        except Exception as exc:
+            xbmc.log(f"[service.alpinebox.accounts] action dispatch error: {exc}", xbmc.LOGWARNING)
+
+        try:
+            kb_active = xbmc.getCondVisibility("Window.IsActive(virtualkeyboard)")
+            if kb_active and hub.AUTOFILL_FILE.is_file():
+                af = json.loads(hub.AUTOFILL_FILE.read_text(encoding="utf-8", errors="ignore"))
+                if time.time() > float(af.get("expires_ts", 0) or 0):
+                    try:
+                        hub.AUTOFILL_FILE.unlink()
+                    except OSError:
+                        pass
+                else:
+                    prompt = (xbmc.getInfoLabel("Control.GetLabel(311)") or "").strip()
+                    cur_val = (xbmc.getInfoLabel("Control.GetLabel(312)") or "").strip()
+                    p_low = prompt.lower()
+                    if prompt != last_kb_prompt and not cur_val and not any(g in p_low for g in _OTP_GUARD_KEYS):
+                        if any(k in p_low for k in _PASS_PROMPT_KEYS) and not af.get("password_sent"):
+                            pw = str(af.get("password", ""))
+                            if pw:
+                                last_kb_prompt = prompt
+                                hub.send_kodi_keyboard_text(pw, done=True)
+                                af["password_sent"] = True
+                                hub._atomic_write_json(hub.AUTOFILL_FILE, af, 0o600)
+                        elif any(k in p_low for k in _EMAIL_PROMPT_KEYS) and not af.get("email_sent"):
+                            email = str(af.get("email", ""))
+                            if email:
+                                last_kb_prompt = prompt
+                                hub.send_kodi_keyboard_text(email, done=True)
+                                af["email_sent"] = True
+                                hub._atomic_write_json(hub.AUTOFILL_FILE, af, 0o600)
+            elif not kb_active:
+                last_kb_prompt = None
+        except Exception as exc:
+            xbmc.log(f"[service.alpinebox.accounts] autofill error: {exc}", xbmc.LOGWARNING)
+
+        if monitor.waitForAbort(0.35):
+            break
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+ALPINEBOX_ACCOUNTS_MANAGER_PY = '''"""Kodi RunScript handler for streaming account status, saved profiles, and logins."""
+
+import importlib.machinery
+import importlib.util
+from pathlib import Path
+import sys
+
+import xbmc
+import xbmcgui
+
+HUB_MODULE_PATH = Path("/usr/local/bin/btv-account-hub")
+
+
+def _load_hub():
+    if not HUB_MODULE_PATH.is_file():
+        return None
+    loader = importlib.machinery.SourceFileLoader("btv_account_hub", str(HUB_MODULE_PATH))
+    spec = importlib.util.spec_from_loader("btv_account_hub", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def _pick_profile(hub, home_dir):
+    vault = hub.load_vault(home_dir)
+    profiles = vault.get("profiles", [])
+    if not profiles:
+        return ""
+    if len(profiles) == 1:
+        return str(profiles[0]["id"])
+    def_id = str(vault.get("default_profile", ""))
+    labels = []
+    for p in profiles:
+        mark = "* " if p.get("id") == def_id else ""
+        labels.append(f"{mark}{p.get('label', p['id'])} ({p.get('email', '')})")
+    idx = xbmcgui.Dialog().select("Escolher conta salva / Saved account", labels)
+    if idx < 0:
+        return None
+    return str(profiles[idx]["id"])
+
+
+def run_connect(hub, home_dir, service_id):
+    svc = hub.SERVICE_BY_ID.get(service_id)
+    if svc is None:
+        return
+    if svc["auth_kind"] == "free":
+        xbmc.executebuiltin(svc["open_builtin"])
+        return
+
+    vault = hub.load_vault(home_dir)
+    pid = ""
+    if vault.get("profiles"):
+        chosen = _pick_profile(hub, home_dir)
+        if chosen is None:
+            return
+        pid = chosen
+        af = hub.arm_autofill(home_dir, pid, service_id)
+        if af.get("email"):
+            xbmcgui.Dialog().notification(
+                "AlpineBox Contas",
+                f"{svc['name']}: {af['email']}",
+                xbmcgui.NOTIFICATION_INFO,
+                2500,
+            )
+    if service_id == "youtube" and pid:
+        try:
+            hub.apply_youtube_api_keys(home_dir, pid)
+        except Exception:
+            pass
+    xbmc.executebuiltin(svc["login_builtin"])
+
+
+def run_add_account(hub, home_dir):
+    dlg = xbmcgui.Dialog()
+    label = dlg.input("Nome da conta / Account label (ex: Sala)", defaultt="Principal")
+    if not label:
+        return
+    email = dlg.input("E-mail / Account email")
+    if not email:
+        return
+    password = dlg.input("Senha opcional / Optional password (ENTER para pular)", option=xbmcgui.ALPHANUM_HIDE_INPUT)
+    hub.upsert_profile(
+        home_dir,
+        {
+            "label": label,
+            "email": email,
+            "default_password": password or "",
+            "set_default": True,
+        },
+    )
+    dlg.notification("AlpineBox Contas", f"Conta salva: {label}", xbmcgui.NOTIFICATION_INFO, 3000)
+
+
+def run_status(hub, home_dir):
+    services = hub.detect_streaming_services(home_dir)
+    vault = hub.load_vault(home_dir)
+    def_id = vault.get("default_profile", "")
+    def_prof = next((p for p in vault.get("profiles", []) if p.get("id") == def_id), None)
+    header = "Contas de Streaming"
+    if def_prof:
+        header = f"Contas • Padrão: {def_prof.get('label', def_id)} ({def_prof.get('email', '')})"
+
+    items = []
+    actions = []
+    for svc in services:
+        if svc["status"] == "connected":
+            tag = f"[Conectado{': ' + svc['account_label'] if svc.get('account_label') else ''}]"
+        elif svc["status"] == "free":
+            tag = "[Livre]"
+        elif svc["status"] == "not_installed":
+            tag = "[Não instalado]"
+        else:
+            tag = "[Desconectado]"
+        items.append(f"{svc['name']}  {tag}")
+        actions.append(("connect", svc["id"]))
+
+    items.append("+ Salvar nova conta / Add saved account")
+    actions.append(("add", ""))
+
+    idx = xbmcgui.Dialog().select(header, items)
+    if idx < 0:
+        return
+    kind, target = actions[idx]
+    if kind == "add":
+        run_add_account(hub, home_dir)
+    elif kind == "connect":
+        run_connect(hub, home_dir, target)
+
+
+def main():
+    hub = _load_hub()
+    if hub is None:
+        xbmcgui.Dialog().ok("AlpineBox", "Helper /usr/local/bin/btv-account-hub not found.")
+        return
+    home_dir = hub.resolve_default_home()
+    args = sys.argv[1:]
+    cmd = (args[0] if args else "status").strip().lower()
+    if cmd == "connect" and len(args) >= 2:
+        run_connect(hub, home_dir, args[1].strip().lower())
+    elif cmd == "add_account":
+        run_add_account(hub, home_dir)
+    else:
+        run_status(hub, home_dir)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+def sync_alpinebox_accounts_addon(home_dir: Path, force: bool = False) -> str:
+    """Install/update the Kodi service.alpinebox.accounts QR & saved-account helper add-on."""
+    addon_dir = home_dir / ".kodi" / "addons" / "service.alpinebox.accounts"
+    rev_file = addon_dir / ".alpinebox_accounts_rev"
+    targets = {
+        addon_dir / "addon.xml": ALPINEBOX_ACCOUNTS_ADDON_XML,
+        addon_dir / "service.py": ALPINEBOX_ACCOUNTS_SERVICE_PY,
+        addon_dir / "manager.py": ALPINEBOX_ACCOUNTS_MANAGER_PY,
+    }
+    if (
+        not force
+        and rev_file.is_file()
+        and rev_file.read_text(encoding="utf-8", errors="ignore").strip() == ALPINEBOX_ACCOUNTS_ADDON_REV
+        and all(p.is_file() for p in targets)
+    ):
+        return "kept"
+
+    existed = (addon_dir / "addon.xml").is_file()
+    addon_dir.mkdir(parents=True, exist_ok=True)
+    ET.fromstring(ALPINEBOX_ACCOUNTS_ADDON_XML)
+    for dst, content in targets.items():
+        dst.write_text(content, encoding="utf-8", newline="\n")
+    rev_file.write_text(f"{ALPINEBOX_ACCOUNTS_ADDON_REV}\n", encoding="utf-8", newline="\n")
+    return "updated" if existed else "written"
 
 
 def sync_estuary_fallback_settings(home_dir: Path) -> str:
@@ -3612,6 +4419,7 @@ def init_userdata(
         status[key] = "written"
 
     status["skin"] = sync_alpinebox_skin(home_dir, base_skin_dir=base_skin_dir, force=force)
+    status["accounts_addon"] = sync_alpinebox_accounts_addon(home_dir, force=force)
     status["estuary_settings"] = sync_estuary_fallback_settings(home_dir)
     status["slyguy_settings"] = sync_slyguy_settings(home_dir, vpu_lib_dir=vpu_lib_dir)
     status["netflix_settings"] = sync_netflix_settings(home_dir, vpu_lib_dir=vpu_lib_dir)

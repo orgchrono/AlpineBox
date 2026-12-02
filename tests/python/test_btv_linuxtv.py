@@ -87,6 +87,7 @@ class TestLinuxTV(unittest.TestCase):
                     "youtube_settings",
                     "amazon_settings",
                     "guisettings",
+                    "accounts_addon",
                     "addons_db",
                 },
             )
@@ -291,6 +292,10 @@ class TestLinuxTV(unittest.TestCase):
                 '</controls></window>\n',
                 encoding="utf-8",
             )
+            (base_skin / "xml" / "DialogConfirm.xml").write_text(
+                '<window><controls><control type="group"><width>915</width><height>400</height><control type="textbox" id="9"/></control></controls></window>\n',
+                encoding="utf-8",
+            )
             (base_skin / "xml" / "View_500_Wall.xml").write_text("<includes/>\n", encoding="utf-8")
             (base_skin / "xml" / "Home.xml").write_text("<window><defaultcontrol>9000</defaultcontrol></window>\n", encoding="utf-8")
 
@@ -358,6 +363,7 @@ class TestLinuxTV(unittest.TestCase):
                 drm_modes_paths=[drm_modes_1080],
             )
             self.assertEqual(res1["skin"], "written")
+            self.assertEqual(res1["accounts_addon"], "written")
             self.assertEqual(res1["estuary_settings"], "written")
             self.assertEqual(res1["slyguy_settings"], "ok(ins=3,upd=1)")
             self.assertEqual(res1["netflix_settings"], "absent")
@@ -367,9 +373,9 @@ class TestLinuxTV(unittest.TestCase):
             skin_addon = ET.parse(skin_dir / "addon.xml").getroot()
             self.assertEqual(skin_addon.attrib["id"], "skin.alpinebox")
             self.assertEqual(skin_addon.attrib["name"], "AlpineBox TV")
-            self.assertEqual((skin_dir / ".alpinebox_skin_rev").read_text(encoding="utf-8").strip(), "7")
+            self.assertEqual((skin_dir / ".alpinebox_skin_rev").read_text(encoding="utf-8").strip(), "8")
 
-            for xml_rel in ("addon.xml", "colors/defaults.xml", "xml/Variables.xml", "xml/MyVideoNav.xml", "xml/View_54_InfoWall.xml", "xml/Includes_Home.xml", "xml/VideoOSD.xml", "xml/DialogSeekBar.xml", "xml/View_500_Wall.xml", "xml/Home.xml"):
+            for xml_rel in ("addon.xml", "colors/defaults.xml", "xml/Variables.xml", "xml/MyVideoNav.xml", "xml/View_54_InfoWall.xml", "xml/Includes_Home.xml", "xml/VideoOSD.xml", "xml/DialogSeekBar.xml", "xml/DialogConfirm.xml", "xml/View_500_Wall.xml", "xml/Home.xml"):
                 ET.parse(skin_dir / xml_rel)
 
             po_texts = {}
@@ -446,10 +452,26 @@ class TestLinuxTV(unittest.TestCase):
             self.assertIsNotNone(nav_ctrl)
             self.assertEqual(nav_ctrl.findtext("orientation"), "horizontal")
             menu_items = [el.findtext("label") for el in home_root.findall(".//control[@id='9000']/content/item")]
-            self.assertEqual(len(menu_items), 7)
+            self.assertEqual(len(menu_items), 8)
             self.assertIn("$LOCALIZE[32001]", menu_items)
             self.assertIn("Disney+", menu_items)
             self.assertIn("$LOCALIZE[32004]", menu_items)
+            self.assertIn("$LOCALIZE[32072]", menu_items)
+            self.assertIn("AlpineHub.QR", home_txt)
+            self.assertIn('id="19400"', home_txt)
+
+            confirm_txt = (skin_dir / "xml" / "DialogConfirm.xml").read_text(encoding="utf-8")
+            self.assertIn("AlpineQR.Image", confirm_txt)
+            self.assertIn('id="9950"', confirm_txt)
+
+            import ast
+
+            acc_addon_dir = addons_dir / "service.alpinebox.accounts"
+            self.assertEqual((acc_addon_dir / ".alpinebox_accounts_rev").read_text(encoding="utf-8").strip(), mod.ALPINEBOX_ACCOUNTS_ADDON_REV)
+            acc_addon_xml = ET.parse(acc_addon_dir / "addon.xml").getroot()
+            self.assertEqual(acc_addon_xml.attrib["id"], "service.alpinebox.accounts")
+            ast.parse((acc_addon_dir / "service.py").read_text(encoding="utf-8"), filename="service.py")
+            ast.parse((acc_addon_dir / "manager.py").read_text(encoding="utf-8"), filename="manager.py")
 
             # Tokens intactos e fallback 720p sem VPU
             con = sqlite3.connect(str(sly_db))
@@ -480,11 +502,12 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(gui_root.findtext(".//viewstates/videonavmusicvideos/viewmode"), "66036")
             self.assertEqual(gui_root.findtext(".//viewstates/videonavgenres/viewmode"), "66036")
 
-            # Addons33.db habilita skin.alpinebox
+            # Addons33.db habilita skin.alpinebox e service.alpinebox.accounts
             con = sqlite3.connect(str(add_db))
             en_map = dict(con.execute("SELECT addonID, enabled FROM installed").fetchall())
             con.close()
             self.assertEqual(en_map["skin.alpinebox"], 1)
+            self.assertEqual(en_map["service.alpinebox.accounts"], 1)
 
             # Segunda execucao idempotente (sem VPU)
             res2 = mod.init_userdata(
@@ -495,6 +518,7 @@ class TestLinuxTV(unittest.TestCase):
                 drm_modes_paths=[drm_modes_1080],
             )
             self.assertEqual(res2["skin"], "kept")
+            self.assertEqual(res2["accounts_addon"], "kept")
             self.assertEqual(res2["slyguy_settings"], "kept")
             self.assertEqual(res2["guisettings"], "ok")
 

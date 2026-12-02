@@ -64,13 +64,14 @@ In LinuxTV mode, `pulseaudio` conflicts with direct IEC958/I2S HDMI PCM capture 
 
 ---
 
-## 4. `skin.alpinebox` (Rev 7) & Multi-Language Localization
+## 4. `skin.alpinebox` (Rev 8) & Multi-Language Localization
 
 `sync_alpinebox_skin()` builds a fast 16:9 TV skin (`skin.alpinebox`) atop `skin.estuary` with zero hardcoded text:
-- **Localized `.po` catalogs**: merges `#32001..#32071` idempotently into `language/resource.language.{en_gb,pt_br,es_es}/strings.po`.
+- **Localized `.po` catalogs**: merges `#32001..#32089` idempotently into `language/resource.language.{en_gb,pt_br,es_es}/strings.po`.
 - **Locale-driven Kodi language**: `_resolve_kodi_locale()` maps `BTV_LOCALE` (`en_US.UTF-8`, `en_GB.UTF-8`, `pt_BR.UTF-8`, `es_ES.UTF-8`) to Kodi's `locale.language` and `locale.country` when the language pack is present (with `resource.language.en_gb` fallback).
-- **Branded hubs & adaptive Wall thumbnails (`View_500_Wall`)**: dedicated hubs for **Disney+** (`19500`, cyan accent), **Netflix** (`19600`, red accent, automatic Wall viewmode `500` without touching `nf_*.sqlite3`), **YouTube** (`19700`), **Favorites** (`14000`), **Files & USB** (`11000`), and **Back to Desktop** (`19800`). `AlpineStreamingCardLayout` and `AlpineIconThumbVar` render native 16:9 artwork, centered vertical posters/square covers over ambient fanart, uncropped channel logos (Pluto/Samsung/Plex), and add-on/folder icons without cropping.
-- **Streamlining non-destructive updates**: `sync_slyguy_settings()`, `sync_netflix_settings()`, `sync_youtube_settings()` (`hq720` 16:9 thumbnails & per-video fanart), and `sync_amazon_settings()` (Wall viewmode `500` & episode thumbnails) strictly update display/codec keys and **never** erase Disney+ `userdata_*`, Netflix `nf_*.sqlite3`, Amazon `config/`, or YouTube API/OAuth credentials.
+- **Branded hubs & adaptive Wall thumbnails (`View_500_Wall`)**: dedicated hubs for **Disney+** (`19500`, cyan accent), **Netflix** (`19600`, red accent, automatic Wall viewmode `500` without touching `nf_*.sqlite3`), **YouTube** (`19700`), **Favorites** (`14000`), **Accounts** (`19400`, with scannable Web Hub QR and 1-click saved account connect), **Files & USB** (`11000`), and **Back to Desktop** (`19800`). `AlpineStreamingCardLayout` and `AlpineIconThumbVar` render native 16:9 artwork, centered vertical posters/square covers over ambient fanart, uncropped channel logos (Pluto/Samsung/Plex), and add-on/folder icons without cropping.
+- **Automatic offline QR codes & Account Manager (`service.alpinebox.accounts` + Web Hub `/accounts`)**: [`btv-account-hub`](../assets/usr-local-bin/btv-account-hub) implements an offline ISO/IEC 18004 QR generator so `_patch_dialog_confirm_xml()` renders side-by-side scannable QR codes automatically on `google.com/device?user_code=...`, `disneyplus.com/begin`, `max.com/providers`, and other device-link popups; [`btv-web-hub`](../assets/usr-local-bin/btv-web-hub) exposes `/accounts` and `/api/qr.png` for managing `~/.config/btv/accounts.json` (`0600`) saved profiles, remote Kodi keyboard autofill, and live login status across all streaming add-ons.
+- **Streamlining non-destructive updates**: `sync_slyguy_settings()`, `sync_netflix_settings()`, `sync_youtube_settings()` (`hq720` 16:9 thumbnails & per-video fanart), `sync_amazon_settings()` (Wall viewmode `500` & episode thumbnails), and `sync_alpinebox_accounts_addon()` strictly update display/codec/helper keys and **never** erase Disney+ `userdata_*`, Netflix `nf_*.sqlite3`, Amazon `config/`, or YouTube API/OAuth credentials.
 
 ---
 

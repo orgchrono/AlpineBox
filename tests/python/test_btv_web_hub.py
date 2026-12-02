@@ -2,7 +2,9 @@ import http.client
 import importlib.machinery
 import importlib.util
 import json
+import os
 import re
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -284,6 +286,99 @@ class TestBtvWebHub(unittest.TestCase):
                     "locale": {"locale": "pt_BR.UTF-8", "keymap": "br"},
                 },
             )
+
+    def test_accounts_pages_qr_and_vault_actions(self):
+        for method, path in (
+            ("HEAD", "/accounts"),
+            ("GET", "/accounts"),
+            ("HEAD", "/api/accounts"),
+            ("GET", "/api/accounts"),
+            ("HEAD", "/api/qr.png"),
+            ("GET", "/api/qr.png?data=https%3A%2F%2Fwww.google.com%2Fdevice%3Fuser_code%3DKXZ-XYB-QGWK"),
+        ):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
+            conn.request(method, path)
+            resp = conn.getresponse()
+            body = resp.read()
+            ctype = resp.getheader("Content-Type", "")
+            conn.close()
+            self.assertEqual(resp.status, 200, f"{method} {path} returned {resp.status}")
+            if path == "/accounts" and method == "GET":
+                for kw in (b"Contas de Streaming", b"Cofre Local de Contas", b"Teclado Remoto na TV"):
+                    self.assertIn(kw, body)
+                self.assertIn(btv_web_hub.CSRF_TOKEN.encode("utf-8"), body)
+                scripts = re.findall(r"<script>(.*?)</script>", body.decode("utf-8"), re.S)
+                self.assertTrue(scripts)
+                for script in scripts:
+                    _assert_js_syntax_sane(self, script)
+            elif path == "/api/accounts" and method == "GET":
+                data = json.loads(body.decode("utf-8"))
+                for key in ("active_qr", "services", "vault", "hub_url"):
+                    self.assertIn(key, data)
+            elif path.startswith("/api/qr.png?") and method == "GET":
+                self.assertIn("image/png", ctype)
+                self.assertTrue(body.startswith(b"\x89PNG\r\n\x1a\n"))
+
+        for bad_qr in ("/api/qr.png", "/api/qr.png?data=" + ("X" * 215)):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
+            conn.request("GET", bad_qr)
+            resp = conn.getresponse()
+            resp.read()
+            conn.close()
+            self.assertEqual(resp.status, 400)
+
+        conn_csrf = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
+        conn_csrf.request(
+            "POST",
+            "/api/accounts",
+            body=json.dumps({"action": "save_profile", "label": "X", "email": "x@example.com"}),
+            headers={"Content-Type": "application/json", "X-CSRF-Token": "wrong"},
+        )
+        resp_csrf = conn_csrf.getresponse()
+        resp_csrf.read()
+        conn_csrf.close()
+        self.assertEqual(resp_csrf.status, 403)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(btv_web_hub, "BTV_ACCOUNTS_HOME", tmp), mock.patch.dict(
+                os.environ, {"BTV_ACCOUNTS_HOME": tmp}, clear=False
+            ):
+                def _post_acc(payload):
+                    c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
+                    c.request(
+                        "POST",
+                        "/api/accounts",
+                        body=json.dumps(payload),
+                        headers={"Content-Type": "application/json", "X-CSRF-Token": btv_web_hub.CSRF_TOKEN},
+                    )
+                    r = c.getresponse()
+                    raw = r.read().decode("utf-8")
+                    c.close()
+                    return r.status, json.loads(raw)
+
+                st, res1 = _post_acc(
+                    {
+                        "action": "save_profile",
+                        "label": "Casa",
+                        "email": "casa@example.com",
+                        "default_password": "secret-house-password",
+                    }
+                )
+                self.assertEqual(st, 200)
+                self.assertTrue(res1["ok"])
+                self.assertNotIn("secret-house-password", json.dumps(res1))
+                self.assertEqual(res1["vault"]["default_profile"], "casa")
+                self.assertEqual(res1["vault"]["profiles"][0]["email"], "casa@example.com")
+
+                st2, res2 = _post_acc({"action": "save_profile", "label": "Quarto", "email": "quarto@example.com"})
+                self.assertEqual(st2, 200)
+                st3, res3 = _post_acc({"action": "set_default", "id": "quarto"})
+                self.assertEqual(st3, 200)
+                self.assertEqual(res3["vault"]["default_profile"], "quarto")
+
+                st4, res4 = _post_acc({"action": "delete_profile", "id": "casa"})
+                self.assertEqual(st4, 200)
+                self.assertEqual([p["id"] for p in res4["vault"]["profiles"]], ["quarto"])
 
 
 if __name__ == "__main__":

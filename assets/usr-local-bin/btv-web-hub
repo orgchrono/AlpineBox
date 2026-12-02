@@ -4,9 +4,12 @@
 import argparse
 import html
 import http.server
+import importlib.machinery
+import importlib.util
 import json
 import math
 import os
+from pathlib import Path
 import re
 import secrets
 import shutil
@@ -711,6 +714,140 @@ def apply_settings_patch(patch):
     return True, get_settings_status(scan_wifi=scan_wifi)
 
 
+BTV_ACCOUNTS_HOME = None
+_ACCOUNT_HUB_MOD = None
+
+
+def _get_account_hub():
+    global _ACCOUNT_HUB_MOD
+    if _ACCOUNT_HUB_MOD is not None:
+        return _ACCOUNT_HUB_MOD
+    here = Path(__file__).resolve().parent / "btv-account-hub"
+    for cand in (here, Path("/usr/local/bin/btv-account-hub")):
+        if cand.is_file():
+            loader = importlib.machinery.SourceFileLoader("btv_account_hub", str(cand))
+            spec = importlib.util.spec_from_loader("btv_account_hub", loader)
+            mod = importlib.util.module_from_spec(spec)
+            loader.exec_module(mod)
+            _ACCOUNT_HUB_MOD = mod
+            return mod
+    return None
+
+
+def _resolve_accounts_home(hub=None):
+    override = (os.environ.get("BTV_ACCOUNTS_HOME", "") or "").strip()
+    if override:
+        return Path(override)
+    if BTV_ACCOUNTS_HOME:
+        return Path(BTV_ACCOUNTS_HOME)
+    cand = Path(f"/home/{BTV_USER}")
+    if cand.is_dir():
+        return cand
+    if hub is not None:
+        return hub.resolve_default_home()
+    return cand
+
+
+def get_accounts_status():
+    hub = _get_account_hub()
+    if hub is None:
+        return {
+            "active_qr": None,
+            "services": [],
+            "vault": {"version": 1, "default_profile": "", "profiles": []},
+            "kodi_alive": False,
+            "hub_url": f"http://127.0.0.1:{PORT}/accounts",
+        }
+    home_dir = _resolve_accounts_home(hub)
+    vault = hub.load_vault(home_dir)
+    lan_ip = hub.detect_lan_ip()
+    kodi_alive = _port_open(8085) and hub.kodi_rpc_ping()
+    return {
+        "active_qr": hub.read_active_qr(),
+        "services": hub.detect_streaming_services(home_dir),
+        "vault": hub.public_vault_view(vault),
+        "kodi_alive": kodi_alive,
+        "hub_url": f"http://{lan_ip}:{PORT}/accounts",
+    }
+
+
+def apply_accounts_action(patch):
+    if not isinstance(patch, dict):
+        return False, "Payload JSON invalido."
+    hub = _get_account_hub()
+    if hub is None:
+        return False, "Modulo btv-account-hub indisponivel."
+    home_dir = _resolve_accounts_home(hub)
+    action = str(patch.get("action", "")).strip()
+
+    try:
+        if action == "save_profile":
+            hub.upsert_profile(home_dir, patch)
+        elif action == "delete_profile":
+            hub.delete_profile(home_dir, str(patch.get("id", "")))
+        elif action == "set_default":
+            hub.set_default_profile(home_dir, str(patch.get("id", "")))
+        elif action == "apply_youtube_api":
+            if any(patch.get(k) for k in ("id", "email", "label", "youtube_api_key", "youtube_client_id", "youtube_client_secret")):
+                if patch.get("email") or patch.get("label"):
+                    vault = hub.upsert_profile(home_dir, patch)
+                    pid = str(patch.get("id") or vault.get("default_profile", ""))
+                else:
+                    pid = str(patch.get("id", ""))
+            else:
+                pid = ""
+            hub.apply_youtube_api_keys(home_dir, pid)
+        elif action in ("connect_service", "open_service"):
+            sid = str(patch.get("service_id", "")).strip()
+            svc = hub.SERVICE_BY_ID.get(sid)
+            if svc is None:
+                return False, f"Servico desconhecido: {sid}"
+            pid = str(patch.get("profile_id", "")).strip()
+            if action == "connect_service" and svc["auth_kind"] != "free":
+                vault = hub.load_vault(home_dir)
+                if vault.get("profiles"):
+                    hub.arm_autofill(home_dir, pid, sid)
+                if sid == "youtube":
+                    try:
+                        hub.apply_youtube_api_keys(home_dir, pid)
+                    except ValueError:
+                        pass
+                builtin = svc["login_builtin"]
+                lbl = f"Abrindo login: {svc['name']}"
+            else:
+                builtin = svc["open_builtin"]
+                lbl = f"Abrindo {svc['name']}"
+            hub.queue_kodi_action(
+                home_dir,
+                {"action": action, "service_id": sid, "builtin": builtin, "label": lbl},
+            )
+        elif action == "send_kodi_text":
+            mode = str(patch.get("mode", "custom")).strip()
+            done = bool(patch.get("done", True))
+            if mode in ("email", "password"):
+                _, email, pw = hub.resolve_profile_credentials(
+                    home_dir,
+                    profile_id=str(patch.get("profile_id", "")),
+                    service_id=str(patch.get("service_id", "")),
+                )
+                text = email if mode == "email" else pw
+                if not text:
+                    return False, f"Nenhuma {'conta salva' if mode == 'email' else 'senha salva'} selecionada."
+            else:
+                text = str(patch.get("text", ""))
+                if not text:
+                    return False, "Informe o texto para enviar ao teclado do Kodi."
+            ok, msg = hub.send_kodi_keyboard_text(text, done=done)
+            if not ok:
+                return False, f"Falha ao enviar para o Kodi: {msg}"
+        else:
+            return False, f"Acao desconhecida: {action}"
+    except (ValueError, OSError) as exc:
+        return False, str(exc)
+
+    return True, get_accounts_status()
+
+
 def get_telemetry():
     mem_total, mem_avail, swap_total, swap_used = 1024, 512, 384, 0
     try:
@@ -875,6 +1012,7 @@ form{{display:inline}}
     <p class="sub">Alpine Linux + OpenRC | Zero Swap em eMMC</p>
   </div>
   <div>
+    <a class="btn btn-sec" href="/accounts">Contas Streaming</a>
     <a class="btn btn-sec" href="/settings">Configuracoes</a>
     <a class="btn btn-sec" href="/leds">Configurar LEDs</a>
     <a class="btn btn-sec" href="/clock">Relogio Nixie</a>
@@ -1029,6 +1167,7 @@ select,input[type=number]{background:#0d1117;color:var(--text);border:1px solid 
   </div>
   <div class="nav">
     <a class="btn btn-mut" href="/">Voltar ao Hub</a>
+    <a class="btn btn-sec" href="/accounts">Contas Streaming</a>
     <a class="btn btn-sec" href="/settings">Configuracoes</a>
     <a class="btn btn-sec" href="/clock">Relogio Nixie</a>
   </div>
@@ -1420,6 +1559,7 @@ form{display:inline}
   </div>
   <div class="nav">
     <a class="btn btn-mut" href="/">Voltar ao Hub</a>
+    <a class="btn btn-sec" href="/accounts">Contas Streaming</a>
     <a class="btn btn-sec" href="/leds">Configurar LEDs</a>
     <a class="btn btn-sec" href="/clock">Relogio Nixie</a>
   </div>
@@ -1682,6 +1822,409 @@ renderSettings();
 </body>
 </html>"""
 
+HTML_ACCOUNTS = """<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Contas de Streaming &amp; QR Login — BTV E9</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--card2:#1c232d;--border:#30363d;--accent:#38bdf8;--green:#22c55e;--warn:#f59e0b;--red:#ef4444;--text:#e6edf3;--muted:#8b949e}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);padding:18px;line-height:1.45;max-width:1180px;margin:0 auto}
+.header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:14px;margin-bottom:18px;flex-wrap:wrap;gap:12px}
+.nav{display:flex;gap:8px;flex-wrap:wrap}
+.btn{display:inline-block;background:#238636;color:#fff;text-decoration:none;padding:8px 14px;border-radius:8px;font-size:13px;font-weight:600;border:1px solid transparent;cursor:pointer;transition:.15s}
+.btn:hover{filter:brightness(1.12)}
+.btn-sec{background:#1f6feb}
+.btn-mut{background:#21262d;border-color:var(--border);color:var(--text)}
+.btn-danger{background:#991b1b}
+.badges{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.badge{background:var(--card2);border:1px solid var(--border);border-radius:999px;padding:3px 10px;font-size:12px;color:#cbd5e1}
+.qr-banner{display:none;background:linear-gradient(135deg,#10233a,#0d1522);border:1px solid var(--accent);border-radius:14px;padding:16px;margin-bottom:16px;gap:18px;align-items:center;flex-wrap:wrap}
+.qr-banner.active{display:flex}
+.qr-box{background:#fff;padding:10px;border-radius:10px;line-height:0}
+.qr-box img{width:168px;height:168px;display:block;image-rendering:pixelated}
+.qr-code{font-size:28px;font-weight:800;letter-spacing:2px;color:var(--accent);margin:6px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:16px}
+.svc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:10px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px}
+.card h2{color:var(--accent);font-size:16px;margin-bottom:8px}
+.sub{font-size:13px;color:var(--muted);margin-bottom:10px}
+.svc-card{background:var(--card2);border:1px solid var(--border);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.svc-top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.pill{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}
+.pill-on{background:#14532d;color:#86efac}
+.pill-off{background:#3f1d1d;color:#fca5a5}
+.pill-free{background:#1e3a5f;color:#93c5fd}
+.pill-na{background:#21262d;color:#8b949e}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+input[type=text],input[type=email],input[type=password],select{background:#0d1117;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:7px 10px;font-size:13px;width:100%}
+.field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);margin-bottom:10px}
+.prof-item{background:var(--card2);border:1px solid var(--border);border-radius:9px;padding:10px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.toast{position:fixed;right:18px;bottom:18px;background:#1f6feb;color:#fff;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.show{opacity:1}
+.toast.err{background:#b91c1c}
+details{margin-top:8px;background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:10px}
+summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="header">
+  <div>
+    <h1>Contas de Streaming &amp; Login QR</h1>
+    <div class="badges">
+      <span class="badge" id="bKodi">Kodi LinuxTV: ...</span>
+      <span class="badge" id="bDefAcc">Conta Padrao: nenhuma</span>
+      <span class="badge" id="bConn">Conectados: 0</span>
+    </div>
+  </div>
+  <div class="nav">
+    <a class="btn btn-mut" href="/">Voltar ao Hub</a>
+    <a class="btn btn-sec" href="/settings">Configuracoes</a>
+    <a class="btn btn-sec" href="/leds">Configurar LEDs</a>
+  </div>
+</div>
+
+<div class="qr-banner" id="qrBanner">
+  <div class="qr-box"><img id="qrImg" alt="QR de ativacao"></div>
+  <div style="flex:1;min-width:220px">
+    <div style="font-size:12px;color:#93c5fd;font-weight:700" id="qrHeading">Codigo de ativacao detectado na TV</div>
+    <div class="qr-code" id="qrCode">----</div>
+    <div class="sub" id="qrUrl" style="margin-bottom:10px"></div>
+    <div class="row">
+      <button type="button" class="btn btn-sec" onclick="copyActiveCode()">Copiar Codigo</button>
+      <a class="btn" id="qrOpenLink" href="#" target="_blank" rel="noopener">Abrir Link de Ativacao</a>
+    </div>
+  </div>
+</div>
+
+<div class="card" style="margin-bottom:16px">
+  <h2>Status dos Servicos na TV</h2>
+  <p class="sub">Selecione uma conta salva abaixo e clique em <strong>Conectar na TV</strong> para abrir o login e preencher e-mail/senha automaticamente quando solicitado.</p>
+  <div class="row">
+    <span style="font-size:12px;color:var(--muted)">Conta ativa para envio rapido:</span>
+    <select id="selQuickProfile" style="max-width:320px"></select>
+    <button type="button" class="btn btn-mut" onclick="refreshAccounts()">Atualizar Status</button>
+  </div>
+  <div class="svc-grid" id="svcGrid"></div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>Cofre Local de Contas</h2>
+    <p class="sub">Salvo localmente na Box (<code>~/.config/btv/accounts.json</code>, permissao <code>0600</code>). Senhas nao sao exibidas de volta na API.</p>
+    <div id="profileList"></div>
+    <hr style="border:none;border-top:1px solid var(--border);margin:12px 0">
+    <input type="hidden" id="pId">
+    <div class="field">Nome do Perfil (ex: Sala / Pessoal)<input type="text" id="pLabel" placeholder="Principal"></div>
+    <div class="field">E-mail da Conta<input type="email" id="pEmail" placeholder="voce@exemplo.com"></div>
+    <div class="field">Senha Padrao (deixe vazio ao editar para manter)<input type="password" id="pPass" placeholder="Senha opcional"></div>
+    <details>
+      <summary>Senhas especificas por streaming (opcional)</summary>
+      <div style="margin-top:10px">
+        <div class="field">Disney+<input type="password" id="pPassDisney" placeholder="Manter/usar padrao"></div>
+        <div class="field">Netflix<input type="password" id="pPassNetflix" placeholder="Manter/usar padrao"></div>
+        <div class="field">Prime Video<input type="password" id="pPassPrime" placeholder="Manter/usar padrao"></div>
+        <div class="field">HBO Max<input type="password" id="pPassMax" placeholder="Manter/usar padrao"></div>
+        <div class="field">Paramount+<input type="password" id="pPassParamount" placeholder="Manter/usar padrao"></div>
+      </div>
+    </details>
+    <details>
+      <summary>Chaves pessoais YouTube Data API v3 (opcional)</summary>
+      <div style="margin-top:10px">
+        <div class="field">API Key<input type="text" id="pYtKey" placeholder="AIza..."></div>
+        <div class="field">Client ID<input type="text" id="pYtCid" placeholder="...apps.googleusercontent.com"></div>
+        <div class="field">Client Secret<input type="password" id="pYtSec" placeholder="GOCSPX-..."></div>
+      </div>
+    </details>
+    <div class="row" style="margin-top:12px">
+      <button type="button" class="btn" onclick="saveProfileForm()">Salvar Conta</button>
+      <button type="button" class="btn btn-sec" onclick="applyYtApiForm()">Aplicar API YouTube</button>
+      <button type="button" class="btn btn-mut" onclick="clearProfileForm()">Limpar</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Teclado Remoto na TV (Kodi)</h2>
+    <p class="sub">Quando um app abrir o teclado na TV pedindo e-mail, senha ou codigo 2FA, envie diretamente do celular sem usar o controle IR.</p>
+    <div class="field">Servico alvo (usa senha especifica se houver)
+      <select id="selKbdService">
+        <option value="">Padrao do Perfil</option>
+        <option value="disney">Disney+</option>
+        <option value="netflix">Netflix</option>
+        <option value="prime">Prime Video</option>
+        <option value="max">HBO Max</option>
+        <option value="paramount">Paramount+</option>
+        <option value="youtube">YouTube</option>
+      </select>
+    </div>
+    <div class="row">
+      <button type="button" class="btn btn-sec" onclick="sendKodiQuick('email')">Enviar E-mail na TV</button>
+      <button type="button" class="btn btn-sec" onclick="sendKodiQuick('password')">Enviar Senha na TV</button>
+    </div>
+    <div class="field" style="margin-top:10px">Texto ou Codigo 2FA avulso
+      <input type="text" id="txtKodiCustom" placeholder="Digite codigo OTP, email ou texto">
+    </div>
+    <div class="row">
+      <button type="button" class="btn" onclick="sendKodiCustom(true)">Enviar &amp; Confirmar (Enter)</button>
+      <button type="button" class="btn btn-mut" onclick="sendKodiCustom(false)">Apenas Digitar</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+var CSRF_TOKEN = "__CSRF_TOKEN__";
+var ACC_STATE = __INITIAL_ACCOUNTS_JSON__;
+var LAST_QR_SRC = "";
+
+function escH(s) {
+  return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function showToast(msg, isErr) {
+  var el = document.getElementById("toast");
+  el.textContent = msg;
+  el.className = "toast show" + (isErr ? " err" : "");
+  clearTimeout(window._at);
+  window._at = setTimeout(function() { el.className = "toast"; }, 2600);
+}
+
+function postAccounts(payload, toastOk) {
+  fetch("/api/accounts", {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-CSRF-Token": CSRF_TOKEN},
+    body: JSON.stringify(payload)
+  })
+  .then(function(r) { return r.json().then(function(d) { return {ok: r.ok, data: d}; }); })
+  .then(function(res) {
+    if (!res.ok || res.data.ok === false) {
+      showToast(res.data.error || "Falha na operacao", true);
+      return;
+    }
+    ACC_STATE = res.data;
+    renderAccounts();
+    if (toastOk) showToast(toastOk, false);
+  })
+  .catch(function(e) { showToast("Erro de comunicacao: " + e, true); });
+}
+
+function refreshAccounts() {
+  fetch("/api/accounts")
+    .then(function(r) { return r.json(); })
+    .then(function(d) { ACC_STATE = d; renderAccounts(); })
+    .catch(function() {});
+}
+
+function copyActiveCode() {
+  var qr = ACC_STATE.active_qr || {};
+  if (!qr.code) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(qr.code).then(function() { showToast("Codigo copiado: " + qr.code, false); });
+  } else {
+    showToast("Codigo: " + qr.code, false);
+  }
+}
+
+function collectProfilePayload(setDef) {
+  var svcPw = {};
+  var map = [
+    ["disney", "pPassDisney"],
+    ["netflix", "pPassNetflix"],
+    ["prime", "pPassPrime"],
+    ["max", "pPassMax"],
+    ["paramount", "pPassParamount"]
+  ];
+  map.forEach(function(item) {
+    var v = document.getElementById(item[1]).value;
+    if (v) svcPw[item[0]] = v;
+  });
+  return {
+    id: document.getElementById("pId").value,
+    label: document.getElementById("pLabel").value.trim(),
+    email: document.getElementById("pEmail").value.trim(),
+    default_password: document.getElementById("pPass").value,
+    service_passwords: svcPw,
+    youtube_api_key: document.getElementById("pYtKey").value.trim(),
+    youtube_client_id: document.getElementById("pYtCid").value.trim(),
+    youtube_client_secret: document.getElementById("pYtSec").value.trim(),
+    set_default: !!setDef
+  };
+}
+
+function saveProfileForm() {
+  var p = collectProfilePayload(false);
+  p.action = "save_profile";
+  postAccounts(p, "Conta salva no cofre local");
+  clearSecretsOnly();
+}
+
+function applyYtApiForm() {
+  var p = collectProfilePayload(false);
+  p.action = "apply_youtube_api";
+  postAccounts(p, "Chaves da API YouTube aplicadas");
+  clearSecretsOnly();
+}
+
+function clearSecretsOnly() {
+  ["pPass", "pPassDisney", "pPassNetflix", "pPassPrime", "pPassMax", "pPassParamount", "pYtSec"].forEach(function(id) {
+    document.getElementById(id).value = "";
+  });
+}
+
+function clearProfileForm() {
+  ["pId", "pLabel", "pEmail", "pYtKey", "pYtCid"].forEach(function(id) {
+    document.getElementById(id).value = "";
+  });
+  clearSecretsOnly();
+}
+
+function editProfile(pid) {
+  var profs = (ACC_STATE.vault && ACC_STATE.vault.profiles) || [];
+  var found = profs.filter(function(p) { return p.id === pid; })[0];
+  if (!found) return;
+  document.getElementById("pId").value = found.id;
+  document.getElementById("pLabel").value = found.label || "";
+  document.getElementById("pEmail").value = found.email || "";
+  clearSecretsOnly();
+  showToast("Editando perfil: " + (found.label || found.id), false);
+}
+
+function sendKodiQuick(mode) {
+  var pid = document.getElementById("selQuickProfile").value;
+  var sid = document.getElementById("selKbdService").value;
+  postAccounts({action: "send_kodi_text", mode: mode, profile_id: pid, service_id: sid, done: true}, "Enviado para teclado da TV");
+}
+
+function sendKodiCustom(doneFlag) {
+  var txt = document.getElementById("txtKodiCustom").value;
+  postAccounts({action: "send_kodi_text", mode: "custom", text: txt, done: !!doneFlag}, "Texto enviado para a TV");
+}
+
+function renderAccounts() {
+  var qr = ACC_STATE.active_qr || null;
+  var banner = document.getElementById("qrBanner");
+  if (qr && qr.active && qr.qr_url) {
+    banner.className = "qr-banner active";
+    document.getElementById("qrHeading").textContent = qr.heading || "Codigo de ativacao ativo na TV";
+    document.getElementById("qrCode").textContent = qr.code || "Abrir link";
+    document.getElementById("qrUrl").textContent = qr.qr_url;
+    document.getElementById("qrOpenLink").href = qr.qr_url;
+    var nextSrc = "/api/qr.png?data=" + encodeURIComponent(qr.qr_url);
+    if (nextSrc !== LAST_QR_SRC) {
+      document.getElementById("qrImg").src = nextSrc;
+      LAST_QR_SRC = nextSrc;
+    }
+  } else {
+    banner.className = "qr-banner";
+    LAST_QR_SRC = "";
+  }
+
+  var services = ACC_STATE.services || [];
+  var vault = ACC_STATE.vault || {};
+  var profiles = vault.profiles || [];
+  var defId = vault.default_profile || "";
+  var defProf = profiles.filter(function(p) { return p.id === defId; })[0];
+  var connCount = services.filter(function(s) { return s.connected; }).length;
+
+  document.getElementById("bKodi").textContent = "Kodi LinuxTV: " + (ACC_STATE.kodi_alive ? "Ativo (:8085)" : "Inativo");
+  document.getElementById("bDefAcc").textContent = "Conta Padrao: " + (defProf ? ((defProf.label || defProf.id) + " (" + (defProf.email || "") + ")") : "nenhuma");
+  document.getElementById("bConn").textContent = "Conectados: " + connCount;
+
+  var sel = document.getElementById("selQuickProfile");
+  var prevSel = sel.value || defId;
+  sel.innerHTML = profiles.length
+    ? profiles.map(function(p) {
+        return '<option value="' + escH(p.id) + '"' + (p.id === prevSel ? " selected" : "") + ">" + escH((p.label || p.id) + " (" + (p.email || "") + ")") + "</option>";
+      }).join("")
+    : '<option value="">(nenhuma conta salva)</option>';
+
+  var grid = document.getElementById("svcGrid");
+  grid.innerHTML = "";
+  services.forEach(function(s) {
+    var pillCls = "pill-off";
+    var pillTxt = "Desconectado";
+    if (s.status === "connected") { pillCls = "pill-on"; pillTxt = "Conectado"; }
+    else if (s.status === "free") { pillCls = "pill-free"; pillTxt = "Livre"; }
+    else if (s.status === "not_installed") { pillCls = "pill-na"; pillTxt = "Nao instalado"; }
+
+    var card = document.createElement("div");
+    card.className = "svc-card";
+    var meta = s.account_label ? ("Conta: " + escH(s.account_label)) : (s.detail ? escH(s.detail) : escH(s.addon_id));
+    card.innerHTML = '<div class="svc-top"><strong>' + escH(s.name) + '</strong><span class="pill ' + pillCls + '">' + pillTxt + '</span></div><div class="sub" style="margin:0">' + meta + '</div>';
+    var actions = document.createElement("div");
+    actions.className = "row";
+    if (s.installed && s.auth_kind !== "free") {
+      var bConn = document.createElement("button");
+      bConn.type = "button";
+      bConn.className = "btn btn-sec";
+      bConn.textContent = "Conectar na TV";
+      bConn.onclick = function() {
+        var pid = document.getElementById("selQuickProfile").value;
+        postAccounts({action: "connect_service", service_id: s.id, profile_id: pid}, "Solicitado login de " + s.name + " na TV");
+      };
+      actions.appendChild(bConn);
+    }
+    if (s.installed) {
+      var bOpen = document.createElement("button");
+      bOpen.type = "button";
+      bOpen.className = "btn btn-mut";
+      bOpen.textContent = "Abrir";
+      bOpen.onclick = function() {
+        postAccounts({action: "open_service", service_id: s.id}, "Abrindo " + s.name + " na TV");
+      };
+      actions.appendChild(bOpen);
+    }
+    card.appendChild(actions);
+    grid.appendChild(card);
+  });
+
+  var pBox = document.getElementById("profileList");
+  pBox.innerHTML = "";
+  if (!profiles.length) {
+    pBox.innerHTML = '<div class="sub">Nenhuma conta salva ainda. Preencha abaixo para facilitar login e 2FA em outros streamings.</div>';
+  }
+  profiles.forEach(function(p) {
+    var row = document.createElement("div");
+    row.className = "prof-item";
+    var isDef = p.id === defId;
+    var tags = (p.has_default_password ? "senha padrao" : "sem senha") + (p.services_with_password && p.services_with_password.length ? (" | extras: " + p.services_with_password.join(",")) : "") + (p.has_youtube_api ? " | YT API" : "");
+    row.innerHTML = '<div><strong>' + escH(p.label || p.id) + (isDef ? " [Padrao]" : "") + '</strong><div class="sub" style="margin:0">' + escH(p.email) + " • " + escH(tags) + '</div></div>';
+    var btns = document.createElement("div");
+    btns.className = "row";
+    if (!isDef) {
+      var bDef = document.createElement("button");
+      bDef.type = "button";
+      bDef.className = "btn btn-mut";
+      bDef.textContent = "Padrao";
+      bDef.onclick = function() { postAccounts({action: "set_default", id: p.id}, "Perfil padrao atualizado"); };
+      btns.appendChild(bDef);
+    }
+    var bEd = document.createElement("button");
+    bEd.type = "button";
+    bEd.className = "btn btn-sec";
+    bEd.textContent = "Editar";
+    bEd.onclick = function() { editProfile(p.id); };
+    var bDel = document.createElement("button");
+    bDel.type = "button";
+    bDel.className = "btn btn-danger";
+    bDel.textContent = "Remover";
+    bDel.onclick = function() { postAccounts({action: "delete_profile", id: p.id}, "Perfil removido"); };
+    btns.appendChild(bEd);
+    btns.appendChild(bDel);
+    row.appendChild(btns);
+    pBox.appendChild(row);
+  });
+}
+
+renderAccounts();
+setInterval(refreshAccounts, 3000);
+</script>
+</body>
+</html>"""
+
 ALLOWED_PROFILES = {
     "hub-sala",
     "jukebox",
@@ -1741,13 +2284,50 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         path = urllib.parse.urlparse(self.path).path
-        ctype = "application/json; charset=utf-8" if path in ("/api/leds", "/api/settings") else "text/html; charset=utf-8"
+        if path in ("/api/leds", "/api/settings", "/api/accounts"):
+            ctype = "application/json; charset=utf-8"
+        elif path == "/api/qr.png":
+            ctype = "image/png"
+        else:
+            ctype = "text/html; charset=utf-8"
         self._send_bytes(200, ctype, None)
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/clock":
             self._send_bytes(200, "text/html; charset=utf-8", HTML_CLOCK.encode("utf-8"))
+            return
+        if parsed.path == "/api/qr.png":
+            hub = _get_account_hub()
+            if hub is None:
+                err_b = json.dumps({"ok": False, "error": "QR module unavailable"}).encode("utf-8")
+                self._send_bytes(500, "application/json; charset=utf-8", err_b)
+                return
+            qs = urllib.parse.parse_qs(parsed.query)
+            qr_data = qs.get("data", [""])[0]
+            if not qr_data or len(qr_data.encode("utf-8")) > 210:
+                err_b = json.dumps({"ok": False, "error": "Parametro 'data' ausente ou maior que 210 bytes"}).encode("utf-8")
+                self._send_bytes(400, "application/json; charset=utf-8", err_b)
+                return
+            try:
+                png_bytes = hub.render_qr_png(qr_data)
+            except ValueError as exc:
+                err_b = json.dumps({"ok": False, "error": str(exc)}).encode("utf-8")
+                self._send_bytes(400, "application/json; charset=utf-8", err_b)
+                return
+            self._send_bytes(200, "image/png", png_bytes, {"Cache-Control": "no-store"})
+            return
+        if parsed.path == "/api/accounts":
+            payload = json.dumps(get_accounts_status(), ensure_ascii=False).encode("utf-8")
+            self._send_bytes(200, "application/json; charset=utf-8", payload, {"Cache-Control": "no-store"})
+            return
+        if parsed.path == "/accounts":
+            st_json = json.dumps(get_accounts_status(), ensure_ascii=False).replace("</", "<\\/")
+            page = (
+                HTML_ACCOUNTS.replace("__CSRF_TOKEN__", html.escape(CSRF_TOKEN))
+                .replace("__INITIAL_ACCOUNTS_JSON__", st_json)
+            )
+            self._send_bytes(200, "text/html; charset=utf-8", page.encode("utf-8"), {"Cache-Control": "no-store"})
             return
         if parsed.path == "/api/leds":
             payload = json.dumps(get_leds_status(), ensure_ascii=False).encode("utf-8")
@@ -1789,6 +2369,9 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
             return
         if path == "/api/settings":
             self._handle_json_api(apply_settings_patch)
+            return
+        if path == "/api/accounts":
+            self._handle_json_api(apply_accounts_action)
             return
 
         if path == "/settings/apply":
