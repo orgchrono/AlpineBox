@@ -2776,7 +2776,10 @@ def sync_netflix_settings(
 
 
 ALSA_HDMI_DEFAULT_DEVICE = "ALSA:default|Default (HDMI 100c0000.i2s0-i2s-hifi i2s-hifi-0)"
+NATIVE_720P_SCREENMODE = "0128000720060.00000pstd"
+NATIVE_1080P30_SCREENMODE = "0192001080030.00000pstd"
 NATIVE_1080P_SCREENMODE = "0192001080060.00000pstd"
+LEGACY_CAPTURE_MAX_DTD_PCLK_KHZ = 75000
 
 
 def _hdmi_supports_1080p(drm_modes_paths: list[Path] | None = None) -> bool:
@@ -2800,7 +2803,142 @@ def _hdmi_supports_1080p(drm_modes_paths: list[Path] | None = None) -> bool:
     return False
 
 
-def patch_guisettings(home_dir: Path, drm_modes_paths: list[Path] | None = None) -> str:
+def _parse_edid_sink(edid_bytes: bytes) -> dict[str, object]:
+    """Extrai fabricante PNP, nome do monitor e maior pixel clock DTD (kHz) do EDID."""
+    info: dict[str, object] = {"mfg": "", "monitor_name": "", "max_dtd_pclk_khz": 0}
+    if len(edid_bytes) < 128:
+        return info
+
+    mfg_raw = (edid_bytes[8] << 8) | edid_bytes[9]
+    mfg_chars: list[str] = []
+    for shift in (10, 5, 0):
+        code = (mfg_raw >> shift) & 0x1F
+        mfg_chars.append(chr(code + 64) if 1 <= code <= 26 else "?")
+    info["mfg"] = "".join(mfg_chars)
+
+    max_pclk = 0
+    for off in (54, 72, 90, 108):
+        blk = edid_bytes[off : off + 18]
+        if blk[0:3] == b"\x00\x00\x00" and blk[3] == 0xFC:
+            name = blk[5:18].split(b"\n", 1)[0].decode("ascii", "ignore").strip("\x00 ")
+            if name:
+                info["monitor_name"] = name
+        elif blk[0] != 0 or blk[1] != 0:
+            pclk = (blk[0] | (blk[1] << 8)) * 10
+            if pclk > max_pclk:
+                max_pclk = pclk
+
+    if len(edid_bytes) >= 256 and edid_bytes[128] == 0x02:
+        dtd_off = edid_bytes[130]
+        if 4 <= dtd_off <= 127:
+            off = 128 + dtd_off
+            while off + 18 <= 256:
+                blk = edid_bytes[off : off + 18]
+                if blk[0] == 0 and blk[1] == 0:
+                    break
+                pclk = (blk[0] | (blk[1] << 8)) * 10
+                if pclk > max_pclk:
+                    max_pclk = pclk
+                off += 18
+
+    info["max_dtd_pclk_khz"] = max_pclk
+    return info
+
+
+def _is_legacy_capture_sink(edid_info: dict[str, object]) -> bool:
+    """Identifica placas de captura antigas (ex.: Blackmagic BMD HDMI) sem DTD 1080p60."""
+    mfg = str(edid_info.get("mfg", "")).upper()
+    name = str(edid_info.get("monitor_name", "")).upper()
+    max_pclk = int(edid_info.get("max_dtd_pclk_khz", 0) or 0)
+    return (
+        mfg == "HXA"
+        or "BMD" in name
+        or "BLACKMAGIC" in name
+        or (0 < max_pclk <= LEGACY_CAPTURE_MAX_DTD_PCLK_KHZ)
+    )
+
+
+def _read_runtime_hdmi_mode(runtime_env_path: Path = Path("/etc/btv/runtime.env")) -> str:
+    """Le override opcional BTV_HDMI_MODE (auto|720p60|1080p30|1080p60) do ambiente."""
+    env_val = os.environ.get("BTV_HDMI_MODE", "").strip().lower()
+    if env_val:
+        return env_val
+    if runtime_env_path.is_file():
+        try:
+            for raw in runtime_env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = raw.split("#", 1)[0].strip()
+                if line.startswith("BTV_HDMI_MODE="):
+                    val = line.split("=", 1)[1].strip().strip('"').strip("'").lower()
+                    if val:
+                        return val
+        except OSError:
+            pass
+    return "auto"
+
+
+def _select_kodi_screenmode(
+    drm_modes_paths: list[Path] | None = None,
+    drm_connector_dirs: list[Path] | None = None,
+    hdmi_mode_override: str | None = None,
+) -> tuple[str | None, str]:
+    """Seleciona screenmode Kodi ideal via EDID: 720p60 em placas BMD antigas, 1080p60 em TVs."""
+    mode = (hdmi_mode_override if hdmi_mode_override is not None else _read_runtime_hdmi_mode()).strip().lower()
+    if mode in ("720p", "720p60", "obs", "obs720p"):
+        return (NATIVE_720P_SCREENMODE, "override_720p60")
+    if mode in ("1080p30", "obs1080p30"):
+        return (NATIVE_1080P30_SCREENMODE, "override_1080p30")
+    if mode in ("1080p", "1080p60", "tv", "tv1080p"):
+        return (NATIVE_1080P_SCREENMODE, "override_1080p60")
+
+    pairs: list[tuple[Path, Path]] = []
+    if drm_connector_dirs is not None:
+        pairs = [(Path(d) / "modes", Path(d) / "edid") for d in drm_connector_dirs]
+    elif drm_modes_paths is not None:
+        pairs = [(Path(m), Path(m).parent / "edid") for m in drm_modes_paths]
+    else:
+        drm_root = Path("/sys/class/drm")
+        try:
+            dirs = sorted(drm_root.glob("card*-HDMI-A-*")) if drm_root.is_dir() else []
+        except OSError:
+            dirs = []
+        connected: list[Path] = []
+        for d in dirs:
+            try:
+                if (d / "status").read_text(encoding="utf-8", errors="ignore").strip().lower() == "connected":
+                    connected.append(d)
+            except OSError:
+                pass
+        chosen_dirs = connected or dirs
+        pairs = [(d / "modes", d / "edid") for d in chosen_dirs]
+
+    for modes_file, edid_file in pairs:
+        modes_lines: set[str] = set()
+        if modes_file.is_file():
+            try:
+                modes_lines = {ln.strip() for ln in modes_file.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip()}
+            except OSError:
+                modes_lines = set()
+        edid_bytes = b""
+        if edid_file.is_file():
+            try:
+                edid_bytes = edid_file.read_bytes()
+            except OSError:
+                edid_bytes = b""
+        if edid_bytes and _is_legacy_capture_sink(_parse_edid_sink(edid_bytes)):
+            if not modes_lines or "1280x720" in modes_lines:
+                return (NATIVE_720P_SCREENMODE, "capture_720p")
+        if "1920x1080" in modes_lines:
+            return (NATIVE_1080P_SCREENMODE, "tv_1080p")
+
+    return (None, "default")
+
+
+def patch_guisettings(
+    home_dir: Path,
+    drm_modes_paths: list[Path] | None = None,
+    drm_connector_dirs: list[Path] | None = None,
+    hdmi_mode_override: str | None = None,
+) -> str:
     """Atualiza configuracoes seguras no guisettings.xml gerado pelo Kodi (>= 4096 bytes)."""
     gui_path = home_dir / ".kodi" / "userdata" / "guisettings.xml"
     if not gui_path.is_file():
@@ -2845,7 +2983,11 @@ def patch_guisettings(home_dir: Path, drm_modes_paths: list[Path] | None = None)
     if alpine_skin.is_file():
         desired["lookandfeel.skin"] = "skin.alpinebox"
 
-    supports_1080p = _hdmi_supports_1080p(drm_modes_paths)
+    target_screenmode, _ = _select_kodi_screenmode(
+        drm_modes_paths=drm_modes_paths,
+        drm_connector_dirs=drm_connector_dirs,
+        hdmi_mode_override=hdmi_mode_override,
+    )
 
     tree = ET.parse(gui_path)
     root = tree.getroot()
@@ -2862,8 +3004,15 @@ def patch_guisettings(home_dir: Path, drm_modes_paths: list[Path] | None = None)
                 changed = True
         elif sid == "videoscreen.screenmode":
             cur_sm = (el.text or "").strip()
-            if supports_1080p and (cur_sm == "DESKTOP" or cur_sm.startswith("0128000720")):
-                el.text = NATIVE_1080P_SCREENMODE
+            auto_managed = (
+                cur_sm == "DESKTOP"
+                or cur_sm.startswith("0128000720")
+                or cur_sm.startswith("0192001080")
+            )
+            if target_screenmode and auto_managed and (
+                cur_sm != target_screenmode or el.attrib.get("default") != "false"
+            ):
+                el.text = target_screenmode
                 el.attrib["default"] = "false"
                 changed = True
         elif sid in desired:
@@ -3075,17 +3224,26 @@ def _strip_btv_mode_in_append(line: str) -> str:
 
 
 def _normalize_hdmi_mode_in_append(line: str) -> str:
-    """Normaliza video=HDMI-A-1:1280x720@60(e) legado para video=HDMI-A-1:e (SSOT 1080p auto)."""
+    """Normaliza video=HDMI-A-1:e ou 720 legado para 1280x720@60e (seguro em OBS e TVs; Kodi usa EDID)."""
     m = re.match(r"^(\s*append\s+)(.*)$", line, re.IGNORECASE)
     if not m:
         return line
     prefix, rest = m.group(1), m.group(2).strip()
     tokens = [
-        "video=HDMI-A-1:e" if re.match(r"^video=HDMI-A-1:1280x720(?:@\d+)?e?$", tok, re.IGNORECASE) else tok
+        "video=HDMI-A-1:1280x720@60e"
+        if re.match(r"^video=HDMI-A-1:(?:e|1280x720(?:@\d+)?e?)$", tok, re.IGNORECASE)
+        else tok
         for tok in rest.split()
         if tok
     ]
     return prefix + " ".join(tokens)
+
+
+def _normalize_timeout_line(line: str, timeout_ds: int = 10) -> str:
+    """Reduz TIMEOUT 50 legado para TIMEOUT 10 (1 s) para diminuir tempo pre-kernel do LED NET."""
+    if re.match(r"^\s*timeout\s+50\s*$", line, re.IGNORECASE):
+        return f"TIMEOUT {int(timeout_ds)}"
+    return line
 
 
 def sync_extlinux_boot_menu(
@@ -3094,7 +3252,7 @@ def sync_extlinux_boot_menu(
     include_linuxtv: bool = True,
     default_mode_file: Path = Path("/etc/btv/default-mode"),
 ) -> dict[str, str]:
-    """Sincroniza cma=<cma_mb>M, HDMI auto e menu de boot 3-entradas de forma idempotente."""
+    """Sincroniza cma=<cma_mb>M, TIMEOUT 10, HDMI 720p seguro e menu 3-entradas de forma idempotente."""
     if paths is None:
         paths = [Path("/extlinux/extlinux.conf"), Path("/boot/extlinux/extlinux.conf")]
 
@@ -3119,7 +3277,7 @@ def sync_extlinux_boot_menu(
             updated_lines = [
                 _normalize_hdmi_mode_in_append(_set_cma_in_append(ln, cma_mb))
                 if re.match(r"^\s*append\s+", ln, re.IGNORECASE)
-                else ln
+                else _normalize_timeout_line(ln)
                 for ln in lines
             ]
             new_raw = "\n".join(updated_lines) + ("\n" if raw.endswith("\n") or updated_lines else "")
@@ -3184,7 +3342,7 @@ def sync_extlinux_boot_menu(
             out_lines = [
                 "MENU TITLE AlpineBox / LinuxTV Boot Menu",
                 "PROMPT 1",
-                "TIMEOUT 50",
+                "TIMEOUT 10",
                 f"DEFAULT {default_label}",
                 "",
                 *_fmt_entry("AlpineBox_Desktop", "AlpineBox Desktop (E16 + Hub)", primary_fdt, "desktop"),

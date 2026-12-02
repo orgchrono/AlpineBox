@@ -191,7 +191,7 @@ fn renders_runtime_configs_overlay_and_schemas() {
     let extlinux = plan.render_extlinux_conf("1111-2222", None);
     assert!(extlinux.contains("MENU TITLE AlpineBox / LinuxTV Boot Menu"));
     assert!(extlinux.contains("PROMPT 1"));
-    assert!(extlinux.contains("TIMEOUT 50"));
+    assert!(extlinux.contains("TIMEOUT 10"));
     assert!(extlinux.contains("DEFAULT AlpineBox_Desktop"));
     assert!(extlinux.contains("LABEL AlpineBox_Desktop"));
     assert!(extlinux.contains("LABEL LinuxTV_Kodi"));
@@ -199,7 +199,7 @@ fn renders_runtime_configs_overlay_and_schemas() {
     assert!(extlinux.contains("btv.mode=desktop"));
     assert!(extlinux.contains("btv.mode=linuxtv"));
     assert!(extlinux.contains("fdt /rk322x-box.dtb"));
-    assert!(extlinux.contains("video=HDMI-A-1:e"));
+    assert!(extlinux.contains("video=HDMI-A-1:1280x720@60e"));
     assert!(extlinux.contains("cma=128M"));
 
     let plan_json = plan.to_build_plan_json().unwrap();

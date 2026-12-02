@@ -775,23 +775,25 @@ class TestLinuxTV(unittest.TestCase):
                 "\tkernel /vmlinuz\n"
                 "\tfdt /rk322x-box-btv.dtb\n"
                 "\tinitrd /initramfs\n"
-                "\tappend root=UUID=abc-123 rw video=HDMI-A-1:1280x720@60e fbcon=map:0 btv.mode=desktop\n\n"
+                "\tappend root=UUID=abc-123 rw video=HDMI-A-1:e fbcon=map:0 btv.mode=desktop\n\n"
                 "LABEL LinuxTV_Kodi\n"
                 "\tMENU LABEL LinuxTV (Kodi GBM + Mali-400)\n"
                 "\tkernel /vmlinuz\n"
                 "\tfdt /rk322x-box-btv.dtb\n"
                 "\tinitrd /initramfs\n"
-                "\tappend root=UUID=abc-123 rw video=HDMI-A-1:1280x720@60e fbcon=map:0 btv.mode=linuxtv\n",
+                "\tappend root=UUID=abc-123 rw video=HDMI-A-1:e fbcon=map:0 btv.mode=linuxtv\n",
                 encoding="utf-8",
                 newline="\n",
             )
             res = mod.sync_extlinux_boot_menu([p_modern], cma_mb=128, include_linuxtv=True)
             self.assertEqual(res[str(p_modern)], "updated")
             txt = p_modern.read_text(encoding="utf-8")
+            self.assertIn("TIMEOUT 10\n", txt)
+            self.assertNotIn("TIMEOUT 50", txt)
             self.assertIn("fdt /rk322x-box-btv.dtb", txt)
-            self.assertIn("video=HDMI-A-1:e cma=128M fbcon=map:0 btv.mode=desktop", txt)
-            self.assertIn("video=HDMI-A-1:e cma=128M fbcon=map:0 btv.mode=linuxtv", txt)
-            self.assertNotIn("1280x720@60e", txt)
+            self.assertIn("video=HDMI-A-1:1280x720@60e cma=128M fbcon=map:0 btv.mode=desktop", txt)
+            self.assertIn("video=HDMI-A-1:1280x720@60e cma=128M fbcon=map:0 btv.mode=linuxtv", txt)
+            self.assertNotIn("video=HDMI-A-1:e ", txt)
             self.assertEqual(mod.sync_extlinux_boot_menu([p_modern], cma_mb=128)[str(p_modern)], "unchanged")
             self.assertEqual(mod.sync_extlinux_boot_menu([p_modern], cma_mb=64)[str(p_modern)], "updated")
             self.assertIn("cma=64M", p_modern.read_text(encoding="utf-8"))
@@ -819,12 +821,13 @@ class TestLinuxTV(unittest.TestCase):
             )
             self.assertEqual(res_leg[str(p_legacy)], "updated")
             leg_txt = p_legacy.read_text(encoding="utf-8")
+            self.assertIn("TIMEOUT 10\n", leg_txt)
             self.assertIn("DEFAULT LinuxTV_Kodi\n", leg_txt)
             self.assertIn("LABEL AlpineBox_Desktop\n", leg_txt)
             self.assertIn("LABEL LinuxTV_Kodi\n", leg_txt)
             self.assertIn("LABEL AlpineBox_Recovery\n", leg_txt)
             self.assertIn("\tfdt /rk3229-xms6.dtb\n", leg_txt)
-            self.assertIn("root=UUID=leg-999 rw video=HDMI-A-1:e cma=128M fbcon=map:0 btv.mode=linuxtv", leg_txt)
+            self.assertIn("root=UUID=leg-999 rw video=HDMI-A-1:1280x720@60e cma=128M fbcon=map:0 btv.mode=linuxtv", leg_txt)
 
             bad_orig = "# broken empty file\nhello world\n"
             p_bad.write_text(bad_orig, encoding="utf-8", newline="\n")
@@ -918,6 +921,93 @@ class TestLinuxTV(unittest.TestCase):
                 (("custom_repo", "https://example.invalid/addons.xml", "https://example.invalid/data/"),),
             )
             self.assertEqual(ov_fb["repository.custom"], "https://example.invalid/custom.zip")
+
+    def test_edid_auto_screenmode_blackmagic_vs_tv_and_overrides(self) -> None:
+        import struct
+        import xml.etree.ElementTree as ET
+        from unittest import mock
+
+        mod = load_module("btv_linuxtv_init_edid", INIT_SCRIPT)
+
+        def make_edid(mfg: str, monitor_name: str, base_pclk_khz: int, cea_pclk_khz: int | None = None) -> bytes:
+            total = 256 if cea_pclk_khz is not None else 128
+            buf = bytearray(total)
+            buf[0:8] = b"\x00\xff\xff\xff\xff\xff\xff\x00"
+            c0, c1, c2 = [ord(ch) - 64 for ch in mfg.upper()[:3]]
+            struct.pack_into(">H", buf, 8, (c0 << 10) | (c1 << 5) | c2)
+            # DTD 0 @ 54: pixel clock + non-zero active bytes
+            struct.pack_into("<H", buf, 54, base_pclk_khz // 10)
+            buf[56] = 0x80
+            buf[59] = 0xD0
+            # Monitor name descriptor @ 72 (00 00 00 FC 00)
+            buf[72:77] = b"\x00\x00\x00\xfc\x00"
+            name_bytes = monitor_name.encode("ascii")[:13].ljust(13, b" ")
+            buf[77:90] = name_bytes
+            if cea_pclk_khz is not None:
+                buf[126] = 1
+                buf[128] = 0x02
+                buf[129] = 0x03
+                buf[130] = 4
+                struct.pack_into("<H", buf, 132, cea_pclk_khz // 10)
+                buf[134] = 0x80
+            return bytes(buf)
+
+        bmd_edid = make_edid("HXA", "BMD HDMI", 74250, cea_pclk_khz=74250)
+        bmd_info = mod._parse_edid_sink(bmd_edid)
+        self.assertEqual(bmd_info["mfg"], "HXA")
+        self.assertEqual(bmd_info["monitor_name"], "BMD HDMI")
+        self.assertEqual(bmd_info["max_dtd_pclk_khz"], 74250)
+        self.assertTrue(mod._is_legacy_capture_sink(bmd_info))
+
+        tv_edid = make_edid("SAM", "SAMSUNG 75", 148500)
+        tv_info = mod._parse_edid_sink(tv_edid)
+        self.assertEqual(tv_info["mfg"], "SAM")
+        self.assertEqual(tv_info["monitor_name"], "SAMSUNG 75")
+        self.assertEqual(tv_info["max_dtd_pclk_khz"], 148500)
+        self.assertFalse(mod._is_legacy_capture_sink(tv_info))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bmd_dir = root / "drm_bmd"
+            bmd_dir.mkdir(parents=True)
+            (bmd_dir / "modes").write_text("1920x1080\n1280x720\n", encoding="utf-8")
+            (bmd_dir / "edid").write_bytes(bmd_edid)
+
+            tv_dir = root / "drm_tv"
+            tv_dir.mkdir(parents=True)
+            (tv_dir / "modes").write_text("1920x1080\n1280x720\n", encoding="utf-8")
+            (tv_dir / "edid").write_bytes(tv_edid)
+
+            home = root / "home" / "box"
+            userdata = home / ".kodi" / "userdata"
+            userdata.mkdir(parents=True)
+            (userdata / "guisettings.xml").write_text(
+                '<settings version="2">\n'
+                f'  <setting id="videoscreen.screenmode" default="false">{mod.NATIVE_1080P_SCREENMODE}</setting>\n'
+                f'  <setting id="test.padding" default="true">{"z" * 4096}</setting>\n'
+                '</settings>\n',
+                encoding="utf-8",
+            )
+
+            # BMD HDMI faz downgrade automatico de 1080p60 -> 720p60
+            self.assertEqual(mod.patch_guisettings(home, drm_connector_dirs=[bmd_dir], hdmi_mode_override="auto"), "patched")
+            sm_bmd = ET.parse(userdata / "guisettings.xml").findtext("./setting[@id='videoscreen.screenmode']")
+            self.assertEqual(sm_bmd, mod.NATIVE_720P_SCREENMODE)
+
+            # Ao ligar numa TV 75" (1080p60), volta automaticamente para 1080p60
+            self.assertEqual(mod.patch_guisettings(home, drm_connector_dirs=[tv_dir], hdmi_mode_override="auto"), "patched")
+            sm_tv = ET.parse(userdata / "guisettings.xml").findtext("./setting[@id='videoscreen.screenmode']")
+            self.assertEqual(sm_tv, mod.NATIVE_1080P_SCREENMODE)
+
+            # Overrides explicitos 1080p30 / 720p60 e leitura de runtime.env
+            self.assertEqual(mod.patch_guisettings(home, drm_connector_dirs=[tv_dir], hdmi_mode_override="1080p30"), "patched")
+            sm_30 = ET.parse(userdata / "guisettings.xml").findtext("./setting[@id='videoscreen.screenmode']")
+            self.assertEqual(sm_30, mod.NATIVE_1080P30_SCREENMODE)
+
+            rt_env = root / "runtime.env"
+            rt_env.write_text('BTV_HDMI_MODE="obs720p"\n', encoding="utf-8")
+            with mock.patch.dict("os.environ", {"BTV_HDMI_MODE": ""}, clear=False):
+                self.assertEqual(mod._read_runtime_hdmi_mode(rt_env), "obs720p")
 
 
 if __name__ == "__main__":

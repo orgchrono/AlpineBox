@@ -20,7 +20,7 @@ lba_boot_part = 32768
 dtb = "rk322x-box.dtb"
 fallback_dtb = "rk3229-xms6.dtb"
 boot_mode = "extlinux"
-hdmi_mode = "video=HDMI-A-1:e"
+hdmi_mode = "video=HDMI-A-1:1280x720@60e"
 cma_mb = 128
 xorg_driver = "fbdev"
 uart_earlycon = "uart8250,mmio32,0x11030000"

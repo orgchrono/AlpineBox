@@ -339,7 +339,7 @@ ctl.!default {{\n\
             concat!(
                 "MENU TITLE AlpineBox / LinuxTV Boot Menu\n",
                 "PROMPT 1\n",
-                "TIMEOUT 50\n",
+                "TIMEOUT 10\n",
                 "DEFAULT AlpineBox_Desktop\n\n",
                 "LABEL AlpineBox_Desktop\n",
                 "\tMENU LABEL AlpineBox Desktop (E16 + Hub)\n",

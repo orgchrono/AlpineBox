@@ -553,7 +553,8 @@ def capture_ir_scancodes(duration_sec: float = 25.0):
     if not fds:
         return 1
     print(f"Capturando IR em {list(fds.values())} por {duration_sec:.1f}s...", flush=True)
-    deadline = time.time() + max(1.0, float(duration_sec))
+    start_ts = time.time()
+    deadline = start_ts + max(1.0, float(duration_sec))
     last_scan = None
     last_scan_ts = 0.0
     try:
@@ -567,15 +568,16 @@ def capture_ir_scancodes(duration_sec: float = 25.0):
                 for offset in range(0, len(data) - EVENT_SIZE + 1, EVENT_SIZE):
                     _, _, ev_type, code, val = struct.unpack(EVENT_FORMAT, data[offset : offset + EVENT_SIZE])
                     now = time.time()
+                    elapsed = max(0.0, now - start_ts)
                     if ev_type == EV_MSC and code == MSC_SCAN:
                         sc = val & 0xFFFFFFFF
                         if sc != last_scan or (now - last_scan_ts) > 0.25:
-                            print(f"SCAN dev={fds[fd]} scancode=0x{sc:06x}", flush=True)
+                            print(f"t=+{elapsed:5.1f}s SCAN dev={fds[fd]} scancode=0x{sc:06x}", flush=True)
                             last_scan = sc
                             last_scan_ts = now
                     elif ev_type == EV_KEY and val == 1:
                         kname = KEYCODE_NAMES.get(code, f"KEY_{code}")
-                        print(f"KEY  dev={fds[fd]} code={code} name={kname}", flush=True)
+                        print(f"t=+{elapsed:5.1f}s KEY  dev={fds[fd]} code={code} name={kname}", flush=True)
     finally:
         for fd in list(fds.keys()):
             try:

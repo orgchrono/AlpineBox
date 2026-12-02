@@ -465,7 +465,7 @@ if [ "$TARGET" = "desktop" ]; then
 	cat << EOF_EXT_DESK > "$MNT_WORK/extlinux/extlinux.conf"
 MENU TITLE AlpineBox Desktop Boot Menu
 PROMPT 1
-TIMEOUT 50
+TIMEOUT 10
 DEFAULT AlpineBox_Desktop
 
 LABEL AlpineBox_Desktop
@@ -488,7 +488,7 @@ else
 	cat << EOF_EXT > "$MNT_WORK/extlinux/extlinux.conf"
 MENU TITLE AlpineBox / LinuxTV Boot Menu
 PROMPT 1
-TIMEOUT 50
+TIMEOUT 10
 DEFAULT AlpineBox_Desktop
 
 LABEL AlpineBox_Desktop
