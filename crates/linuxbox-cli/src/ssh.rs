@@ -136,3 +136,32 @@ pub fn run_interactive_ssh(host: &str, cfg: &DeviceConfig, remote_cmd: Option<&s
     }
     Ok(())
 }
+
+/// Runs a multi-line Python script on the remote host via `sh -s` stdin so
+/// Windows OpenSSH argv quoting cannot mangle quotes or shell pipelines.
+pub fn run_remote_python(
+    host: &str,
+    cfg: &DeviceConfig,
+    py_script: &str,
+    privileged: bool,
+) -> Result<Output> {
+    let sh_script = if !privileged || cfg.user == "root" {
+        format!("python3 - << 'EOF_LINUXBOX_PY'\n{py_script}\nEOF_LINUXBOX_PY\n")
+    } else {
+        let pw = cfg.ssh_password.replace('\'', "'\\''");
+        format!(
+            "TMP_PY=$(mktemp /tmp/linuxbox_py.XXXXXX.py)\n\
+             trap 'rm -f \"$TMP_PY\"' EXIT\n\
+             cat << 'EOF_LINUXBOX_PY' > \"$TMP_PY\"\n\
+             {py_script}\n\
+             EOF_LINUXBOX_PY\n\
+             chmod 600 \"$TMP_PY\"\n\
+             if sudo -n true 2>/dev/null; then\n\
+                 sudo -n python3 \"$TMP_PY\"\n\
+             else\n\
+                 printf '%s\\n' '{pw}' | sudo -S python3 \"$TMP_PY\"\n\
+             fi\n"
+        )
+    };
+    stream_bytes_ssh(host, cfg, sh_script.as_bytes(), "sh -s")
+}

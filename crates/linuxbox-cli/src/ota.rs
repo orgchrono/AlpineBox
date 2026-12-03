@@ -224,11 +224,12 @@ done
 
 mount -o remount,rw / 2>/dev/null || true
 
+mkdir -p /var/backups/linuxbox
+if [ -s /var/backups/btv/emmc_bootloader_4mb_orig.img ] && [ ! -s /var/backups/linuxbox/emmc_bootloader_4mb_orig.img ]; then
+    cp -p /var/backups/btv/emmc_bootloader_4mb_orig.img /var/backups/linuxbox/emmc_bootloader_4mb_orig.img 2>/dev/null || true
+fi
+
 if [ "$DO_BACKUP" -eq 1 ]; then
-    mkdir -p /var/backups/linuxbox
-    if [ -s /var/backups/btv/emmc_bootloader_4mb_orig.img ] && [ ! -s /var/backups/linuxbox/emmc_bootloader_4mb_orig.img ]; then
-        cp -p /var/backups/btv/emmc_bootloader_4mb_orig.img /var/backups/linuxbox/emmc_bootloader_4mb_orig.img 2>/dev/null || true
-    fi
     BACKUP_PATH="/var/backups/linuxbox/pre_$(date -u +%Y%m%d_%H%M%S 2>/dev/null || echo 0).tar.gz"
     ITEMS=""
     for p in {backup_items}; do

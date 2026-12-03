@@ -15,6 +15,9 @@ use linuxbox_cli::logs::capture_logs;
 use linuxbox_cli::ota::run_ota;
 use linuxbox_cli::pipeline::{run_pipeline, PipelineOptions, PipelineStage};
 use linuxbox_cli::sources_cmd::{run_sources, SourcesAction};
+use linuxbox_cli::board_probe::{handle_board, BoardAction};
+use linuxbox_cli::ir_cmd::{handle_ir, IrAction};
+use linuxbox_cli::screen::{run_screen, ScreenMode};
 use linuxbox_cli::ssh::{resolve_ssh_target, run_interactive_ssh};
 use linuxbox_cli::stage::render_to_dir;
 use linuxbox_cli::test_suite::{run_ssh_tests, TestSuiteKind};
@@ -185,6 +188,27 @@ pub enum Commands {
     Flash {
         #[arg(long)]
         image: Option<PathBuf>,
+    },
+    /// Captura screenshot atual da Box (Kodi GBM, DRM framebuffer, X11 ou OBS)
+    Screen {
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long, value_enum, default_value_t = ScreenMode::Auto)]
+        mode: ScreenMode,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        obs_url: Option<String>,
+    },
+    /// Captura, lista e audita mapeamentos dual-mode IR (LinuxTV vs PCBox)
+    Ir {
+        #[command(subcommand)]
+        action: IrAction,
+    },
+    /// Lista placas SSOT ou coleta hardware scaffold via SSH para nova placa
+    Board {
+        #[command(subcommand)]
+        action: BoardAction,
     },
 }
 
@@ -366,6 +390,27 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
         Commands::Flash { image } => with_ctx(root_opt, cfg_opt, |ctx| {
             run_flash(ctx, image.as_deref())
         })?,
+        Commands::Screen {
+            host,
+            mode,
+            out,
+            obs_url,
+        } => with_ctx(root_opt, cfg_opt, |ctx| {
+            run_screen(
+                ctx,
+                host.as_deref(),
+                mode,
+                out.as_deref(),
+                obs_url.as_deref(),
+            )?;
+            Ok(())
+        })?,
+        Commands::Ir { action } => {
+            with_ctx(root_opt, cfg_opt, |ctx| handle_ir(ctx, action))?
+        }
+        Commands::Board { action } => {
+            with_ctx(root_opt, cfg_opt, |ctx| handle_board(ctx, action))?
+        }
     }
     Ok(())
 }

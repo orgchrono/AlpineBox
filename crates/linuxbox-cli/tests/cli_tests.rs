@@ -730,3 +730,33 @@ fn picks_non_docker_wsl_distro_from_utf16_and_utf8() {
     assert_eq!(pick_wsl_distro_from_list(b"docker-desktop\r\ndocker-desktop-data\r\n"), None);
 }
 
+#[test]
+fn screen_decode_base64_decodes_png_header_and_rejects_invalid() {
+    let raw = linuxbox_cli::screen::decode_base64("iVBOR\nw0KG go=\n").unwrap();
+    assert_eq!(&raw, b"\x89PNG\r\n\x1a\n");
+    assert!(linuxbox_cli::screen::decode_base64("abc").is_err());
+    assert!(linuxbox_cli::screen::decode_base64("ab?d").is_err());
+}
+
+#[test]
+fn board_list_summarizes_workspace_boards() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let boards = linuxbox_cli::board_probe::list_boards_summary(&root.join("boards")).unwrap();
+    assert!(!boards.is_empty());
+    let btv = boards.iter().find(|b| b.id == "btv-e9-xt-mx5").expect("btv-e9-xt-mx5 board present");
+    assert_eq!(btv.soc, "RK3229");
+    assert!(btv.led_count >= 1);
+    assert!(btv.protected_count >= 1);
+}
+
+#[test]
+fn ir_map_table_contains_linuxtv_and_pcbox_actions() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let spec = linuxbox_schema::load_remote(&root.join("remotes"), "btv-e9-nec").unwrap();
+    let table = linuxbox_cli::ir_cmd::render_ir_map_table(&spec);
+    assert!(table.contains("LINUXTV_ACTION"));
+    assert!(table.contains("PCBOX_ACTION"));
+    assert!(table.contains("KEY_TV"));
+    assert!(table.contains("KEY_VIDEO"));
+}
+
