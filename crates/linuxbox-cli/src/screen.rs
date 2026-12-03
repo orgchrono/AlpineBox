@@ -109,9 +109,22 @@ def detect_mode():
     return "drm"
 
 def capture_kodi():
+    import pwd
     shot_path = "/tmp/linuxbox-shot.png"
-    action_path = "/tmp/linuxbox-kodi-action.json"
-    for p in (shot_path,):
+    ipc_dir = "/tmp/linuxbox-kodi-ipc"
+    action_path = ipc_dir + "/action.json"
+    os.makedirs(ipc_dir, exist_ok=True)
+    try:
+        pw = pwd.getpwnam(BOX_USER)
+        uid, gid = pw.pw_uid, pw.pw_gid
+    except KeyError:
+        uid, gid = os.getuid(), os.getgid()
+    try:
+        os.chown(ipc_dir, uid, gid)
+        os.chmod(ipc_dir, 0o755)
+    except OSError:
+        pass
+    for p in (shot_path, "/tmp/linuxbox-kodi-action.json"):
         try:
             os.unlink(p)
         except OSError:
@@ -121,12 +134,14 @@ def capture_kodi():
     with open(tmp_act, "w", encoding="utf-8") as fh:
         json.dump(payload, fh)
     try:
-        os.chmod(tmp_act, 0o666)
+        os.chown(tmp_act, uid, gid)
+        os.chmod(tmp_act, 0o644)
     except OSError:
         pass
     os.replace(tmp_act, action_path)
     try:
-        os.chmod(action_path, 0o666)
+        os.chown(action_path, uid, gid)
+        os.chmod(action_path, 0o644)
     except OSError:
         pass
 

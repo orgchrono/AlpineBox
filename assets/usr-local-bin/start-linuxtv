@@ -75,10 +75,20 @@ fi
 }
 
 if [ "$(id -u)" -eq 0 ]; then
+    rm -f /tmp/linuxbox-kodi-action.json /tmp/linuxbox-active-qr.json /tmp/linuxbox-account-autofill.json 2>/dev/null || true
+    mkdir -p /tmp/linuxbox-kodi-ipc 2>/dev/null || true
+    chmod 755 /tmp/linuxbox-kodi-ipc 2>/dev/null || true
+    chown "${LINUXBOX_USER}:" /tmp/linuxbox-kodi-ipc 2>/dev/null || true
     /usr/local/bin/hdmi-init >/dev/null 2>&1 || true
 else
+    sudo -n rm -f /tmp/linuxbox-kodi-action.json /tmp/linuxbox-active-qr.json /tmp/linuxbox-account-autofill.json 2>/dev/null || true
+    sudo -n sh -c "mkdir -p /tmp/linuxbox-kodi-ipc && chmod 755 /tmp/linuxbox-kodi-ipc && chown '${LINUXBOX_USER}:' /tmp/linuxbox-kodi-ipc" 2>/dev/null || true
     sudo -n /usr/local/bin/hdmi-init >/dev/null 2>&1 || true
 fi
+
+while [ -f /run/linuxbox_standby_hold ]; do
+    sleep 0.5
+done
 tune_linuxtv_hw
 
 IR_KEYMAP="${LINUXBOX_IR_KEYMAP:-/etc/rc_keymaps/btv_e9.toml}"
@@ -171,6 +181,14 @@ RC=$?
 unset LD_PRELOAD
 unset LD_LIBRARY_PATH
 restore_pcbox_hw
+
+if [ -f /run/linuxbox_standby_hold ]; then
+    printf '%s\n' "INFO: LinuxTV pausado em Standby; aguardando despertar (rc=$RC)..." >>"$LOG_FILE"
+    while [ -f /run/linuxbox_standby_hold ]; do
+        sleep 0.5
+    done
+    exec /usr/local/bin/start-linuxtv
+fi
 
 if command -v startx >/dev/null 2>&1 || [ -x /usr/libexec/Xorg ] || [ -x /usr/bin/Xorg ]; then
     set_session_mode "pcbox"

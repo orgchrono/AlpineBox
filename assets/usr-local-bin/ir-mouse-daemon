@@ -198,17 +198,22 @@ IR_POWER_ACTION = CFG.get("LINUXBOX_IR_POWER_ACTION", "standby_3tap_poweroff").s
 if IR_POWER_ACTION not in ("standby_3tap_poweroff", "standby_toggle", "poweroff"):
     IR_POWER_ACTION = "standby_3tap_poweroff"
 try:
-    TRIPLE_TAP_WINDOW_SEC = max(0.5, min(10.0, int(CFG.get("LINUXBOX_POWER_TRIPLE_TAP_WINDOW_MS", "2500")) / 1000.0))
+    TRIPLE_TAP_WINDOW_SEC = max(0.5, min(10.0, int(CFG.get("LINUXBOX_POWER_TRIPLE_TAP_WINDOW_MS", "3000")) / 1000.0))
 except ValueError:
-    TRIPLE_TAP_WINDOW_SEC = 2.5
+    TRIPLE_TAP_WINDOW_SEC = 3.0
+MIN_POWER_TAP_GAP_SEC = 0.22
 WEB_HUB_PORT = int(CFG.get("LINUXBOX_WEB_HUB_PORT", "8080") or 8080)
 IR_KEYMAP_PATH = CFG.get("LINUXBOX_IR_KEYMAP", "/etc/rc_keymaps/btv_e9.toml") or "/etc/rc_keymaps/btv_e9.toml"
 IR_ACTIONS_PATH = CFG.get("LINUXBOX_IR_ACTIONS_FILE", "/etc/linuxbox/ir-actions.json") or "/etc/linuxbox/ir-actions.json"
 POWER_STATE_FILE = "/run/linuxbox_power_state"
 SESSION_MODE_FILE = "/run/linuxbox-session-mode"
-KODI_ACTION_FILE = "/tmp/linuxbox-kodi-action.json"
+STANDBY_HOLD_FILE = "/run/linuxbox_standby_hold"
+IR_LAST_EVENTS_FILE = "/run/linuxbox-ir-last.json"
+KODI_ACTION_FILE = "/tmp/linuxbox-kodi-ipc/action.json"
 POWER_SCANCODES = set()
 MODE_TOGGLE_SCANCODES = set()
+MAPPED_KEYMAP_SCANCODES = set()
+IR_EVENT_HISTORY = []
 
 
 def load_ir_actions(actions_path=None):
@@ -327,10 +332,10 @@ def find_rc_event_devices():
 
 def load_ir_keymap(keymap_path=None, devices=None):
     """Loads kernel scancodes via EVIOCSKEYCODE_V2 ioctl without requiring ir-keytable."""
-    if fcntl is None:
-        return {}
     entries = parse_rc_keymap_toml(keymap_path or IR_KEYMAP_PATH)
-    if not entries:
+    MAPPED_KEYMAP_SCANCODES.clear()
+    MAPPED_KEYMAP_SCANCODES.update(sc for sc, _ in entries)
+    if fcntl is None or not entries:
         return {}
     targets = find_rc_event_devices() if devices is None else list(devices)
     results = {}
@@ -397,18 +402,8 @@ def enter_usb_loader_mode():
 
 
 def user_x11_env():
-    uid = "1000"
-    home = f"/home/{LINUXBOX_USER}"
-    try:
-        with open("/etc/passwd", "r", encoding="utf-8") as f:
-            for ln in f:
-                parts = ln.strip().split(":")
-                if len(parts) >= 6 and parts[0] == LINUXBOX_USER:
-                    uid = parts[2]
-                    home = parts[5]
-                    break
-    except OSError:
-        pass
+    uid_i, _, home = _resolve_user_ids()
+    uid = str(uid_i)
     env = os.environ.copy()
     env["DISPLAY"] = ":0"
     env["HOME"] = home
@@ -514,14 +509,47 @@ def _kodi_jsonrpc(method: str, params=None, timeout: float = 1.5):
         return None
 
 
+def _resolve_user_ids():
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    gid = os.getgid() if hasattr(os, "getgid") else 0
+    home = f"/home/{LINUXBOX_USER}"
+    try:
+        with open("/etc/passwd", "r", encoding="utf-8") as f:
+            for ln in f:
+                parts = ln.strip().split(":")
+                if len(parts) >= 6 and parts[0] == LINUXBOX_USER:
+                    return int(parts[2]), int(parts[3]), parts[5]
+    except (OSError, ValueError):
+        pass
+    return uid, gid, home
+
+
+def _ensure_user_ipc_dir(target_file):
+    parent = os.path.dirname(target_file)
+    if not parent or parent == "/tmp":
+        return
+    os.makedirs(parent, exist_ok=True)
+    uid, gid, _ = _resolve_user_ids()
+    try:
+        os.chmod(parent, 0o755)
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            os.chown(parent, uid, gid)
+    except OSError:
+        pass
+
+
 def _queue_kodi_builtins(builtins, label="", action_file=None):
     target = action_file or KODI_ACTION_FILE
+    _ensure_user_ipc_dir(target)
     payload = {"builtins": list(builtins), "label": label, "ts": time.time()}
     tmp = f"{target}.tmp.{os.getpid()}"
+    uid, gid, _ = _resolve_user_ids()
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(payload, fh)
         os.chmod(tmp, 0o644)
+        if hasattr(os, "chown") and hasattr(os, "geteuid") and os.geteuid() == 0:
+            os.chown(tmp, uid, gid)
         os.replace(tmp, target)
         return True
     except OSError:
@@ -529,6 +557,8 @@ def _queue_kodi_builtins(builtins, label="", action_file=None):
 
 
 def _is_standby_active():
+    if os.path.exists(STANDBY_HOLD_FILE):
+        return True
     for path in (POWER_STATE_FILE, "/run/btv_power_state"):
         try:
             if os.path.exists(path):
@@ -538,10 +568,51 @@ def _is_standby_active():
     return in_standby
 
 
+def _set_standby_hold(active: bool):
+    try:
+        if active:
+            os.makedirs(os.path.dirname(STANDBY_HOLD_FILE) or "/run", exist_ok=True)
+            with open(STANDBY_HOLD_FILE, "w", encoding="utf-8") as fh:
+                fh.write("standby\n")
+        else:
+            if os.path.exists(STANDBY_HOLD_FILE):
+                os.unlink(STANDBY_HOLD_FILE)
+    except OSError:
+        pass
+
+
+def _enforce_drm_hdmi_standby_if_still_active():
+    if not _is_standby_active():
+        return
+    drm_enabled = False
+    for en in glob.glob("/sys/class/drm/card*-HDMI-A-*/enabled"):
+        try:
+            if open(en, "r", encoding="utf-8").read().strip().lower() == "enabled":
+                drm_enabled = True
+                break
+        except OSError:
+            pass
+    if drm_enabled and is_linuxtv_mode():
+        _kodi_jsonrpc("Application.Quit", timeout=1.0)
+        time.sleep(0.5)
+    for st in glob.glob("/sys/class/drm/card*-HDMI-A-*/status"):
+        try:
+            open(st, "w", encoding="utf-8").write("off\n")
+        except OSError:
+            pass
+    for fb in glob.glob("/sys/class/graphics/fb*/blank"):
+        try:
+            open(fb, "w", encoding="utf-8").write("1\n")
+        except OSError:
+            pass
+
+
 def _trigger_poweroff():
     global in_standby
     in_standby = True
+    _set_standby_hold(False)
     if is_linuxtv_mode():
+        _kodi_jsonrpc("GUI.ShowNotification", {"title": "LinuxBox", "message": "Desligando...", "displaytime": 1500}, timeout=0.5)
         _kodi_jsonrpc("Application.Quit", timeout=1.0)
     subprocess.Popen(["/usr/local/bin/led-ctl", "--shutdown"])
     subprocess.Popen(["/sbin/poweroff"])
@@ -550,6 +621,7 @@ def _trigger_poweroff():
 def set_hdmi_and_leds(wake_up):
     global in_standby
     in_standby = not wake_up
+    _set_standby_hold(not wake_up)
     if is_linuxtv_mode():
         if not wake_up:
             active = _kodi_jsonrpc("Player.GetActivePlayers") or {}
@@ -560,10 +632,10 @@ def set_hdmi_and_leds(wake_up):
             _kodi_jsonrpc("Application.SetMute", {"mute": True})
         else:
             _kodi_jsonrpc("Application.SetMute", {"mute": False})
-    subprocess.Popen(["/usr/local/bin/led-ctl", "--wake" if wake_up else "--standby"])
-    status_val = "on\n" if wake_up else "off\n"
+    status_val = "detect\n" if wake_up else "off\n"
     blank_val = "0\n" if wake_up else "1\n"
-    for st in glob.glob("/sys/class/drm/card*-HDMI-A-*/status"):
+    drm_nodes = glob.glob("/sys/class/drm/card*-HDMI-A-*/status")
+    for st in drm_nodes:
         try:
             open(st, "w", encoding="utf-8").write(status_val)
         except OSError:
@@ -573,12 +645,17 @@ def set_hdmi_and_leds(wake_up):
             open(fb, "w", encoding="utf-8").write(blank_val)
         except OSError:
             pass
+    subprocess.Popen(["/usr/local/bin/led-ctl", "--wake" if wake_up else "--standby"])
+    if not wake_up and drm_nodes:
+        t = threading.Timer(1.2, _enforce_drm_hdmi_standby_if_still_active)
+        t.daemon = True
+        t.start()
 
 
 def handle_power_button():
     global last_power_ts, power_tap_count
     now = time.time()
-    if now - last_power_ts < 0.8:
+    if now - last_power_ts < MIN_POWER_TAP_GAP_SEC:
         return
     power_tap_count = (power_tap_count + 1) if (now - last_power_ts < TRIPLE_TAP_WINDOW_SEC) else 1
     last_power_ts = now
@@ -591,6 +668,12 @@ def handle_power_button():
         _trigger_poweroff()
         time.sleep(5)
         return
+    if IR_POWER_ACTION == "standby_3tap_poweroff" and power_tap_count == 2 and is_linuxtv_mode():
+        _kodi_jsonrpc(
+            "GUI.ShowNotification",
+            {"title": "LinuxBox", "message": "Power 2/3 — pressione +1x para desligar", "displaytime": 2000},
+            timeout=0.4,
+        )
     set_hdmi_and_leds(wake_up=_is_standby_active())
 
 
@@ -636,6 +719,14 @@ def cycle_led_preset():
     return nxt
 
 
+def _dispatch_kodi_direct(builtin_cmd: str, rpc_method: str, rpc_params=None, label: str = "") -> bool:
+    resp = _kodi_jsonrpc(rpc_method, rpc_params, timeout=0.45)
+    if isinstance(resp, dict) and "result" in resp and "error" not in resp:
+        return True
+    _queue_kodi_builtins([builtin_cmd], label=label)
+    return True
+
+
 def dispatch_semantic_action(action: str, in_linuxtv: bool, actions_map=None) -> str:
     """Execute a validated SSOT semantic IR action and return a short disposition string."""
     global mouse_mode
@@ -666,26 +757,46 @@ def dispatch_semantic_action(action: str, in_linuxtv: bool, actions_map=None) ->
     if act.startswith("kodi:") and in_linuxtv:
         op = act.split(":", 1)[1].strip().lower()
         if op == "accounts":
-            _queue_kodi_builtins(["RunScript(service.linuxbox.accounts,status)"], label="Contas & QR")
+            _dispatch_kodi_direct(
+                "RunScript(service.linuxbox.accounts,status)",
+                "Addons.ExecuteAddon",
+                {"addonid": "service.linuxbox.accounts", "params": ["status"]},
+                label="Contas & QR",
+            )
         elif op == "free_tv":
-            _queue_kodi_builtins(
-                ['ActivateWindow(10025,"plugin://slyguy.pluto.tv.provider/",return)'],
+            _dispatch_kodi_direct(
+                'ActivateWindow(10025,"plugin://slyguy.pluto.tv.provider/",return)',
+                "GUI.ActivateWindow",
+                {"window": "videos", "parameters": ["plugin://slyguy.pluto.tv.provider/", "return"]},
                 label="TV Ao Vivo Gratuita",
             )
-        elif op == "search":
-            _queue_kodi_builtins(
-                ['ActivateWindow(10025,"plugin://plugin.video.linuxbox.ytfree/",return)'],
-                label="YouTube Livre",
-            )
-        elif op == "ytfree":
-            _queue_kodi_builtins(
-                ['ActivateWindow(10025,"plugin://plugin.video.linuxbox.ytfree/",return)'],
+        elif op in ("search", "ytfree"):
+            _dispatch_kodi_direct(
+                'ActivateWindow(10025,"plugin://plugin.video.linuxbox.ytfree/",return)',
+                "GUI.ActivateWindow",
+                {"window": "videos", "parameters": ["plugin://plugin.video.linuxbox.ytfree/", "return"]},
                 label="YouTube Livre",
             )
         elif op == "disney":
-            _queue_kodi_builtins(
-                ['ActivateWindow(10025,"plugin://slyguy.disney.plus/",return)'],
+            _dispatch_kodi_direct(
+                'ActivateWindow(10025,"plugin://slyguy.disney.plus/",return)',
+                "GUI.ActivateWindow",
+                {"window": "videos", "parameters": ["plugin://slyguy.disney.plus/", "return"]},
                 label="Disney+",
+            )
+        elif op == "netflix":
+            _dispatch_kodi_direct(
+                "RunScript(service.linuxbox.accounts,open,netflix)",
+                "Addons.ExecuteAddon",
+                {"addonid": "service.linuxbox.accounts", "params": ["open", "netflix"]},
+                label="Netflix",
+            )
+        elif op == "quick_menu":
+            _dispatch_kodi_direct(
+                "ActivateWindow(ShutdownMenu)",
+                "GUI.ActivateWindow",
+                {"window": "shutdownmenu"},
+                label="Menu Rapido",
             )
         elif op in ("home", "context_menu"):
             # Handled natively by Kodi linuxbox_remote.xml to avoid double execution
@@ -813,6 +924,32 @@ def capture_ir_scancodes(duration_sec: float = 25.0, json_out: bool = False):
     return 0
 
 
+def record_ir_event(scancode_int, keycode_name, mode_key, action_str, disposition, events_file=None):
+    """Append an IR event summary to the live diagnostics ring buffer (max 20 entries)."""
+    target = events_file or IR_LAST_EVENTS_FILE
+    entry = {
+        "ts": round(time.time(), 3),
+        "scancode": f"0x{int(scancode_int):x}" if scancode_int is not None else "",
+        "key": str(keycode_name or ""),
+        "mode": str(mode_key or ""),
+        "action": str(action_str or ""),
+        "disposition": str(disposition or ""),
+    }
+    IR_EVENT_HISTORY.append(entry)
+    if len(IR_EVENT_HISTORY) > 20:
+        del IR_EVENT_HISTORY[: len(IR_EVENT_HISTORY) - 20]
+    tmp = f"{target}.tmp.{os.getpid()}"
+    try:
+        os.makedirs(os.path.dirname(target) or "/run", exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(IR_EVENT_HISTORY, fh)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, target)
+    except OSError:
+        pass
+    return entry
+
+
 def main():
     global mouse_mode, IR_ACTIONS
     try:
@@ -820,8 +957,11 @@ def main():
     except Exception:
         pass
     IR_ACTIONS = load_ir_actions()
+    if not MAPPED_KEYMAP_SCANCODES:
+        MAPPED_KEYMAP_SCANCODES.update(sc for sc, _ in parse_rc_keymap_toml(IR_KEYMAP_PATH))
     threading.Thread(target=monitor_physical_update_button, daemon=True).start()
 
+    last_msc = None
     while True:
         fds = open_input_devices()
         if not fds:
@@ -840,27 +980,35 @@ def main():
                         _, _, ev_type, code, val = struct.unpack(EVENT_FORMAT, data[offset : offset + EVENT_SIZE])
                         if ev_type == EV_MSC and code == MSC_SCAN:
                             sc = val & 0xFFFFFFFF
-                            if sc in POWER_SCANCODES:
+                            last_msc = sc
+                            if sc in POWER_SCANCODES and sc not in MAPPED_KEYMAP_SCANCODES:
                                 handle_power_button()
+                                record_ir_event(sc, "MSC_POWER", "global", "power:scancode", "power")
                                 continue
-                            if sc in MODE_TOGGLE_SCANCODES:
+                            if sc in MODE_TOGGLE_SCANCODES and sc not in MAPPED_KEYMAP_SCANCODES:
                                 handle_mode_toggle()
+                                record_ir_event(sc, "MSC_MODE", "global", "mode:scancode", "mode")
                                 continue
                         if ev_type != EV_KEY or val == 0:
                             continue
-                        kname = KEYCODE_NAMES.get(code, "")
+                        kname = KEYCODE_NAMES.get(code, f"CODE_{code}")
                         in_ltv = is_linuxtv_mode()
                         mode_key = "linuxtv" if in_ltv else "pcbox"
                         sem_act = IR_ACTIONS.get(mode_key, {}).get(kname, "") if (kname and val == 1) else ""
 
                         if sem_act:
                             disp = dispatch_semantic_action(sem_act, in_ltv, IR_ACTIONS)
+                            if val == 1:
+                                record_ir_event(last_msc, kname, mode_key, sem_act, disp)
                             if disp not in ("ignored", "noop", "native_kodi"):
                                 continue
 
                         if code in (KEY_POWER, KEY_SLEEP, KEY_WAKEUP) and val == 1:
                             handle_power_button()
+                            record_ir_event(last_msc, kname, mode_key, "power:fallback", "power")
                             continue
+                        if val == 1 and not sem_act:
+                            record_ir_event(last_msc, kname, mode_key, "", "unmapped_key")
                         if in_standby or in_ltv:
                             continue
 

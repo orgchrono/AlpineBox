@@ -1446,17 +1446,45 @@ def apply_youtube_api_keys(
     }
 
 
-ACTIVE_QR_FILE = Path("/tmp/linuxbox-active-qr.json")
-KODI_ACTION_FILE = Path("/tmp/linuxbox-kodi-action.json")
-AUTOFILL_FILE = Path("/tmp/linuxbox-account-autofill.json")
+KODI_IPC_DIR = Path("/tmp/linuxbox-kodi-ipc")
+ACTIVE_QR_FILE = KODI_IPC_DIR / "active-qr.json"
+KODI_ACTION_FILE = KODI_IPC_DIR / "action.json"
+AUTOFILL_FILE = KODI_IPC_DIR / "autofill.json"
+LEGACY_TMP_IPC_FILES = (
+    Path("/tmp/linuxbox-kodi-action.json"),
+    Path("/tmp/linuxbox-active-qr.json"),
+    Path("/tmp/linuxbox-account-autofill.json"),
+)
 
 
-def write_active_qr(data: dict | None, path: Path | None = None) -> None:
+def ensure_kodi_ipc_dir(home_dir: Path | None = None, ipc_dir: Path | None = None) -> Path:
+    """Create the LinuxBox-Kodi IPC directory owned by the target unprivileged user."""
+    target_dir = Path(ipc_dir) if ipc_dir is not None else KODI_IPC_DIR
+    eff_home = Path(home_dir) if home_dir is not None else resolve_default_home()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(target_dir, 0o755)
+    except OSError:
+        pass
+    _chown_home_owner(target_dir, eff_home)
+    for old_f in LEGACY_TMP_IPC_FILES:
+        if old_f.exists():
+            try:
+                old_f.unlink()
+            except OSError:
+                pass
+    return target_dir
+
+
+def write_active_qr(data: dict | None, path: Path | None = None, home_dir: Path | None = None) -> None:
+    eff_home = Path(home_dir) if home_dir is not None else resolve_default_home()
+    if path is None:
+        ensure_kodi_ipc_dir(eff_home)
     target = Path(path) if path is not None else ACTIVE_QR_FILE
     payload = dict(data) if data else {"active": False}
     payload.setdefault("active", bool(data))
     payload["ts"] = time.time()
-    _atomic_write_json(target, payload, 0o644)
+    _atomic_write_json(target, payload, 0o644, home_dir=eff_home)
 
 
 def read_active_qr(path: Path | None = None, max_age_sec: int = 300) -> dict | None:
@@ -1482,8 +1510,11 @@ def arm_autofill(
     ttl_sec: int = 180,
     path: Path | None = None,
 ) -> dict:
+    eff_home = Path(home_dir)
+    if path is None:
+        ensure_kodi_ipc_dir(eff_home)
     target = Path(path) if path is not None else AUTOFILL_FILE
-    pid, email, password = resolve_profile_credentials(home_dir, profile_id=profile_id, service_id=service_id)
+    pid, email, password = resolve_profile_credentials(eff_home, profile_id=profile_id, service_id=service_id)
     now = time.time()
     payload = {
         "profile_id": pid,
@@ -1495,7 +1526,7 @@ def arm_autofill(
         "created_ts": now,
         "expires_ts": now + max(15, int(ttl_sec)),
     }
-    _atomic_write_json(target, payload, 0o600, home_dir=Path(home_dir))
+    _atomic_write_json(target, payload, 0o600, home_dir=eff_home)
     return payload
 
 
@@ -1504,10 +1535,13 @@ def queue_kodi_action(
     action: dict,
     path: Path | None = None,
 ) -> dict:
+    eff_home = Path(home_dir)
+    if path is None:
+        ensure_kodi_ipc_dir(eff_home)
     target = Path(path) if path is not None else KODI_ACTION_FILE
     payload = dict(action)
     payload["ts"] = time.time()
-    _atomic_write_json(target, payload, 0o600, home_dir=Path(home_dir))
+    _atomic_write_json(target, payload, 0o644, home_dir=eff_home)
     return payload
 
 

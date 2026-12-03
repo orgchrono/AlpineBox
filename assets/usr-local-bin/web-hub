@@ -1062,7 +1062,9 @@ def render_extra_links():
 
 def build_gui_user_env():
     env = os.environ.copy()
-    uid, gid, home_dir = 10000, 10000, f"/home/{LINUXBOX_USER}"
+    def_uid = os.getuid() if hasattr(os, "getuid") else 0
+    def_gid = os.getgid() if hasattr(os, "getgid") else 0
+    uid, gid, home_dir = def_uid, def_gid, f"/home/{LINUXBOX_USER}"
     if pwd is not None:
         try:
             pw = pwd.getpwnam(LINUXBOX_USER)

@@ -3,10 +3,14 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 [ -f /etc/linuxbox/runtime.env ] && . /etc/linuxbox/runtime.env
 
 LINUXBOX_USER="${LINUXBOX_USER:-box}"
-USER_UID=$(id -u "$LINUXBOX_USER" 2>/dev/null || echo 1000)
-USER_GID=$(id -g "$LINUXBOX_USER" 2>/dev/null || echo 1000)
+USER_UID=$(id -u "$LINUXBOX_USER" 2>/dev/null || id -u)
+USER_GID=$(id -g "$LINUXBOX_USER" 2>/dev/null || id -g)
 USER_HOME=$(awk -F: -v u="$LINUXBOX_USER" '$1==u {print $6; exit}' /etc/passwd 2>/dev/null)
 [ -z "$USER_HOME" ] && USER_HOME="/home/$LINUXBOX_USER"
+
+while [ -f /run/linuxbox_standby_hold ]; do
+    sleep 0.5
+done
 
 export USER="$LINUXBOX_USER"
 export LOGNAME="$LINUXBOX_USER"

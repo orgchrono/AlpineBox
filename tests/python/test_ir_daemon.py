@@ -253,9 +253,43 @@ class TestIrMouseDaemon(unittest.TestCase):
 
             rpc_calls.clear()
             mod._trigger_poweroff()
-            self.assertEqual(rpc_calls, [("Application.Quit", None)])
+            self.assertEqual(
+                rpc_calls,
+                [
+                    ("GUI.ShowNotification", {"title": "LinuxBox", "message": "Desligando...", "displaytime": 1500}),
+                    ("Application.Quit", None),
+                ],
+            )
             self.assertIn(["/usr/local/bin/led-ctl", "--shutdown"], popens)
             self.assertIn(["/sbin/poweroff"], popens)
+
+    def test_rapid_3tap_power_and_ir_ring_buffer(self):
+        mod = self._load_daemon_with_env({"LINUXBOX_IR_POWER_ACTION": "standby_3tap_poweroff"})
+        self.assertLessEqual(mod.MIN_POWER_TAP_GAP_SEC, 0.25)
+        popens = []
+        clock = {"t": 100.0}
+        with mock.patch.object(mod.subprocess, "Popen", side_effect=lambda cmd, **k: popens.append(list(cmd))), \
+             mock.patch.object(mod.time, "time", side_effect=lambda: clock["t"]), \
+             mock.patch.object(mod.time, "sleep"), \
+             mock.patch.object(mod, "_is_standby_active", side_effect=lambda: mod.in_standby), \
+             mock.patch.object(mod.glob, "glob", return_value=[]):
+            mod.handle_power_button()
+            clock["t"] += 0.35
+            mod.handle_power_button()
+            clock["t"] += 0.35
+            mod.handle_power_button()
+        self.assertIn(["/usr/local/bin/led-ctl", "--shutdown"], popens)
+        self.assertIn(["/sbin/poweroff"], popens)
+
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            ev_path = Path(td) / "ir-last.json"
+            mod.IR_EVENT_HISTORY.clear()
+            for i in range(25):
+                mod.record_ir_event(0x404012 + i, "KEY_CONFIG", "linuxtv", "kodi:accounts", "kodi:accounts", events_file=str(ev_path))
+            saved = __import__("json").loads(ev_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(saved), 20)
+            self.assertEqual(saved[-1]["key"], "KEY_CONFIG")
 
 
 if __name__ == "__main__":

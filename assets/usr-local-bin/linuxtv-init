@@ -379,8 +379,20 @@ REMOTE_KEYMAP_XML = """<keymap>
       <mute>Mute</mute>
     </remote>
   </global>
+  <Home>
+    <keyboard>
+      <menu>ActivateWindow(ShutdownMenu)</menu>
+    </keyboard>
+    <remote>
+      <menu>ActivateWindow(ShutdownMenu)</menu>
+    </remote>
+  </Home>
   <FullscreenVideo>
     <keyboard>
+      <back>Stop</back>
+      <backspace>Stop</backspace>
+      <browser_back>Stop</browser_back>
+      <escape>Stop</escape>
       <play_pause>PlayPause</play_pause>
       <menu>OSD</menu>
       <info>PlayerProcessInfo</info>
@@ -389,7 +401,41 @@ REMOTE_KEYMAP_XML = """<keymap>
       <volume_down>VolumeDown</volume_down>
       <volume_mute>Mute</volume_mute>
     </keyboard>
+    <remote>
+      <back>Stop</back>
+      <menu>OSD</menu>
+      <play>PlayPause</play>
+      <pause>PlayPause</pause>
+      <info>PlayerProcessInfo</info>
+    </remote>
   </FullscreenVideo>
+  <FullscreenLiveTV>
+    <keyboard>
+      <back>Stop</back>
+      <backspace>Stop</backspace>
+      <browser_back>Stop</browser_back>
+      <escape>Stop</escape>
+      <play_pause>PlayPause</play_pause>
+      <menu>OSD</menu>
+    </keyboard>
+    <remote>
+      <back>Stop</back>
+      <menu>OSD</menu>
+      <play>PlayPause</play>
+      <pause>PlayPause</pause>
+    </remote>
+  </FullscreenLiveTV>
+  <VideoOSD>
+    <keyboard>
+      <back>Close</back>
+      <backspace>Close</backspace>
+      <browser_back>Close</browser_back>
+      <escape>Close</escape>
+    </keyboard>
+    <remote>
+      <back>Close</back>
+    </remote>
+  </VideoOSD>
   <VirtualKeyboard>
     <keyboard>
       <backspace>BackSpace</backspace>
@@ -1283,28 +1329,28 @@ LINUXBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t\t<label>$LOCALIZE[32023]</label>
-\t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list/continueWatching/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,open,netflix,directory/video_list/continueWatching/)</onclick>
 \t\t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.netflix/resources/media/icon.png</thumb>
 \t\t\t\t\t\t\t\t\t<property name="brand">netflix</property>
 \t\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32024]</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t\t<label>$LOCALIZE[32025]</label>
-\t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list_sorted/myList/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,open,netflix,directory/video_list_sorted/myList/)</onclick>
 \t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/favourites.png</thumb>
 \t\t\t\t\t\t\t\t\t<property name="brand">netflix</property>
 \t\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32026]</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t\t<label>$LOCALIZE[32027]</label>
-\t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/genres/movies/34399/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,open,netflix,directory/genres/movies/34399/)</onclick>
 \t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/movies.png</thumb>
 \t\t\t\t\t\t\t\t\t<property name="brand">netflix</property>
 \t\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32028]</property>
 \t\t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t\t<label>$LOCALIZE[32029]</label>
-\t\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/genres/tvshows/83/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,open,netflix,directory/genres/tvshows/83/)</onclick>
 \t\t\t\t\t\t\t\t\t<thumb>icons/sidemenu/tv.png</thumb>
 \t\t\t\t\t\t\t\t\t<property name="brand">netflix</property>
 \t\t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32030]</property>
@@ -1750,49 +1796,49 @@ LINUXBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t<content>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32034]</label>
-\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,open,netflix)</onclick>
 \t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.netflix/resources/media/icon.png</thumb>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32053]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32036]</label>
-\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list/continueWatching/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,open,netflix,directory/video_list/continueWatching/)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/videos.png</thumb>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32037]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32038]</label>
-\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list_sorted/myList/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,open,netflix,directory/video_list_sorted/myList/)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/favourites.png</thumb>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32039]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32054]</label>
-\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list_sorted/newRelease/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,open,netflix,directory/video_list_sorted/newRelease/)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/addons.png</thumb>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32055]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32056]</label>
-\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/video_list_sorted/netflixOriginals/839338/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,open,netflix,directory/video_list_sorted/netflixOriginals/839338/)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/videos.png</thumb>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32057]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32042]</label>
-\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/genres/movies/34399/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,open,netflix,directory/genres/movies/34399/)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/movies.png</thumb>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32058]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32044]</label>
-\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/genres/tvshows/83/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,open,netflix,directory/genres/tvshows/83/)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/tv.png</thumb>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32020]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32048]</label>
-\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/directory/search/search/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,open,netflix,directory/search/search/)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/search.png</thumb>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32059]</property>
 \t\t\t\t\t\t\t</item>
@@ -2731,7 +2777,7 @@ LINUXBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t</item>
 \t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t<label>Netflix</label>
-\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.netflix/&quot;,return)</onclick>
+\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,open,netflix)</onclick>
 \t\t\t\t\t\t\t<property name="menu_id">$NUMBER[19600]</property>
 \t\t\t\t\t\t\t<thumb>icons/sidemenu/tv.png</thumb>
 \t\t\t\t\t\t\t<property name="id">netflix</property>
@@ -3540,12 +3586,14 @@ def main():
         return
 
     home_dir = hub.resolve_default_home()
+    hub.ensure_kodi_ipc_dir(home_dir)
     monitor = xbmc.Monitor()
     home_win = xbmcgui.Window(10000)
     last_hub_url = ""
     last_hub_refresh = 0.0
     last_qr_key = None
     last_kb_prompt = None
+    last_action_sig = None
 
     while not monitor.abortRequested():
         now = time.time()
@@ -3606,26 +3654,30 @@ def main():
 
         try:
             if hub.KODI_ACTION_FILE.is_file():
+                st = hub.KODI_ACTION_FILE.stat()
                 raw = hub.KODI_ACTION_FILE.read_text(encoding="utf-8", errors="ignore")
+                sig = (getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9)), st.st_size, raw)
                 try:
                     hub.KODI_ACTION_FILE.unlink()
                 except OSError:
                     pass
-                act = json.loads(raw)
-                raw_builtins = act.get("builtins")
-                if isinstance(raw_builtins, list) and raw_builtins:
-                    seq = [str(b or "").strip() for b in raw_builtins if str(b or "").strip()]
-                else:
-                    single = str(act.get("builtin", "") or "").strip()
-                    seq = [single] if single else []
-                msg = str(act.get("label", "")).strip()
-                if seq:
-                    if msg:
-                        xbmcgui.Dialog().notification("LinuxBox Contas", msg, xbmcgui.NOTIFICATION_INFO, 2500)
-                    for idx, cmd_builtin in enumerate(seq):
-                        xbmc.executebuiltin(cmd_builtin)
-                        if idx + 1 < len(seq) and monitor.waitForAbort(0.8):
-                            break
+                if sig != last_action_sig:
+                    last_action_sig = sig
+                    act = json.loads(raw)
+                    raw_builtins = act.get("builtins")
+                    if isinstance(raw_builtins, list) and raw_builtins:
+                        seq = [str(b or "").strip() for b in raw_builtins if str(b or "").strip()]
+                    else:
+                        single = str(act.get("builtin", "") or "").strip()
+                        seq = [single] if single else []
+                    msg = str(act.get("label", "")).strip()
+                    if seq:
+                        if msg:
+                            xbmcgui.Dialog().notification("LinuxBox Contas", msg, xbmcgui.NOTIFICATION_INFO, 2500)
+                        for idx, cmd_builtin in enumerate(seq):
+                            xbmc.executebuiltin(cmd_builtin)
+                            if idx + 1 < len(seq) and monitor.waitForAbort(0.8):
+                                break
         except Exception as exc:
             xbmc.log(f"[service.linuxbox.accounts] action dispatch error: {exc}", xbmc.LOGWARNING)
 
@@ -3711,6 +3763,80 @@ def _pick_profile(hub, home_dir):
     return str(profiles[idx]["id"])
 
 
+def _netflix_open_qr_or_launch(hub, home_dir, subpath=""):
+    clean_sub = (subpath or "").lstrip("/")
+    target_url = f"plugin://plugin.video.netflix/{clean_sub}"
+    services = {s["id"]: s for s in hub.detect_streaming_services(home_dir)}
+    nf_state = services.get("netflix", {})
+    if nf_state.get("status") == "connected" or hub.has_netflix_authkey(home_dir):
+        xbmc.executebuiltin(f'ActivateWindow(10025,"{target_url}",return)')
+        return
+
+    hub_url = f"http://{hub.detect_lan_ip()}:8080/accounts#netflix"
+    home_win = xbmcgui.Window(10000)
+    try:
+        qr_img = hub.write_qr_png(hub_url, prefix="linuxbox-qr-login-", box_size=8)
+        home_win.setProperty("LinuxBoxQR.Image", str(qr_img))
+        home_win.setProperty("LinuxBoxQR.Url", hub_url)
+        home_win.setProperty("LinuxBoxQR.Code", "NFAuthenticationKey.key")
+        home_win.setProperty("LinuxBoxQR.Heading", "Netflix • Web Hub QR")
+        home_win.setProperty(
+            "LinuxBoxQR.Hint",
+            f"Escaneie e envie NFAuthenticationKey.key em {hub_url}",
+        )
+        home_win.setProperty("LinuxBoxQR.Kind", "netflix_qr")
+        hub.write_active_qr(
+            {
+                "active": True,
+                "kind": "netflix_qr",
+                "url": hub_url,
+                "qr_url": hub_url,
+                "code": "NFAuthenticationKey.key",
+                "heading": "Netflix • Web Hub QR",
+                "hint": f"Escaneie e envie NFAuthenticationKey.key em {hub_url}",
+                "image_path": str(qr_img),
+            }
+        )
+        choice = xbmcgui.Dialog().select(
+            "Netflix — Autenticacao sem Pasta do Sistema",
+            [
+                f"1. Enviar NFAuthenticationKey.key pelo Celular (QR {hub_url})",
+                "2. Ja enviei pelo celular — verificar agora",
+                "3. Abrir add-on Netflix manualmente (selecionar .key local)",
+            ],
+        )
+    finally:
+        for prop in (
+            "LinuxBoxQR.Image",
+            "LinuxBoxQR.Url",
+            "LinuxBoxQR.Code",
+            "LinuxBoxQR.Heading",
+            "LinuxBoxQR.Hint",
+            "LinuxBoxQR.Kind",
+        ):
+            home_win.clearProperty(prop)
+        hub.write_active_qr(None)
+
+    if choice == 1:
+        if hub.has_netflix_authkey(home_dir):
+            xbmcgui.Dialog().notification("Netflix", "NFAuthenticationKey.key encontrada!", xbmcgui.NOTIFICATION_INFO, 2500)
+            xbmc.executebuiltin(f'ActivateWindow(10025,"{target_url}",return)')
+        else:
+            xbmcgui.Dialog().ok("Netflix QR", f"Nenhuma chave encontrada ainda. Envie NFAuthenticationKey.key em:{chr(10)}{hub_url}")
+    elif choice == 2:
+        xbmc.executebuiltin(f'ActivateWindow(10025,"{target_url}",return)')
+
+
+def run_open_service(hub, home_dir, service_id, subpath=""):
+    if service_id == "netflix":
+        _netflix_open_qr_or_launch(hub, home_dir, subpath=subpath)
+        return
+    svc = hub.SERVICE_BY_ID.get(service_id)
+    if svc is None:
+        return
+    xbmc.executebuiltin(svc["open_builtin"])
+
+
 def run_connect(hub, home_dir, service_id):
     svc = hub.SERVICE_BY_ID.get(service_id)
     if svc is None:
@@ -3721,6 +3847,9 @@ def run_connect(hub, home_dir, service_id):
 
     vault = hub.load_vault(home_dir)
     pid = ""
+    if service_id == "netflix":
+        _netflix_open_qr_or_launch(hub, home_dir, subpath="")
+        return
     if service_id == "youtube":
         yt = hub.youtube_auth_state(home_dir)
         if not yt.get("api_v3_ready"):
@@ -3847,7 +3976,9 @@ def main():
     home_dir = hub.resolve_default_home()
     args = sys.argv[1:]
     cmd = (args[0] if args else "status").strip().lower()
-    if cmd == "connect" and len(args) >= 2:
+    if cmd == "open" and len(args) >= 2:
+        run_open_service(hub, home_dir, args[1].strip().lower(), args[2] if len(args) >= 3 else "")
+    elif cmd == "connect" and len(args) >= 2:
         run_connect(hub, home_dir, args[1].strip().lower())
     elif cmd == "add_account":
         run_add_account(hub, home_dir)
@@ -4234,11 +4365,49 @@ NETFLIX_VIEWMODE_KEYS: tuple[str, ...] = (
 )
 
 
+def patch_netflix_authkey_autoload(home_dir: Path) -> str:
+    """Idempotently bypasses FileBrowser.xml in plugin.video.netflix when NFAuthenticationKey.key is already staged."""
+    cred_path = (
+        home_dir
+        / ".kodi"
+        / "addons"
+        / "plugin.video.netflix"
+        / "resources"
+        / "lib"
+        / "common"
+        / "credentials.py"
+    )
+    if not cred_path.is_file():
+        return "absent"
+    raw = cred_path.read_text(encoding="utf-8", errors="ignore")
+    if "# LINUXBOX_AUTO_NF_AUTHKEY" in raw:
+        return "kept"
+    needle = "    file_path = ui.show_browse_dialog(get_local_string(30400) + ': NFAuthentication.key', 1, extensions='.key')"
+    if needle not in raw:
+        return "unsupported"
+    replacement = (
+        "    # LINUXBOX_AUTO_NF_AUTHKEY\n"
+        "    import os as _lb_os\n"
+        "    _lb_key = _lb_os.path.join(_lb_os.path.expanduser('~'), '.kodi', 'userdata', 'addon_data', 'plugin.video.netflix', 'NFAuthenticationKey.key')\n"
+        "    file_path = _lb_key if (_lb_os.path.isfile(_lb_key) and _lb_os.path.getsize(_lb_key) >= 16) else ui.show_browse_dialog(get_local_string(30400) + ': NFAuthentication.key', 1, extensions='.key')"
+    )
+    patched = raw.replace(needle, replacement, 1)
+    try:
+        compile(patched, str(cred_path), "exec")
+    except SyntaxError:
+        return "skipped"
+    tmp_path = cred_path.with_name(f".{cred_path.name}.tmp.{os.getpid()}")
+    tmp_path.write_text(patched, encoding="utf-8", newline="\n")
+    os.replace(tmp_path, cred_path)
+    return "patched"
+
+
 def sync_netflix_settings(
     home_dir: Path,
     vpu_lib_dir: Path = Path("/usr/local/lib/linuxbox-ffmpeg-v4l2request"),
 ) -> str:
     """Ativa viewmode Wall 500 e perfis VPU no plugin.video.netflix sem tocar no banco/sessao."""
+    patch_netflix_authkey_autoload(home_dir)
     settings_path = home_dir / ".kodi" / "userdata" / "addon_data" / "plugin.video.netflix" / "settings.xml"
     if not settings_path.is_file():
         return "absent"
@@ -4781,22 +4950,26 @@ def _should_upgrade_existing(target: Path, userdata: Path, key: str, home_dir: P
     if key == "inputstream.adaptive/settings.xml":
         return ">720p<" in txt
     if key == "keymaps/linuxbox_remote.xml":
-        kb_match = re.search(r"<keyboard>(.*?)</keyboard>", txt, re.DOTALL)
+        g_match = re.search(r"<global>(.*?)</global>", txt, re.DOTALL)
+        kb_match = re.search(r"<keyboard>(.*?)</keyboard>", g_match.group(1) if g_match else txt, re.DOTALL)
         has_kb_back = bool(kb_match and "<back>" in kb_match.group(1))
         has_tv_noop = bool(kb_match and "<tv>noop</tv>" in kb_match.group(1))
-        if has_kb_back or not has_tv_noop:
-            return True
-    if key == "keymaps/btv_remote.xml":
-        return True
+        fv_match = re.search(r"<FullscreenVideo>(.*?)</FullscreenVideo>", txt, re.DOTALL)
+        has_fv_stop = bool(fv_match and "<back>Stop</back>" in fv_match.group(1))
         return (
-            "<home>" not in txt
-            or has_kb_back
+            has_kb_back
+            or not has_tv_noop
+            or "<home>" not in txt
+            or "<Home>" not in txt
+            or "<VideoOSD>" not in txt
+            or "<FullscreenLiveTV>" not in txt
+            or not has_fv_stop
             or "<VirtualKeyboard>" not in txt
             or "<config>" not in txt
             or "<info>" not in txt
-            or "<setup>" in txt
-            or "<video>" in txt
         )
+    if key == "keymaps/btv_remote.xml":
+        return True
     return False
 
 

@@ -216,6 +216,7 @@ out = {
     "pcbox_keys": 0,
     "keymaps": sorted(os.listdir("/etc/rc_keymaps")) if os.path.isdir("/etc/rc_keymaps") else [],
     "devices": [],
+    "last_events": [],
 }
 ps = subprocess.run(["pgrep", "-af", "ir-mouse-daemon"], capture_output=True, text=True)
 out["daemon_running"] = (ps.returncode == 0 and bool(ps.stdout.strip()))
@@ -224,6 +225,13 @@ if out["ir_actions_exists"]:
     modes = data.get("modes") if isinstance(data.get("modes"), dict) else data
     out["linuxtv_keys"] = len(modes.get("linuxtv", {}))
     out["pcbox_keys"] = len(modes.get("pcbox", {}))
+if os.path.isfile("/run/linuxbox-ir-last.json"):
+    try:
+        ev = json.load(open("/run/linuxbox-ir-last.json", encoding="utf-8", errors="ignore"))
+        if isinstance(ev, list):
+            out["last_events"] = ev[-5:]
+    except Exception:
+        pass
 for ev in sorted(glob.glob("/dev/input/event*")):
     name_f = f"/sys/class/input/{os.path.basename(ev)}/device/name"
     real = os.path.realpath(f"/sys/class/input/{os.path.basename(ev)}/device").lower()
@@ -252,6 +260,9 @@ print("LINUXBOX_IR_TEST_JSON:" + json.dumps(out))
             );
             println!("[ir-test] keymaps={}", val["keymaps"]);
             println!("[ir-test] devices={}", val["devices"]);
+            if val["last_events"].as_array().is_some_and(|a| !a.is_empty()) {
+                println!("[ir-test] last_events={}", val["last_events"]);
+            }
             if !daemon_ok || !actions_ok || ltv_k == 0 || pc_k == 0 {
                 bail!("IR subsystem audit failed on {ip}");
             }

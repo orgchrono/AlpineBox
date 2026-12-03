@@ -122,12 +122,17 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(km_root.findtext("./global/keyboard/f7"), "ActivateWindow(Settings)")
             self.assertEqual(km_root.findtext("./global/keyboard/info"), "Info")
             self.assertEqual(km_root.findtext("./FullscreenVideo/keyboard/menu"), "OSD")
+            self.assertEqual(km_root.findtext("./FullscreenVideo/keyboard/back"), "Stop")
+            self.assertEqual(km_root.findtext("./FullscreenVideo/remote/back"), "Stop")
+            self.assertEqual(km_root.findtext("./FullscreenLiveTV/keyboard/back"), "Stop")
+            self.assertEqual(km_root.findtext("./VideoOSD/keyboard/back"), "Close")
+            self.assertEqual(km_root.findtext("./Home/keyboard/menu"), "ActivateWindow(ShutdownMenu)")
             self.assertEqual(km_root.findtext("./FullscreenVideo/keyboard/info"), "PlayerProcessInfo")
             self.assertEqual(km_root.findtext("./VirtualKeyboard/keyboard/backspace"), "BackSpace")
             self.assertIsNone(km_root.find("./global/keyboard/back"))
             self.assertEqual(km_root.findtext("./global/remote/back"), "Back")
 
-            # Legado linuxbox_remote.xml sem VirtualKeyboard/tv noop ou com <back> em <keyboard> deve atualizar automaticamente
+            # Legado linuxbox_remote.xml sem VirtualKeyboard/tv noop ou sem VideoOSD/Stop deve atualizar automaticamente
             (userdata / "keymaps" / "linuxbox_remote.xml").write_text(
                 "<keymap><global><keyboard><home>ActivateWindow(Home)</home><back>Back</back></keyboard></global></keymap>\n",
                 encoding="utf-8",
@@ -137,6 +142,8 @@ class TestLinuxTV(unittest.TestCase):
             km_after = ET.parse(userdata / "keymaps" / "linuxbox_remote.xml").getroot()
             self.assertIsNone(km_after.find("./global/keyboard/back"))
             self.assertEqual(km_after.findtext("./global/keyboard/tv"), "noop")
+            self.assertEqual(km_after.findtext("./FullscreenVideo/keyboard/back"), "Stop")
+            self.assertEqual(km_after.findtext("./VideoOSD/keyboard/back"), "Close")
             self.assertEqual(km_after.findtext("./global/remote/back"), "Back")
             self.assertEqual(km_after.findtext("./VirtualKeyboard/keyboard/backspace"), "BackSpace")
             ia_root = ET.parse(userdata / "addon_data" / "inputstream.adaptive" / "settings.xml").getroot()
@@ -439,14 +446,15 @@ class TestLinuxTV(unittest.TestCase):
             self.assertNotIn("overlays/shadow.png", home_txt)
             for route in ("?_=brands", "?_=movies", "?_=series", "?_=originals", "?_=continue_watching", "?_=watchlist", "?_=search"):
                 self.assertIn(route, home_txt)
+            self.assertIn("RunScript(service.linuxbox.accounts,open,netflix)", home_txt)
             for nf_route in (
-                "plugin://plugin.video.netflix/directory/video_list/continueWatching/",
-                "plugin://plugin.video.netflix/directory/video_list_sorted/myList/",
-                "plugin://plugin.video.netflix/directory/video_list_sorted/newRelease/",
-                "plugin://plugin.video.netflix/directory/video_list_sorted/netflixOriginals/839338/",
-                "plugin://plugin.video.netflix/directory/genres/movies/34399/",
-                "plugin://plugin.video.netflix/directory/genres/tvshows/83/",
-                "plugin://plugin.video.netflix/directory/search/search/",
+                "RunScript(service.linuxbox.accounts,open,netflix,directory/video_list/continueWatching/)",
+                "RunScript(service.linuxbox.accounts,open,netflix,directory/video_list_sorted/myList/)",
+                "RunScript(service.linuxbox.accounts,open,netflix,directory/video_list_sorted/newRelease/)",
+                "RunScript(service.linuxbox.accounts,open,netflix,directory/video_list_sorted/netflixOriginals/839338/)",
+                "RunScript(service.linuxbox.accounts,open,netflix,directory/genres/movies/34399/)",
+                "RunScript(service.linuxbox.accounts,open,netflix,directory/genres/tvshows/83/)",
+                "RunScript(service.linuxbox.accounts,open,netflix,directory/search/search/)",
             ):
                 self.assertIn(nf_route, home_txt)
 
@@ -684,6 +692,21 @@ class TestLinuxTV(unittest.TestCase):
             vals2 = {el.attrib["id"]: el.text for el in nf_root2.findall("./setting")}
             self.assertEqual(vals2["enable_hevc_profiles"], "true")
             self.assertEqual(db_sentinel.read_bytes(), b"keep-nf-session")
+
+            cred_py = home / ".kodi" / "addons" / "plugin.video.netflix" / "resources" / "lib" / "common" / "credentials.py"
+            cred_py.parent.mkdir(parents=True, exist_ok=True)
+            cred_py.write_text(
+                "def run_nf_authentication_key():\n"
+                "    from resources.lib.kodi import ui\n"
+                "    file_path = ui.show_browse_dialog(get_local_string(30400) + ': NFAuthentication.key', 1, extensions='.key')\n"
+                "    return file_path\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(mod.patch_netflix_authkey_autoload(home), "patched")
+            patched_cred = cred_py.read_text(encoding="utf-8")
+            self.assertIn("# LINUXBOX_AUTO_NF_AUTHKEY", patched_cred)
+            compile(patched_cred, str(cred_py), "exec")
+            self.assertEqual(mod.patch_netflix_authkey_autoload(home), "kept")
 
     def test_sync_youtube_settings_enables_16x9_hd_thumbnails_and_preserves_api_keys(self) -> None:
         mod = load_module("btv_linuxtv_init_yt", INIT_SCRIPT)

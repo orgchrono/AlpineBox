@@ -373,8 +373,12 @@ chmod 600 "/home/$LINUXBOX_USER/.config/linuxbox/accounts.json" 2>/dev/null || t
 echo "$LINUXBOX_USER ALL=(ALL) NOPASSWD: ALL" > "/etc/sudoers.d/$LINUXBOX_USER"
 chmod 440 "/etc/sudoers.d/$LINUXBOX_USER" 2>/dev/null || true
 
-USER_UID=$(id -u "$LINUXBOX_USER" 2>/dev/null || echo 1000)
-USER_GID=$(id -g "$LINUXBOX_USER" 2>/dev/null || echo 1000)
+USER_UID=$(id -u "$LINUXBOX_USER" 2>/dev/null || id -u)
+USER_GID=$(id -g "$LINUXBOX_USER" 2>/dev/null || id -g)
+rm -f /tmp/linuxbox-kodi-action.json /tmp/linuxbox-active-qr.json /tmp/linuxbox-account-autofill.json /run/linuxbox_standby_hold 2>/dev/null || true
+mkdir -p /tmp/linuxbox-kodi-ipc 2>/dev/null || true
+chown "${{USER_UID}}:${{USER_GID}}" /tmp/linuxbox-kodi-ipc 2>/dev/null || true
+chmod 755 /tmp/linuxbox-kodi-ipc 2>/dev/null || true
 NEED_X_RESTART="$FORCE_X_RESTART"
 WM_OWNER=$(ps_all user,args | awk '/(e16|tint2)/ && !/awk/ {{print $1; exit}}')
 if [ -n "$WM_OWNER" ] && [ "$WM_OWNER" != "$LINUXBOX_USER" ]; then
