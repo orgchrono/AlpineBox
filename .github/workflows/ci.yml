@@ -35,8 +35,8 @@ jobs:
       - name: Install Linux system libraries (libudev for serialport)
         run: sudo apt-get update && sudo apt-get install -y pkg-config libudev-dev
 
-      - name: Validate SSOT config, boards, profiles and sources
-        run: cargo run -p btv-cli -- --config btv.example.toml validate
+      - name: Validate SSOT config, editions, boards, remotes, profiles and sources
+        run: cargo run -p linuxbox-cli -- --config linuxbox.example.toml validate
 
       - name: Run Rust workspace tests
         run: cargo test --workspace
@@ -46,13 +46,18 @@ jobs:
 
       - name: Verify exported JSON Schemas have no drift
         run: |
-          cargo run -p btv-cli -- --config btv.example.toml schema export
+          cargo run -p linuxbox-cli -- --config linuxbox.example.toml schema export --out schemas
           git diff --exit-code schemas/
 
       - name: Run Python unit tests
         run: python3 -B -m unittest discover -s tests/python -v
 
-      - name: Syntax-check builder scripts
+      - name: Syntax-check builder and POSIX shell scripts
         run: |
-          bash -n builder/build-image.sh builder/check-image.sh
+          bash -n builder/build-image.sh builder/check-image.sh assets/init.d/*
+          for f in assets/usr-local-bin/*; do
+            if head -n 1 "$f" | grep -qE '^#!/bin/(sh|bash)'; then
+              bash -n "$f"
+            fi
+          done
           python3 -m py_compile builder/patch-dtb.py

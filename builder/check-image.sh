@@ -1,13 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 
-IMG_PATH="${1:-.btv/out/alpinebox-rockchip-rk322x.img}"
+IMG_PATH="${1:-.linuxbox/out/linuxbox-fusion-btv-e9-xt-mx5.img}"
 if [ ! -f "$IMG_PATH" ]; then
     echo "[check] ERRO: imagem nao encontrada: $IMG_PATH" >&2
     exit 1
 fi
 
-MNT_CHK="/mnt/btv_check_root"
+MNT_CHK="/mnt/linuxbox_check_root"
 LOOP_DEV=""
 TMP_DTS=""
 FAILS=0
@@ -50,15 +50,31 @@ if [ -f "$EXT_FILE" ] && grep -q "video=HDMI-A-1:" "$EXT_FILE"; then
 else
     fail "extlinux.conf ausente ou sem video=HDMI-A-1:"
 fi
-if [ -f "$EXT_FILE" ] && grep -q "cma=" "$EXT_FILE" && grep -q "LABEL LinuxTV_Kodi" "$EXT_FILE"; then
-    pass "extlinux.conf + cma + LinuxTV boot menu"
+
+DEFAULT_MODE=$(cat "$MNT_CHK/etc/linuxbox/default-mode" 2>/dev/null | tr -d ' \t\r\n' || echo "linuxtv")
+if [ -f "$EXT_FILE" ] && grep -q "cma=" "$EXT_FILE" && grep -q "linuxbox.mode=" "$EXT_FILE"; then
+    pass "extlinux.conf + cma + linuxbox.mode= (default=$DEFAULT_MODE)"
 else
-    fail "extlinux.conf sem cma= ou LABEL LinuxTV_Kodi"
+    fail "extlinux.conf sem cma= ou linuxbox.mode="
+fi
+
+if [ "$DEFAULT_MODE" = "linuxtv" ]; then
+    if grep -q "LABEL LinuxTV_Kodi" "$EXT_FILE"; then
+        pass "extlinux.conf contem LABEL LinuxTV_Kodi"
+    else
+        fail "extlinux.conf sem LABEL LinuxTV_Kodi"
+    fi
+elif [ "$DEFAULT_MODE" = "pcbox" ]; then
+    if grep -q "LABEL PCBox_Desktop" "$EXT_FILE"; then
+        pass "extlinux.conf contem LABEL PCBox_Desktop"
+    else
+        fail "extlinux.conf sem LABEL PCBox_Desktop"
+    fi
 fi
 
 DTB_REL=$(awk '/^[[:space:]]*fdt[[:space:]]+/{sub(/^\//, "", $2); print $2; exit}' "$EXT_FILE" 2>/dev/null || true)
 if [ -n "$DTB_REL" ] && [ -f "$MNT_CHK/$DTB_REL" ]; then
-    TMP_DTS=$(mktemp /tmp/btv-check-dtb.XXXXXX.dts)
+    TMP_DTS=$(mktemp /tmp/linuxbox-check-dtb.XXXXXX.dts)
     dtc -I dtb -O dts "$MNT_CHK/$DTB_REL" > "$TMP_DTS" 2>/dev/null || true
     if awk '
         /hdmi@200a0000/ { f=1 }
@@ -84,10 +100,18 @@ else
     fail "DTB $DTB_REL nao encontrado na imagem"
 fi
 
-if [ -x "$MNT_CHK/usr/local/bin/btv-mode-switch" ] && [ -x "$MNT_CHK/usr/local/bin/btv-linuxtv-setup" ]; then
-    pass "Scripts LinuxTV (btv-mode-switch + btv-linuxtv-setup) presentes e executaveis"
+if [ -f "$MNT_CHK/etc/linuxbox/ir-actions.json" ]; then
+    pass "SSOT IR actions (/etc/linuxbox/ir-actions.json) presente"
 else
-    fail "Scripts LinuxTV ausentes ou sem permissao de execucao"
+    fail "/etc/linuxbox/ir-actions.json ausente"
+fi
+
+if [ "$DEFAULT_MODE" = "linuxtv" ]; then
+    if [ -x "$MNT_CHK/usr/local/bin/mode-switch" ] && [ -x "$MNT_CHK/usr/local/bin/linuxtv-setup" ]; then
+        pass "Scripts LinuxTV (mode-switch + linuxtv-setup) presentes e executaveis"
+    else
+        fail "Scripts LinuxTV ausentes ou sem permissao de execucao"
+    fi
 fi
 
 grep -q "^box:" "$MNT_CHK/etc/passwd" 2>/dev/null && pass "Usuario box em /etc/passwd" || fail "Usuario box ausente"
@@ -98,22 +122,31 @@ else
     fail "sysctl sem vm.swappiness ou vm.oom_kill_allocating_task=0"
 fi
 
-if grep -q "btv-autologin" "$MNT_CHK/etc/inittab" 2>/dev/null; then
-    pass "inittab usa btv-autologin"
+if grep -q "/usr/local/bin/autologin" "$MNT_CHK/etc/inittab" 2>/dev/null; then
+    pass "inittab usa /usr/local/bin/autologin"
 else
-    fail "inittab sem btv-autologin"
+    fail "inittab sem /usr/local/bin/autologin"
 fi
 
-if [ -f "$MNT_CHK/etc/firefox/policies/policies.json" ] && [ -x "$MNT_CHK/usr/local/bin/btv-open-url" ] && grep -q "dbus-run-session" "$MNT_CHK/etc/btv/xinitrc" 2>/dev/null; then
-    pass "Browser policies + btv-open-url + dbus-run-session"
-else
-    fail "Arquivos criticos do navegador ausentes"
+if [ -x "$MNT_CHK/usr/local/bin/start-desktop" ]; then
+    if [ -f "$MNT_CHK/etc/firefox/policies/policies.json" ] && [ -x "$MNT_CHK/usr/local/bin/open-url" ] && grep -q "dbus-run-session" "$MNT_CHK/etc/linuxbox/xinitrc" 2>/dev/null; then
+        pass "PCBox browser policies + open-url + dbus-run-session"
+    else
+        fail "Arquivos criticos do PCBox ausentes"
+    fi
 fi
 
-if [ -e "$MNT_CHK/etc/runlevels/boot/btv-performance" ] && [ ! -e "$MNT_CHK/etc/runlevels/default/btv-performance" ]; then
-    pass "OpenRC btv-performance apenas em boot"
+if [ -e "$MNT_CHK/etc/runlevels/boot/box-performance" ] && [ ! -e "$MNT_CHK/etc/runlevels/default/box-performance" ]; then
+    pass "OpenRC box-performance apenas em boot"
 else
-    fail "Conflito OpenRC em btv-performance"
+    fail "Conflito OpenRC em box-performance"
+fi
+
+LEGACY_COUNT=$(find "$MNT_CHK/usr/local/bin" "$MNT_CHK/etc/init.d" -maxdepth 1 -name "btv-*" 2>/dev/null | wc -l | tr -d ' ')
+if [ "${LEGACY_COUNT:-0}" -eq 0 ]; then
+    pass "Zero scripts legados btv-* presentes"
+else
+    fail "Encontrados $LEGACY_COUNT scripts legados btv-*"
 fi
 
 echo "=== Resumo Auditoria: $FAILS falha(s) ==="

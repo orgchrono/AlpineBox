@@ -4,14 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Imagem alvo (fusion, armbian ou libreelec)
+        description: LinuxBox edition target
         required: false
         default: fusion
         type: choice
         options:
           - fusion
-          - armbian
+          - tv
+          - pcbox
+          - core
           - libreelec
+          - armbian
 
 env:
   CARGO_TERM_COLOR: always
@@ -45,21 +48,21 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Build btv CLI (release)
-        run: cargo build --release -p btv-cli
+      - name: Build linuxbox CLI (release)
+        run: cargo build --release -p linuxbox-cli
 
       - name: Build RK322x image with compressed output
         run: |
           TARGET="${{ inputs.target || 'fusion' }}"
-          sudo -E ./target/release/btv --config btv.example.toml build --target "$TARGET" --runner native --compress
-          ls -lh .btv/out/
-          cat .btv/out/alpinebox-rockchip-rk322x.img.xz.sha256
+          sudo -E ./target/release/linuxbox --config linuxbox.example.toml build --target "$TARGET" --runner native --compress
+          ls -lh .linuxbox/out/
+          cat .linuxbox/out/linuxbox-${TARGET}-*.img.xz.sha256
 
       - name: Upload built image artifact
         uses: actions/upload-artifact@v4
         with:
-          name: alpinebox-rk322x-${{ inputs.target || 'fusion' }}
+          name: linuxbox-rk322x-${{ inputs.target || 'fusion' }}
           path: |
-            .btv/out/alpinebox-rockchip-rk322x.img.xz
-            .btv/out/alpinebox-rockchip-rk322x.img.xz.sha256
+            .linuxbox/out/linuxbox-${{ inputs.target || 'fusion' }}-*.img.xz
+            .linuxbox/out/linuxbox-${{ inputs.target || 'fusion' }}-*.img.xz.sha256
           if-no-files-found: error

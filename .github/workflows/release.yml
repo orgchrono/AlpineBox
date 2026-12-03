@@ -8,6 +8,7 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  PYTHONDONTWRITEBYTECODE: "1"
 
 jobs:
   build-cli:
@@ -16,14 +17,14 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            artifact_name: btv-linux-x86_64
-            bin_src: target/release/btv
+            artifact_name: linuxbox-linux-x86_64
+            bin_src: target/release/linuxbox
           - os: windows-latest
-            artifact_name: btv-windows-x86_64.exe
-            bin_src: target/release/btv.exe
+            artifact_name: linuxbox-windows-x86_64.exe
+            bin_src: target/release/linuxbox.exe
           - os: macos-latest
-            artifact_name: btv-macos-aarch64
-            bin_src: target/release/btv
+            artifact_name: linuxbox-macos-aarch64
+            bin_src: target/release/linuxbox
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -42,7 +43,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y pkg-config libudev-dev
 
       - name: Build release binary
-        run: cargo build --release -p btv-cli
+        run: cargo build --release -p linuxbox-cli
 
       - name: Stage release binary and SHA-256 checksum
         shell: bash
@@ -58,6 +59,10 @@ jobs:
           path: dist/*
 
   build-image:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [fusion, tv, pcbox, core, libreelec]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -84,22 +89,22 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Build btv CLI (release)
-        run: cargo build --release -p btv-cli
+      - name: Build linuxbox CLI (release)
+        run: cargo build --release -p linuxbox-cli
 
-      - name: Build RK322x fusion image (.img.xz)
+      - name: Build RK322x image (${{ matrix.target }})
         run: |
-          sudo -E ./target/release/btv --config btv.example.toml build --target fusion --runner native --compress
-          ls -lh .btv/out/
-          cat .btv/out/alpinebox-rockchip-rk322x.img.xz.sha256
+          sudo -E ./target/release/linuxbox --config linuxbox.example.toml build --target "${{ matrix.target }}" --runner native --compress
+          ls -lh .linuxbox/out/
+          cat .linuxbox/out/linuxbox-${{ matrix.target }}-*.img.xz.sha256
 
       - name: Upload image artifact
         uses: actions/upload-artifact@v4
         with:
-          name: alpinebox-rk322x-image
+          name: linuxbox-rk322x-${{ matrix.target }}
           path: |
-            .btv/out/alpinebox-rockchip-rk322x.img.xz
-            .btv/out/alpinebox-rockchip-rk322x.img.xz.sha256
+            .linuxbox/out/linuxbox-${{ matrix.target }}-*.img.xz
+            .linuxbox/out/linuxbox-${{ matrix.target }}-*.img.xz.sha256
           if-no-files-found: error
 
   publish-release:
@@ -109,11 +114,49 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+
+      - name: Generate releases-manifest.json
+        run: |
+          python - << 'EOF_MANIFEST'
+          import json, pathlib
+          dist = pathlib.Path("dist")
+          images = []
+          for sha_file in sorted(dist.glob("linuxbox-*.img.xz.sha256")):
+              digest, fname = sha_file.read_text(encoding="utf-8").strip().split()[:2]
+              stem = fname.removesuffix(".img.xz")
+              parts = stem.split("-", 2)
+              edition = parts[1] if len(parts) > 1 else ""
+              board = parts[2] if len(parts) > 2 else ""
+              img_path = dist / fname
+              images.append({
+                  "edition": edition,
+                  "board": board,
+                  "filename": fname,
+                  "sha256": digest,
+                  "size_bytes": img_path.stat().st_size if img_path.is_file() else 0,
+              })
+          binaries = []
+          for sha_file in sorted(dist.glob("linuxbox-*.sha256")):
+              if ".img.xz" in sha_file.name:
+                  continue
+              digest, fname = sha_file.read_text(encoding="utf-8").strip().split()[:2]
+              binaries.append({"filename": fname, "sha256": digest})
+          manifest = {"images": images, "binaries": binaries}
+          (dist / "releases-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+          EOF_MANIFEST
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

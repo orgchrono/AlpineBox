@@ -267,16 +267,23 @@ class TestBuilderPipeline(unittest.TestCase):
         self.assertIn("h264_v4l2request", ff_script)
 
         img_script = (REPO_ROOT / "builder" / "build-image.sh").read_text(encoding="utf-8")
-        self.assertIn('"$TARGET" = "desktop"', img_script)
-        self.assertIn('"$TARGET" = "libreelec"', img_script)
-        self.assertIn('"$TARGET" = "fusion"', img_script)
+        for needle in (
+            '"$TARGET" = "fusion"',
+            '"$TARGET" = "tv"',
+            '"$TARGET" = "pcbox"',
+            '"$TARGET" = "libreelec"',
+            '--rootfs-cache',
+            '--uboot-fdt',
+            'core-rootfs',
+        ):
+            self.assertIn(needle, img_script)
 
     def test_sources_toml_covers_armbian_nura_libreelec_and_kodi(self) -> None:
         data = tomllib.loads((REPO_ROOT / "sources.toml").read_text(encoding="utf-8"))
         hex64 = re.compile(r"^[0-9a-f]{64}$")
 
         self.assertRegex(data["rkbin"]["loader_sha256"], hex64)
-        self.assertRegex(data["alpine"]["minirootfs_sha256"], hex64)
+        self.assertRegex(data["rootfs"]["minirootfs_sha256"], hex64)
         self.assertRegex(data["images"]["armbian"]["sha256"], hex64)
         self.assertRegex(data["images"]["libreelec"]["sha256"], hex64)
 

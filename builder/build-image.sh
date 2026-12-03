@@ -5,13 +5,15 @@ PLAN_FILE=""
 STAGE_DIR=""
 TARGET="fusion"
 BASE_IMG=""
-OUT_IMG=".btv/out/alpinebox-rockchip-rk322x.img"
+OUT_IMG=".linuxbox/out/linuxbox-fusion-rk322x.img"
 ROOTFS_DIR="${HOME:-/root}/pmb_work/chroot_rootfs_rockchip-rk322x"
 PMOS_IMG="${HOME:-/root}/pmb_export/rockchip-rk322x.img"
 MINIROOTFS_URL="https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/armv7/alpine-minirootfs-3.24.4-armv7.tar.gz"
 MINIROOTFS_SHA256="2054061dafea7fe4cd38015701ee77119e780dd0382d0c32fad56986fe31b699"
-ALPINE_MIRROR="https://dl-cdn.alpinelinux.org/alpine"
-ALPINE_BRANCH="edge"
+ROOTFS_MIRROR="https://dl-cdn.alpinelinux.org/alpine"
+ROOTFS_BRANCH="edge"
+ROOTFS_CACHE_DIR=".linuxbox/cache/rootfs"
+PATCH_UBOOT_FDT=0
 COMPRESS_IMG=0
 
 while [ "$#" -gt 0 ]; do
@@ -22,14 +24,25 @@ while [ "$#" -gt 0 ]; do
         --base-image) BASE_IMG="$2"; shift 2 ;;
         --out) OUT_IMG="$2"; shift 2 ;;
         --rootfs) ROOTFS_DIR="$2"; shift 2 ;;
+        --rootfs-cache) ROOTFS_CACHE_DIR="$2"; shift 2 ;;
         --minirootfs-url) MINIROOTFS_URL="$2"; shift 2 ;;
         --minirootfs-sha256) MINIROOTFS_SHA256="$2"; shift 2 ;;
-        --alpine-mirror) ALPINE_MIRROR="$2"; shift 2 ;;
-        --alpine-branch) ALPINE_BRANCH="$2"; shift 2 ;;
+        --rootfs-mirror|--alpine-mirror) ROOTFS_MIRROR="$2"; shift 2 ;;
+        --rootfs-branch|--alpine-branch) ROOTFS_BRANCH="$2"; shift 2 ;;
+        --uboot-fdt) PATCH_UBOOT_FDT=1; shift 1 ;;
         --compress) COMPRESS_IMG=1; shift 1 ;;
         *) echo "Argumento desconhecido: $1" >&2; exit 1 ;;
     esac
 done
+
+case "$TARGET" in
+    desktop) TARGET="pcbox" ;;
+    fusion|tv|pcbox|core|libreelec|armbian) ;;
+    *)
+        echo "[build] ERRO: target desconhecido '$TARGET' (use fusion|tv|pcbox|core|libreelec|armbian)." >&2
+        exit 1
+        ;;
+esac
 
 if [ -z "$PLAN_FILE" ] || [ ! -f "$PLAN_FILE" ]; then
     echo "[build] ERRO: --plan build-plan.json obrigatorio." >&2
@@ -47,14 +60,22 @@ for bin in jq losetup parted resize2fs dtc mkimage; do
     fi
 done
 
-mkdir -p "$(dirname "$OUT_IMG")"
-MNT_WORK="/mnt/btv_build_work"
-MNT_PMOS="/mnt/btv_pmos_ro"
+mkdir -p "$(dirname "$OUT_IMG")" "$ROOTFS_CACHE_DIR"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MNT_WORK="/mnt/linuxbox_build_work"
+MNT_PMOS="/mnt/linuxbox_pmos_ro"
+CORE_STAGE_TMP=""
 LOOP_DEV=""
 LOOP_PMOS=""
 
 cleanup() {
     set +e
+    if [ -n "$CORE_STAGE_TMP" ] && [ -d "$CORE_STAGE_TMP" ]; then
+        umount -l "$CORE_STAGE_TMP/dev" 2>/dev/null || true
+        umount -l "$CORE_STAGE_TMP/proc" 2>/dev/null || true
+        umount -l "$CORE_STAGE_TMP/sys" 2>/dev/null || true
+        rm -rf "$CORE_STAGE_TMP"
+    fi
     umount -l "$MNT_WORK/dev" 2>/dev/null || true
     umount -l "$MNT_WORK/proc" 2>/dev/null || true
     umount -l "$MNT_WORK/sys" 2>/dev/null || true
@@ -73,17 +94,16 @@ CMA_MB=$(jq -r '.board.boot.cma_mb // 128' "$PLAN_FILE")
 UART_EARLYCON=$(jq -r '.board.boot.uart_earlycon' "$PLAN_FILE")
 UART_CONSOLE=$(jq -r '.board.boot.uart_console' "$PLAN_FILE")
 LED_PROF=$(jq -r '.board.led_profile_name // "led-conf7"' "$PLAN_FILE")
-BTV_USER=$(jq -r '.config.device.user' "$PLAN_FILE")
-BTV_HOST=$(jq -r '.config.device.hostname' "$PLAN_FILE")
+LINUXBOX_USER=$(jq -r '.config.device.user' "$PLAN_FILE")
+LINUXBOX_HOST=$(jq -r '.config.device.hostname' "$PLAN_FILE")
 SVC_SYSINIT=$(jq -r '.openrc.sysinit | join(" ")' "$PLAN_FILE")
 SVC_BOOT=$(jq -r '.openrc.boot | join(" ")' "$PLAN_FILE")
 SVC_DEFAULT=$(jq -r '.openrc.default | join(" ")' "$PLAN_FILE")
 
-echo "[build] Target=$TARGET | Board=$BOARD_ID | DTB=$BOARD_DTB | User=$BTV_USER"
+echo "[build] Target=$TARGET | Board=$BOARD_ID | DTB=$BOARD_DTB | User=$LINUXBOX_USER"
 
-# Compila overlay DTS de LEDs gerado pelo SSOT (se base DTB suportar simbolos)
-LED_DTS="$STAGE_DIR/rootfs/etc/btv/btv-leds-overlay.dts"
-LED_DTBO="$STAGE_DIR/btv-leds-overlay.dtbo"
+LED_DTS="$STAGE_DIR/rootfs/etc/linuxbox/linuxbox-leds-overlay.dts"
+LED_DTBO="$STAGE_DIR/linuxbox-leds-overlay.dtbo"
 if [ -f "$LED_DTS" ]; then
     dtc -@ -I dts -O dtb -o "$LED_DTBO" "$LED_DTS" 2>/dev/null || true
 fi
@@ -105,8 +125,8 @@ unpack_base_image() {
 enable_hdmi_in_dtb() {
     local DTB_PATH="$1"
     [ ! -f "$DTB_PATH" ] && return 0
-    local TMP_DTS="/tmp/btv_in_$$.dts"
-    local TMP_OUT="/tmp/btv_out_$$.dts"
+    local TMP_DTS="/tmp/linuxbox_in_$$.dts"
+    local TMP_OUT="/tmp/linuxbox_out_$$.dts"
     dtc -I dtb -O dts -o "$TMP_DTS" "$DTB_PATH" 2>/dev/null || return 0
     awk '
         /dwmmc@30020000|mmc@30020000|hdmi@200a0000|hdmi-phy@12030000|phy@12030000|vop@20050000|gpu@20000000|ir@110b0000|ir-receiver|saradc@11060000|adc@11060000|display-subsystem/ {
@@ -128,7 +148,6 @@ enable_hdmi_in_dtb() {
 patch_dtb_with_ssot() {
     local DTB_PATH="$1"
     [ ! -f "$DTB_PATH" ] && return 0
-    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     if command -v python3 >/dev/null 2>&1 && [ -f "$SCRIPT_DIR/patch-dtb.py" ]; then
         echo "[build] Aplicando patch DTB SSOT (HDMI/GPU/IR + LEDs off): $(basename "$DTB_PATH")"
         python3 "$SCRIPT_DIR/patch-dtb.py" --dtb-in "$DTB_PATH" --dtb-out "$DTB_PATH" --plan "$PLAN_FILE"
@@ -137,9 +156,51 @@ patch_dtb_with_ssot() {
     fi
 }
 
-bootstrap_alpine_minirootfs() {
-    local TARGET_ROOT="$1"
-    local CACHE_DIR=".btv/cache"
+setup_chroot_qemu() {
+    local ROOT="$1"
+    local ARCH
+    ARCH=$(uname -m)
+    case "$ARCH" in
+        armv7*) echo 0 ;;
+        *)
+            if command -v qemu-arm-static >/dev/null 2>&1; then
+                cp -f "$(command -v qemu-arm-static)" "$ROOT/usr/bin/qemu-arm-static"
+                echo 1
+            elif [ -x /usr/bin/qemu-arm-static ]; then
+                cp -f /usr/bin/qemu-arm-static "$ROOT/usr/bin/qemu-arm-static"
+                echo 1
+            elif [ -r /proc/sys/fs/binfmt_misc/qemu-arm ] && grep -qE '^flags:.*F' /proc/sys/fs/binfmt_misc/qemu-arm; then
+                echo 0
+            elif command -v qemu-arm >/dev/null 2>&1; then
+                local QEMU_ARM_BIN
+                QEMU_ARM_BIN="$(command -v qemu-arm)"
+                if ! ldd "$QEMU_ARM_BIN" >/dev/null 2>&1; then
+                    cp -f "$QEMU_ARM_BIN" "$ROOT/usr/bin/qemu-arm"
+                    echo 2
+                else
+                    echo "[build] ERRO: '$QEMU_ARM_BIN' e dinamico e binfmt_misc qemu-arm sem flag F; instale 'qemu-user-static' ou execute 'linuxbox build --runner docker'." >&2
+                    exit 1
+                fi
+            else
+                echo "[build] ERRO: para cross-build armv7 em '$ARCH', instale 'qemu-user-static' ou 'qemu-user-binfmt', ou execute 'linuxbox build --runner docker'." >&2
+                exit 1
+            fi
+            ;;
+    esac
+}
+
+cleanup_chroot_qemu() {
+    local ROOT="$1"
+    local CLEAN_MODE="$2"
+    if [ "$CLEAN_MODE" -eq 1 ]; then
+        rm -f "$ROOT/usr/bin/qemu-arm-static"
+    elif [ "$CLEAN_MODE" -eq 2 ]; then
+        rm -f "$ROOT/usr/bin/qemu-arm"
+    fi
+}
+
+fetch_minirootfs_tarball() {
+    local CACHE_DIR=".linuxbox/cache"
     mkdir -p "$CACHE_DIR"
     local FNAME
     FNAME="$(basename "$MINIROOTFS_URL")"
@@ -157,7 +218,7 @@ bootstrap_alpine_minirootfs() {
     if [ ! -f "$CACHE_TAR" ]; then
         local TMP_TAR="${CACHE_TAR}.part"
         rm -f "$TMP_TAR"
-        echo "[build] Baixando Alpine armv7 minirootfs: $MINIROOTFS_URL"
+        echo "[build] Baixando Layer 0 minirootfs ($FNAME): $MINIROOTFS_URL"
         if command -v curl >/dev/null 2>&1; then
             curl -fSL --retry 2 -o "$TMP_TAR" "$MINIROOTFS_URL"
         elif command -v wget >/dev/null 2>&1; then
@@ -177,87 +238,170 @@ bootstrap_alpine_minirootfs() {
         fi
         mv -f "$TMP_TAR" "$CACHE_TAR"
     fi
+    printf '%s\n' "$CACHE_TAR"
+}
 
-    echo "[build] Extraindo Alpine armv7 minirootfs ($CACHE_TAR)..."
-    tar -xzf "$CACHE_TAR" -C "$TARGET_ROOT"
+apk_install_list() {
+    local ROOT="$1"
+    local LIST_STR="$2"
+    local STRICT="$3"
+    [ -z "$LIST_STR" ] && return 0
+    if [ "$STRICT" = "1" ]; then
+        chroot "$ROOT" /sbin/apk add --no-cache $LIST_STR
+    else
+        if ! chroot "$ROOT" /sbin/apk add --no-cache $LIST_STR >/dev/null 2>&1; then
+            for opt in $LIST_STR; do
+                chroot "$ROOT" /sbin/apk add --no-cache "$opt" >/dev/null 2>&1 || echo "[build] aviso opcional indisponivel em armv7: $opt"
+            done
+        fi
+    fi
+}
 
-    mkdir -p "$TARGET_ROOT/etc/apk"
-    cat << EOF_REPOS > "$TARGET_ROOT/etc/apk/repositories"
-${ALPINE_MIRROR}/${ALPINE_BRANCH}/main
-${ALPINE_MIRROR}/${ALPINE_BRANCH}/community
-${ALPINE_MIRROR}/${ALPINE_BRANCH}/testing
+is_bloat_daemon_pkg() {
+    case "$1" in
+        mpd|mpc|shairport-sync|mosquitto*|haveged|sleep-inhibitor) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+is_tv_pkg() {
+    case "$1" in
+        kodi*|*linuxtv*|libcec|alsa-lib|gcompat|libgcc) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+is_pc_pkg() {
+    case "$1" in
+        xorg*|xf86-*|e16|tint2|pcmanfm|feh|firefox*|netsurf|gtk+*|mousepad|galculator|arandr|lxappearance|blueman|networkmanager-applet|nm-connection-editor|xterm|gvfs*|adwaita*|volumeicon|pavucontrol|pulseaudio*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+ensure_core_rootfs_cache() {
+    local CORE_TAR="$ROOTFS_CACHE_DIR/core-rootfs-${ROOTFS_BRANCH}.tar.gz"
+    if [ -s "$CORE_TAR" ]; then
+        echo "[build] Reutilizando Layer 1 cached core-rootfs: $CORE_TAR" >&2
+        printf '%s\n' "$CORE_TAR"
+        return 0
+    fi
+
+    local MINI_TAR
+    MINI_TAR=$(fetch_minirootfs_tarball)
+    CORE_STAGE_TMP=$(mktemp -d /tmp/linuxbox_core_layer.XXXXXX)
+    echo "[build] Construindo Layer 1 core-rootfs a partir de $(basename "$MINI_TAR")..." >&2
+    tar -xzf "$MINI_TAR" -C "$CORE_STAGE_TMP"
+
+    mkdir -p "$CORE_STAGE_TMP/etc/apk"
+    cat << EOF_REPOS > "$CORE_STAGE_TMP/etc/apk/repositories"
+${ROOTFS_MIRROR}/${ROOTFS_BRANCH}/main
+${ROOTFS_MIRROR}/${ROOTFS_BRANCH}/community
+${ROOTFS_MIRROR}/${ROOTFS_BRANCH}/testing
 EOF_REPOS
+    printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "$CORE_STAGE_TMP/etc/resolv.conf"
+
+    local CLEAN_QEMU
+    CLEAN_QEMU=$(setup_chroot_qemu "$CORE_STAGE_TMP")
+    mkdir -p "$CORE_STAGE_TMP/proc" "$CORE_STAGE_TMP/sys" "$CORE_STAGE_TMP/dev"
+    mount --bind /proc "$CORE_STAGE_TMP/proc" 2>/dev/null || true
+    mount --bind /sys "$CORE_STAGE_TMP/sys" 2>/dev/null || true
+    mount --bind /dev "$CORE_STAGE_TMP/dev" 2>/dev/null || true
+
+    local ALP_REQ CORE_PKGS=""
+    ALP_REQ=$(jq -r '.packages.alpine_required | join(" ")' "$PLAN_FILE")
+    for pkg in $ALP_REQ; do
+        if ! is_tv_pkg "$pkg" && ! is_pc_pkg "$pkg" && ! is_bloat_daemon_pkg "$pkg"; then
+            CORE_PKGS="$CORE_PKGS $pkg"
+        fi
+    done
+
+    chroot "$CORE_STAGE_TMP" /sbin/apk update >&2
+    chroot "$CORE_STAGE_TMP" /sbin/apk add --no-cache alpine-base openrc sudo python3 openssh bash eudev util-linux iproute2 iw networkmanager wpa_supplicant chrony nftables kmod >&2
+    apk_install_list "$CORE_STAGE_TMP" "$CORE_PKGS" 0 >&2
+
+    umount -l "$CORE_STAGE_TMP/dev" 2>/dev/null || true
+    umount -l "$CORE_STAGE_TMP/proc" 2>/dev/null || true
+    umount -l "$CORE_STAGE_TMP/sys" 2>/dev/null || true
+    cleanup_chroot_qemu "$CORE_STAGE_TMP" "$CLEAN_QEMU"
+    rm -rf "$CORE_STAGE_TMP/var/cache/apk/"* 2>/dev/null || true
+
+    local TMP_CORE="${CORE_TAR}.part"
+    rm -f "$TMP_CORE"
+    tar -czf "$TMP_CORE" -C "$CORE_STAGE_TMP" .
+    mv -f "$TMP_CORE" "$CORE_TAR"
+    rm -rf "$CORE_STAGE_TMP"
+    CORE_STAGE_TMP=""
+    echo "[build] Layer 1 core-rootfs salva em cache: $CORE_TAR" >&2
+    printf '%s\n' "$CORE_TAR"
+}
+
+bootstrap_layered_rootfs() {
+    local TARGET_ROOT="$1"
+    local CORE_TAR
+    CORE_TAR=$(ensure_core_rootfs_cache)
+    echo "[build] Extraindo Layer 1 (core-rootfs) em $TARGET_ROOT..."
+    tar -xzf "$CORE_TAR" -C "$TARGET_ROOT"
+
+    cat << EOF_REPOS2 > "$TARGET_ROOT/etc/apk/repositories"
+${ROOTFS_MIRROR}/${ROOTFS_BRANCH}/main
+${ROOTFS_MIRROR}/${ROOTFS_BRANCH}/community
+${ROOTFS_MIRROR}/${ROOTFS_BRANCH}/testing
+EOF_REPOS2
     printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "$TARGET_ROOT/etc/resolv.conf"
 
-    local ARCH CLEAN_QEMU=0
-    ARCH=$(uname -m)
-    case "$ARCH" in
-        armv7*) ;;
-        *)
-            if command -v qemu-arm-static >/dev/null 2>&1; then
-                cp -f "$(command -v qemu-arm-static)" "$TARGET_ROOT/usr/bin/qemu-arm-static"
-                CLEAN_QEMU=1
-            elif [ -x /usr/bin/qemu-arm-static ]; then
-                cp -f /usr/bin/qemu-arm-static "$TARGET_ROOT/usr/bin/qemu-arm-static"
-                CLEAN_QEMU=1
-            elif [ -r /proc/sys/fs/binfmt_misc/qemu-arm ] && grep -qE '^flags:.*F' /proc/sys/fs/binfmt_misc/qemu-arm; then
-                echo "[build] Usando qemu-arm via binfmt_misc (flag F ativo no kernel)."
-            elif command -v qemu-arm >/dev/null 2>&1; then
-                QEMU_ARM_BIN="$(command -v qemu-arm)"
-                if ! ldd "$QEMU_ARM_BIN" >/dev/null 2>&1; then
-                    cp -f "$QEMU_ARM_BIN" "$TARGET_ROOT/usr/bin/qemu-arm"
-                    CLEAN_QEMU=2
-                else
-                    echo "[build] ERRO: '$QEMU_ARM_BIN' e dinamico e binfmt_misc qemu-arm sem flag F; instale 'qemu-user-static' ou execute 'btv build --runner docker'." >&2
-                    exit 1
-                fi
-            else
-                echo "[build] ERRO: para cross-build Alpine armv7 em '$ARCH', instale 'qemu-user-static' ou 'qemu-user-binfmt', ou execute 'btv build --runner docker'." >&2
-                exit 1
-            fi
-            ;;
-    esac
-
-    local ALP_REQ ALP_OPT
+    local ALP_REQ ALP_OPT TV_REQ="" TV_OPT="" PC_REQ="" PC_OPT=""
     ALP_REQ=$(jq -r '.packages.alpine_required | join(" ")' "$PLAN_FILE")
     ALP_OPT=$(jq -r '.packages.alpine_optional | join(" ")' "$PLAN_FILE")
 
-    if [ "$TARGET" = "desktop" ]; then
-        ALP_REQ=$(for pkg in $ALP_REQ; do case "$pkg" in kodi*|*linuxtv*|libcec) ;; *) printf '%s ' "$pkg" ;; esac; done)
-        ALP_OPT=$(for pkg in $ALP_OPT; do case "$pkg" in kodi*|*linuxtv*|libcec) ;; *) printf '%s ' "$pkg" ;; esac; done)
-    fi
+    for pkg in $ALP_REQ; do
+        is_bloat_daemon_pkg "$pkg" && continue
+        if is_tv_pkg "$pkg"; then
+            TV_REQ="$TV_REQ $pkg"
+        elif is_pc_pkg "$pkg"; then
+            PC_REQ="$PC_REQ $pkg"
+        fi
+    done
+    for pkg in $ALP_OPT; do
+        is_bloat_daemon_pkg "$pkg" && continue
+        if is_tv_pkg "$pkg"; then
+            TV_OPT="$TV_OPT $pkg"
+        elif is_pc_pkg "$pkg"; then
+            PC_OPT="$PC_OPT $pkg"
+        fi
+    done
 
+    local CLEAN_QEMU
+    CLEAN_QEMU=$(setup_chroot_qemu "$TARGET_ROOT")
     mkdir -p "$TARGET_ROOT/proc" "$TARGET_ROOT/sys" "$TARGET_ROOT/dev"
     mount --bind /proc "$TARGET_ROOT/proc" 2>/dev/null || true
     mount --bind /sys "$TARGET_ROOT/sys" 2>/dev/null || true
     mount --bind /dev "$TARGET_ROOT/dev" 2>/dev/null || true
 
-    echo "[build] Instalando pacotes Alpine armv7 via chroot ($ALPINE_BRANCH)..."
-    chroot "$TARGET_ROOT" /sbin/apk update
-    chroot "$TARGET_ROOT" /sbin/apk add --no-cache alpine-base openrc sudo
-    if [ -n "$ALP_REQ" ]; then
-        chroot "$TARGET_ROOT" /sbin/apk add --no-cache $ALP_REQ
-    fi
-    if [ -n "$ALP_OPT" ]; then
-        if ! chroot "$TARGET_ROOT" /sbin/apk add --no-cache $ALP_OPT >/dev/null 2>&1; then
-            for opt in $ALP_OPT; do
-                chroot "$TARGET_ROOT" /sbin/apk add --no-cache "$opt" >/dev/null 2>&1 || echo "[build] aviso opcional indisponivel em armv7: $opt"
-            done
-        fi
+    if [ "$TARGET" = "fusion" ] || [ "$TARGET" = "tv" ]; then
+        echo "[build] Aplicando Layer 2 (tv-rootfs: Kodi GBM + VPU/ALSA)..."
+        apk_install_list "$TARGET_ROOT" "kodi kodi-gbm alsa-utils libcec gcompat libgcc $TV_REQ" 0
+        apk_install_list "$TARGET_ROOT" "$TV_OPT" 0
     fi
 
-    if ! grep -q "^${BTV_USER}:" "$TARGET_ROOT/etc/passwd" 2>/dev/null; then
-        chroot "$TARGET_ROOT" /usr/sbin/adduser -D -u 10000 -s /bin/sh "$BTV_USER"
+    if [ "$TARGET" = "fusion" ] || [ "$TARGET" = "pcbox" ]; then
+        echo "[build] Aplicando Layer 3 (pc-rootfs: X11 + E16 + Firefox ESR + Web Hub)..."
+        apk_install_list "$TARGET_ROOT" "$PC_REQ" 0
+        apk_install_list "$TARGET_ROOT" "$PC_OPT" 0
+    fi
+
+    if ! grep -q "^${LINUXBOX_USER}:" "$TARGET_ROOT/etc/passwd" 2>/dev/null; then
+        chroot "$TARGET_ROOT" /usr/sbin/adduser -D -u 10000 -s /bin/sh "$LINUXBOX_USER"
         for grp in wheel video audio input plugdev netdev; do
-            chroot "$TARGET_ROOT" /usr/sbin/addgroup "$BTV_USER" "$grp" >/dev/null 2>&1 || true
+            chroot "$TARGET_ROOT" /usr/sbin/addgroup "$LINUXBOX_USER" "$grp" >/dev/null 2>&1 || true
         done
     fi
-    BTV_PASS=$(jq -r '.config.device.ssh_password // "1"' "$PLAN_FILE")
-    if [ -n "$BTV_PASS" ] && [ "$BTV_PASS" != "null" ] && [ -x "$TARGET_ROOT/usr/sbin/chpasswd" ]; then
-        printf 'root:%s\n%s:%s\n' "$BTV_PASS" "$BTV_USER" "$BTV_PASS" | chroot "$TARGET_ROOT" /usr/sbin/chpasswd || true
+    local LINUXBOX_PASS
+    LINUXBOX_PASS=$(jq -r '.config.device.ssh_password // "1"' "$PLAN_FILE")
+    if [ -n "$LINUXBOX_PASS" ] && [ "$LINUXBOX_PASS" != "null" ] && [ -x "$TARGET_ROOT/usr/sbin/chpasswd" ]; then
+        printf 'root:%s\n%s:%s\n' "$LINUXBOX_PASS" "$LINUXBOX_USER" "$LINUXBOX_PASS" | chroot "$TARGET_ROOT" /usr/sbin/chpasswd || true
     fi
     if [ -x "$TARGET_ROOT/bin/bash" ]; then
-        sed -i "s|^\(${BTV_USER}:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:\).*|\1/bin/bash|" "$TARGET_ROOT/etc/passwd" 2>/dev/null || true
+        sed -i "s|^\(${LINUXBOX_USER}:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:\).*|\1/bin/bash|" "$TARGET_ROOT/etc/passwd" 2>/dev/null || true
     fi
     if [ -d "$TARGET_ROOT/usr/lib/kodi/addons" ] && [ ! -e "$TARGET_ROOT/usr/bin/addons" ]; then
         ln -sfn /usr/lib/kodi/addons "$TARGET_ROOT/usr/bin/addons"
@@ -266,26 +410,22 @@ EOF_REPOS
     umount -l "$TARGET_ROOT/dev" 2>/dev/null || true
     umount -l "$TARGET_ROOT/proc" 2>/dev/null || true
     umount -l "$TARGET_ROOT/sys" 2>/dev/null || true
-
-    if [ "$CLEAN_QEMU" -eq 1 ]; then
-        rm -f "$TARGET_ROOT/usr/bin/qemu-arm-static"
-    elif [ "$CLEAN_QEMU" -eq 2 ]; then
-        rm -f "$TARGET_ROOT/usr/bin/qemu-arm"
-    fi
+    cleanup_chroot_qemu "$TARGET_ROOT" "$CLEAN_QEMU"
     rm -rf "$TARGET_ROOT/var/cache/apk/"* 2>/dev/null || true
 }
 
 inject_ssot_stage() {
     local TARGET_ROOT="$1"
     cp -a "$STAGE_DIR/rootfs/." "$TARGET_ROOT/"
-    chmod 755 "$TARGET_ROOT/usr/local/bin"/btv-* 2>/dev/null || true
-    chmod 755 "$TARGET_ROOT/etc/init.d"/btv-* 2>/dev/null || true
-    echo "$BTV_USER ALL=(ALL) NOPASSWD: ALL" > "$TARGET_ROOT/etc/sudoers.d/$BTV_USER"
-    chmod 440 "$TARGET_ROOT/etc/sudoers.d/$BTV_USER"
+    chmod 755 "$TARGET_ROOT/usr/local/bin"/* 2>/dev/null || true
+    chmod 755 "$TARGET_ROOT/etc/init.d"/* 2>/dev/null || true
+    mkdir -p "$TARGET_ROOT/etc/sudoers.d"
+    echo "$LINUXBOX_USER ALL=(ALL) NOPASSWD: ALL" > "$TARGET_ROOT/etc/sudoers.d/$LINUXBOX_USER"
+    chmod 440 "$TARGET_ROOT/etc/sudoers.d/$LINUXBOX_USER"
 
     mkdir -p "$TARGET_ROOT/usr/share/backgrounds"
-    if [ ! -s "$TARGET_ROOT/usr/share/backgrounds/nura_cyber_hd.ppm" ] && command -v python3 >/dev/null 2>&1; then
-        python3 - "$TARGET_ROOT/usr/share/backgrounds/nura_cyber_hd.ppm" << 'EOF_WALL' 2>/dev/null || true
+    if [ ! -s "$TARGET_ROOT/usr/share/backgrounds/linuxbox_cyber_hd.ppm" ] && command -v python3 >/dev/null 2>&1; then
+        python3 - "$TARGET_ROOT/usr/share/backgrounds/linuxbox_cyber_hd.ppm" << 'EOF_WALL' 2>/dev/null || true
 import sys
 out = sys.argv[1]
 w, h = 640, 360
@@ -309,16 +449,16 @@ with open(out, "wb") as f:
     f.write(buf)
 EOF_WALL
     fi
-    chmod 644 "$TARGET_ROOT/usr/share/backgrounds/nura_cyber_hd.ppm" 2>/dev/null || true
+    chmod 644 "$TARGET_ROOT/usr/share/backgrounds/linuxbox_cyber_hd.ppm" 2>/dev/null || true
 
     if [ -f "$TARGET_ROOT/etc/inittab" ]; then
         if grep -q '^tty1::respawn:' "$TARGET_ROOT/etc/inittab"; then
-            sed -i 's|^tty1::respawn:.*|tty1::respawn:/sbin/getty -n -l /usr/local/bin/btv-autologin 38400 tty1 linux|g' "$TARGET_ROOT/etc/inittab"
+            sed -i 's|^tty1::respawn:.*|tty1::respawn:/sbin/getty -n -l /usr/local/bin/autologin 38400 tty1 linux|g' "$TARGET_ROOT/etc/inittab"
         else
-            printf '\ntty1::respawn:/sbin/getty -n -l /usr/local/bin/btv-autologin 38400 tty1 linux\n' >> "$TARGET_ROOT/etc/inittab"
+            printf '\ntty1::respawn:/sbin/getty -n -l /usr/local/bin/autologin 38400 tty1 linux\n' >> "$TARGET_ROOT/etc/inittab"
         fi
     else
-        printf '::sysinit:/sbin/openrc sysinit\n::sysinit:/sbin/openrc boot\n::wait:/sbin/openrc default\ntty1::respawn:/sbin/getty -n -l /usr/local/bin/btv-autologin 38400 tty1 linux\n' > "$TARGET_ROOT/etc/inittab"
+        printf '::sysinit:/sbin/openrc sysinit\n::sysinit:/sbin/openrc boot\n::wait:/sbin/openrc default\ntty1::respawn:/sbin/getty -n -l /usr/local/bin/autologin 38400 tty1 linux\n' > "$TARGET_ROOT/etc/inittab"
     fi
 
     rm -f "$TARGET_ROOT/etc/runlevels/boot/hwclock" \
@@ -327,23 +467,46 @@ EOF_WALL
           "$TARGET_ROOT/etc/runlevels/boot/postmarketos-zram-swap" \
           "$TARGET_ROOT/etc/runlevels/default/postmarketos-zram-swap" \
           "$TARGET_ROOT/etc/runlevels/default/alsa" \
-          "$TARGET_ROOT/etc/runlevels/default/btv-performance" 2>/dev/null || true
+          "$TARGET_ROOT/etc/runlevels/default/box-performance" \
+          "$TARGET_ROOT/etc/runlevels/default/mpd" \
+          "$TARGET_ROOT/etc/runlevels/default/shairport-sync" \
+          "$TARGET_ROOT/etc/runlevels/default/mosquitto" \
+          "$TARGET_ROOT/etc/runlevels/default/haveged" \
+          "$TARGET_ROOT/etc/runlevels/default/sleep-inhibitor" 2>/dev/null || true
 
     mkdir -p "$TARGET_ROOT/etc/runlevels/sysinit" "$TARGET_ROOT/etc/runlevels/boot" "$TARGET_ROOT/etc/runlevels/default"
     for s in $SVC_SYSINIT; do [ -f "$TARGET_ROOT/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "$TARGET_ROOT/etc/runlevels/sysinit/$s"; done
     for s in $SVC_BOOT; do [ -f "$TARGET_ROOT/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "$TARGET_ROOT/etc/runlevels/boot/$s"; done
     for s in $SVC_DEFAULT; do [ -f "$TARGET_ROOT/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "$TARGET_ROOT/etc/runlevels/default/$s"; done
 
-    if [ "$TARGET" = "desktop" ]; then
-        mkdir -p "$TARGET_ROOT/etc/btv"
-        printf 'desktop\n' > "$TARGET_ROOT/etc/btv/default-mode"
-        rm -f "$TARGET_ROOT/usr/share/applications/12-nura-linuxtv.desktop" \
-              "$TARGET_ROOT/usr/local/bin/btv-start-linuxtv" 2>/dev/null || true
-    fi
+    mkdir -p "$TARGET_ROOT/etc/linuxbox"
+    case "$TARGET" in
+        fusion)
+            printf 'linuxtv\n' > "$TARGET_ROOT/etc/linuxbox/default-mode"
+            ;;
+        tv)
+            printf 'linuxtv\n' > "$TARGET_ROOT/etc/linuxbox/default-mode"
+            rm -f "$TARGET_ROOT/usr/local/bin/start-desktop" "$TARGET_ROOT/etc/linuxbox/xinitrc" 2>/dev/null || true
+            ;;
+        pcbox)
+            printf 'pcbox\n' > "$TARGET_ROOT/etc/linuxbox/default-mode"
+            rm -f "$TARGET_ROOT/usr/share/applications/12-linuxbox-linuxtv.desktop" \
+                  "$TARGET_ROOT/home/$LINUXBOX_USER/Desktop/12-linuxbox-linuxtv.desktop" \
+                  "$TARGET_ROOT/usr/local/bin/start-linuxtv" 2>/dev/null || true
+            ;;
+        core)
+            printf 'headless\n' > "$TARGET_ROOT/etc/linuxbox/default-mode"
+            rm -f "$TARGET_ROOT/usr/local/bin/start-desktop" \
+                  "$TARGET_ROOT/usr/local/bin/start-linuxtv" \
+                  "$TARGET_ROOT/usr/share/applications/"*-linuxbox-*.desktop \
+                  "$TARGET_ROOT/home/$LINUXBOX_USER/Desktop/"*-linuxbox-*.desktop 2>/dev/null || true
+            ;;
+    esac
 
-    BTV_UID=$(awk -F: -v u="$BTV_USER" '$1==u {print $3; exit}' "$TARGET_ROOT/etc/passwd" 2>/dev/null || true)
-    BTV_GID=$(awk -F: -v u="$BTV_USER" '$1==u {print $4; exit}' "$TARGET_ROOT/etc/passwd" 2>/dev/null || true)
-    chown -R "${BTV_UID:-1000}:${BTV_GID:-1000}" "$TARGET_ROOT/home/$BTV_USER" 2>/dev/null || true
+    local LINUXBOX_UID LINUXBOX_GID
+    LINUXBOX_UID=$(awk -F: -v u="$LINUXBOX_USER" '$1==u {print $3; exit}' "$TARGET_ROOT/etc/passwd" 2>/dev/null || true)
+    LINUXBOX_GID=$(awk -F: -v u="$LINUXBOX_USER" '$1==u {print $4; exit}' "$TARGET_ROOT/etc/passwd" 2>/dev/null || true)
+    chown -R "${LINUXBOX_UID:-10000}:${LINUXBOX_GID:-10000}" "$TARGET_ROOT/home/$LINUXBOX_USER" 2>/dev/null || true
     find "$TARGET_ROOT/etc/init.d" "$TARGET_ROOT/etc/runlevels" "$TARGET_ROOT/etc/conf.d" -exec touch -d "2025-01-01 00:00:00" {} + 2>/dev/null || true
 }
 
@@ -362,21 +525,33 @@ if [ "$TARGET" = "libreelec" ]; then
         umount "$MNT_WORK"
     fi
     if [ -b "${LOOP_DEV}p2" ] && mount -o rw "${LOOP_DEV}p2" "$MNT_WORK"; then
-        mkdir -p "$MNT_WORK/.config/rc_keymaps" "$MNT_WORK/.config/bin"
+        mkdir -p "$MNT_WORK/.config/rc_keymaps" "$MNT_WORK/.config/bin" "$MNT_WORK/.config/linuxbox"
         cp -f "$STAGE_DIR/rootfs/etc/rc_keymaps/btv_e9.toml" "$MNT_WORK/.config/rc_keymaps/btv_e9.toml"
-        cp -f "$STAGE_DIR/rootfs/usr/local/bin/btv-led-ctl" "$MNT_WORK/.config/bin/btv-led-ctl"
-        cp -f "$STAGE_DIR/rootfs/etc/btv/leds.conf" "$MNT_WORK/.config/btv_leds.conf"
+        cp -f "$STAGE_DIR/rootfs/usr/local/bin/led-ctl" "$MNT_WORK/.config/bin/led-ctl"
+        cp -f "$STAGE_DIR/rootfs/etc/linuxbox/leds.conf" "$MNT_WORK/.config/linuxbox/leds.conf"
         echo "* * btv_e9.toml" > "$MNT_WORK/.config/rc_maps.cfg"
         sync
         umount "$MNT_WORK"
+    fi
+    losetup -d "$LOOP_DEV"
+    LOOP_DEV=""
+    if [ "$PATCH_UBOOT_FDT" -eq 1 ] && command -v python3 >/dev/null 2>&1 && [ -f "$SCRIPT_DIR/patch-dtb.py" ]; then
+        python3 "$SCRIPT_DIR/patch-dtb.py" --uboot-fdt --image "$OUT_IMG" --plan "$PLAN_FILE"
     fi
     echo "[build] Imagem LibreELEC preparada em: $OUT_IMG"
     exit 0
 fi
 
 unpack_base_image "$BASE_IMG" "$OUT_IMG"
-if [ "$TARGET" = "fusion" ] || [ "$TARGET" = "desktop" ]; then
-    truncate -s 3200M "$OUT_IMG"
+case "$TARGET" in
+    fusion) TRUNC_SIZE="3200M" ;;
+    tv) TRUNC_SIZE="1800M" ;;
+    pcbox) TRUNC_SIZE="2400M" ;;
+    core) TRUNC_SIZE="900M" ;;
+    *) TRUNC_SIZE="" ;;
+esac
+if [ -n "$TRUNC_SIZE" ]; then
+    truncate -s "$TRUNC_SIZE" "$OUT_IMG"
     parted -s "$OUT_IMG" resizepart 1 100% 2>/dev/null || true
 fi
 
@@ -389,8 +564,8 @@ mkdir -p "$MNT_WORK"
 mount -o rw "${LOOP_DEV}p1" "$MNT_WORK"
 ROOT_UUID=$(blkid -s UUID -o value "${LOOP_DEV}p1")
 
-if [ "$TARGET" = "fusion" ] || [ "$TARGET" = "desktop" ]; then
-    KEEP_DIR="/tmp/btv_keep_$$"
+if [ "$TARGET" != "armbian" ]; then
+    KEEP_DIR="/tmp/linuxbox_keep_$$"
     rm -rf "$KEEP_DIR" && mkdir -p "$KEEP_DIR/boot" "$KEEP_DIR/modules" "$KEEP_DIR/firmware"
     cp -a "$MNT_WORK/boot/." "$KEEP_DIR/boot/" 2>/dev/null || true
     cp -a "$MNT_WORK/lib/modules/." "$KEEP_DIR/modules/" 2>/dev/null || cp -a "$MNT_WORK/usr/lib/modules/." "$KEEP_DIR/modules/" 2>/dev/null || true
@@ -401,12 +576,11 @@ if [ "$TARGET" = "fusion" ] || [ "$TARGET" = "desktop" ]; then
         rm -rf "$item"
     done
 
-    # Prioriza chroot/pmOS se existirem localmente; caso contrario faz bootstrap autonomo Alpine armv7
-    if [ -d "$ROOTFS_DIR/sbin" ]; then
-        echo "[build] Copiando rootfs Alpine atualizado de $ROOTFS_DIR..."
+    if [ -d "$ROOTFS_DIR/sbin" ] && [ "$TARGET" = "fusion" ]; then
+        echo "[build] Copiando rootfs local atualizado de $ROOTFS_DIR..."
         cp -a "$ROOTFS_DIR/." "$MNT_WORK/"
-    elif [ -f "$PMOS_IMG" ]; then
-        echo "[build] Copiando rootfs Alpine de $PMOS_IMG (p2)..."
+    elif [ -f "$PMOS_IMG" ] && [ "$TARGET" = "fusion" ]; then
+        echo "[build] Copiando rootfs de $PMOS_IMG (p2)..."
         LOOP_PMOS=$(losetup -Pf --show -r "$PMOS_IMG")
         mkdir -p "$MNT_PMOS"
         mount -o ro "${LOOP_PMOS}p2" "$MNT_PMOS"
@@ -415,7 +589,7 @@ if [ "$TARGET" = "fusion" ] || [ "$TARGET" = "desktop" ]; then
         losetup -d "$LOOP_PMOS"
         LOOP_PMOS=""
     else
-        bootstrap_alpine_minirootfs "$MNT_WORK"
+        bootstrap_layered_rootfs "$MNT_WORK"
     fi
 
     mkdir -p "$MNT_WORK/boot" "$MNT_WORK/lib/modules" "$MNT_WORK/lib/firmware"
@@ -435,7 +609,6 @@ if [ "$TARGET" = "fusion" ] || [ "$TARGET" = "desktop" ]; then
     [ -n "$I_BIN" ] && cp -L -f "$I_BIN" "$MNT_WORK/initramfs"
 fi
 
-# DTB + Overlays (preserva fallback sem patch e aplica patch SSOT no DTB principal)
 FALLBACK_SRC=$(find "$MNT_WORK/boot" -name "$FALLBACK_DTB" | head -n 1 || true)
 if [ -n "$FALLBACK_SRC" ]; then
     [ ! -f "$MNT_WORK/$FALLBACK_DTB" ] && cp -f "$FALLBACK_SRC" "$MNT_WORK/$FALLBACK_DTB"
@@ -450,7 +623,7 @@ if [ -n "$DTB_SRC" ]; then
     OV_ARGS=()
     [ -f "$OV_DIR/rk322x-emmc.dtbo" ] && OV_ARGS+=("$OV_DIR/rk322x-emmc.dtbo")
     [ -f "$OV_DIR/rk322x-${LED_PROF}.dtbo" ] && OV_ARGS+=("$OV_DIR/rk322x-${LED_PROF}.dtbo")
-    [ -f "$LED_DTBO" ] && cp -f "$LED_DTBO" "$OV_DIR/btv-leds-overlay.dtbo" 2>/dev/null || true
+    [ -f "$LED_DTBO" ] && cp -f "$LED_DTBO" "$OV_DIR/linuxbox-leds-overlay.dtbo" 2>/dev/null || true
     if [ "${#OV_ARGS[@]}" -gt 0 ]; then
         fdtoverlay -i "$DTB_SRC" -o "${DTB_SRC}.merged" "${OV_ARGS[@]}" 2>/dev/null && mv -f "${DTB_SRC}.merged" "$DTB_SRC" || true
     fi
@@ -461,58 +634,103 @@ fi
 
 CMDLINE="net.ifnames=0 biosdevname=0 earlycon=$UART_EARLYCON console=$UART_CONSOLE console=tty1 root=UUID=$ROOT_UUID rootfstype=ext4 rootwait rw init=/sbin/init $HDMI_MODE cma=${CMA_MB}M fbcon=map:0 loglevel=4"
 mkdir -p "$MNT_WORK/extlinux" "$MNT_WORK/boot/extlinux"
-if [ "$TARGET" = "desktop" ]; then
-	cat << EOF_EXT_DESK > "$MNT_WORK/extlinux/extlinux.conf"
-MENU TITLE AlpineBox Desktop Boot Menu
+case "$TARGET" in
+    pcbox)
+        cat << EOF_EXT_PC > "$MNT_WORK/extlinux/extlinux.conf"
+MENU TITLE LinuxBox / PCBox Boot Menu
 PROMPT 1
 TIMEOUT 10
-DEFAULT AlpineBox_Desktop
+DEFAULT PCBox_Desktop
 
-LABEL AlpineBox_Desktop
-	MENU LABEL AlpineBox Desktop (E16 + Hub)
+LABEL PCBox_Desktop
+	MENU LABEL PCBox Desktop (E16 + Hub)
 	kernel /vmlinuz
 	fdt /$BOARD_DTB
 	initrd /initramfs
-	append $CMDLINE btv.mode=desktop
+	append $CMDLINE linuxbox.mode=pcbox
 
-LABEL AlpineBox_Recovery
-	MENU LABEL AlpineBox Recovery (Fallback DTB)
+LABEL LinuxBox_Recovery
+	MENU LABEL LinuxBox Recovery (Fallback DTB)
 	kernel /vmlinuz
 	fdt /$FALLBACK_DTB
 	initrd /initramfs
-	append $CMDLINE btv.mode=desktop
-EOF_EXT_DESK
-elif [ -f "$STAGE_DIR/extlinux.conf.sample" ]; then
-	sed "s|\${ROOT_UUID}|$ROOT_UUID|g" "$STAGE_DIR/extlinux.conf.sample" > "$MNT_WORK/extlinux/extlinux.conf"
-else
-	cat << EOF_EXT > "$MNT_WORK/extlinux/extlinux.conf"
-MENU TITLE AlpineBox / LinuxTV Boot Menu
+	append $CMDLINE linuxbox.mode=pcbox
+EOF_EXT_PC
+        ;;
+    tv)
+        cat << EOF_EXT_TV > "$MNT_WORK/extlinux/extlinux.conf"
+MENU TITLE LinuxBox / LinuxTV Boot Menu
 PROMPT 1
 TIMEOUT 10
-DEFAULT AlpineBox_Desktop
-
-LABEL AlpineBox_Desktop
-	MENU LABEL AlpineBox Desktop (E16 + Hub)
-	kernel /vmlinuz
-	fdt /$BOARD_DTB
-	initrd /initramfs
-	append $CMDLINE btv.mode=desktop
+DEFAULT LinuxTV_Kodi
 
 LABEL LinuxTV_Kodi
 	MENU LABEL LinuxTV (Kodi GBM + Mali-400)
 	kernel /vmlinuz
 	fdt /$BOARD_DTB
 	initrd /initramfs
-	append $CMDLINE btv.mode=linuxtv
+	append $CMDLINE linuxbox.mode=linuxtv
 
-LABEL AlpineBox_Recovery
-	MENU LABEL AlpineBox Recovery (Fallback DTB)
+LABEL LinuxBox_Recovery
+	MENU LABEL LinuxBox Recovery (Fallback DTB)
 	kernel /vmlinuz
 	fdt /$FALLBACK_DTB
 	initrd /initramfs
-	append $CMDLINE btv.mode=desktop
+	append $CMDLINE linuxbox.mode=linuxtv
+EOF_EXT_TV
+        ;;
+    core)
+        cat << EOF_EXT_CORE > "$MNT_WORK/extlinux/extlinux.conf"
+MENU TITLE LinuxBox Core Boot Menu
+PROMPT 1
+TIMEOUT 10
+DEFAULT LinuxBox_Core
+
+LABEL LinuxBox_Core
+	MENU LABEL LinuxBox Core (Headless OpenRC)
+	kernel /vmlinuz
+	fdt /$BOARD_DTB
+	initrd /initramfs
+	append $CMDLINE linuxbox.mode=headless
+
+LABEL LinuxBox_Recovery
+	MENU LABEL LinuxBox Recovery (Fallback DTB)
+	kernel /vmlinuz
+	fdt /$FALLBACK_DTB
+	initrd /initramfs
+	append $CMDLINE linuxbox.mode=headless
+EOF_EXT_CORE
+        ;;
+    *)
+        cat << EOF_EXT > "$MNT_WORK/extlinux/extlinux.conf"
+MENU TITLE LinuxBox / LinuxTV Boot Menu
+PROMPT 1
+TIMEOUT 10
+DEFAULT LinuxTV_Kodi
+
+LABEL LinuxTV_Kodi
+	MENU LABEL LinuxTV (Kodi GBM + Mali-400)
+	kernel /vmlinuz
+	fdt /$BOARD_DTB
+	initrd /initramfs
+	append $CMDLINE linuxbox.mode=linuxtv
+
+LABEL PCBox_Desktop
+	MENU LABEL PCBox Desktop (E16 + Hub)
+	kernel /vmlinuz
+	fdt /$BOARD_DTB
+	initrd /initramfs
+	append $CMDLINE linuxbox.mode=pcbox
+
+LABEL LinuxBox_Recovery
+	MENU LABEL LinuxBox Recovery (Fallback DTB)
+	kernel /vmlinuz
+	fdt /$FALLBACK_DTB
+	initrd /initramfs
+	append $CMDLINE linuxbox.mode=linuxtv
 EOF_EXT
-fi
+        ;;
+esac
 cp -f "$MNT_WORK/extlinux/extlinux.conf" "$MNT_WORK/boot/extlinux/extlinux.conf"
 
 cat << EOF_FSTAB > "$MNT_WORK/etc/fstab"
@@ -528,6 +746,11 @@ sync
 umount "$MNT_WORK"
 losetup -d "$LOOP_DEV"
 LOOP_DEV=""
+
+if [ "$PATCH_UBOOT_FDT" -eq 1 ] && command -v python3 >/dev/null 2>&1 && [ -f "$SCRIPT_DIR/patch-dtb.py" ]; then
+    echo "[build] Aplicando patch U-Boot FIT fdt-1 para silenciar LED NET no boot frio..."
+    python3 "$SCRIPT_DIR/patch-dtb.py" --uboot-fdt --image "$OUT_IMG" --plan "$PLAN_FILE"
+fi
 
 echo "[build] Imagem '$TARGET' pronta em: $OUT_IMG"
 if [ "$COMPRESS_IMG" -eq 1 ]; then
