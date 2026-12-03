@@ -59,13 +59,13 @@ Thank you for helping grow **LinuxBox** across more ARM TV Boxes, remotes, and w
 
 ## 4. Modifying SSOT Schemas or Assets
 
-- If you edit any public Rust struct in `crates/linuxbox-schema/src/`, re-export all 6 JSON Schemas and make sure CI detects zero drift:
+- If you edit any public Rust struct in `crates/linuxbox-schema/src/`, `crates/linuxbox-i18n/src/`, `catalog/defaults.toml`, or `i18n/*.toml`, re-export all 8 JSON Schemas and make sure CI detects zero drift:
   ```sh
   cargo run -p linuxbox-cli -- --config linuxbox.example.toml schema export --out schemas
   git diff --exit-code schemas/
   ```
-- Keep **pure LF (`\n`)** line endings across all repository files (`assets/`, `boards/`, `editions/`, `remotes/`, `profiles/`, `schemas/`, `builder/`, `crates/`, `docs/`, `tests/`, `.agents/`, `.github/`, `*.md`, `*.toml`).
-- Respect the **Zero Hardcode Rule** (`AGENTS.md`): pass board/profile/remote values via `/etc/linuxbox/runtime.env`, `/etc/linuxbox/ir-actions.json`, or Kodi `.po` strings (`#32001..#32096+`), and use clean unprefixed filenames (`led-ctl`, `ir-mouse-daemon`, `linuxtv-init`, `mode-switch`, etc.).
+- Keep **pure LF (`\n`)** line endings across all repository files (`assets/`, `boards/`, `catalog/`, `editions/`, `i18n/`, `remotes/`, `profiles/`, `schemas/`, `builder/`, `crates/`, `docs/`, `tests/`, `.agents/`, `.github/`, `*.md`, `*.toml`).
+- Respect the **Zero Hardcode Rule** (`AGENTS.md`): never embed board IDs, ports, magic delays, `/etc/linuxbox/` paths, or raw user prose; place technical constants in [`catalog/defaults.toml`](catalog/defaults.toml) -> `/etc/linuxbox/constants.json` and localized UI/CLI/Kodi strings across all locales in [`i18n/`](i18n/) -> [`crates/linuxbox-i18n`](crates/linuxbox-i18n) -> `/etc/linuxbox/i18n.json`. Use clean unprefixed filenames (`led-ctl`, `ir-mouse-daemon`, `linuxtv-init`, `mode-switch`, etc.).
 
 ---
 

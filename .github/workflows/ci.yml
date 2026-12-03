@@ -36,9 +36,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y pkg-config libudev-dev
 
       - name: Validate SSOT config, editions, boards, remotes, profiles and sources
-        run: cargo run -p linuxbox-cli -- --config linuxbox.example.toml validate
+        run: |
+          cargo run -p linuxbox-cli -- --lang en-US --config linuxbox.example.toml validate
+          cargo run -p linuxbox-cli -- --lang pt-BR --config linuxbox.example.toml validate
+          cargo run -p linuxbox-cli -- --lang es-ES --config linuxbox.example.toml validate
 
-      - name: Run Rust workspace tests
+      - name: Run Rust workspace tests (including i18n parity & SSOT anti-hardcode guards)
         run: cargo test --workspace
 
       - name: Run Clippy lints

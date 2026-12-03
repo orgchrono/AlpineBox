@@ -8,18 +8,20 @@ This repository is managed as a **Single Source of Truth (SSOT)**. Keep these ru
 
 ## 1. SSOT Source of Truth & Canonical Artifacts
 
-- **Workspace & Schemas (`crates/linuxbox-schema`, `crates/linuxbox-cli`, `schemas/`)**:
-  - Any public struct change in `crates/linuxbox-schema/src/{board,config,edition,profile,remote,sources,render,validate}.rs` **requires** regenerating all 6 JSON Schemas under `schemas/` (`board`, `config`, `edition`, `profile`, `remote`, `sources`) via:
+- **Workspace & Schemas (`crates/linuxbox-schema`, `crates/linuxbox-i18n`, `crates/linuxbox-cli`, `schemas/`)**:
+  - Any public struct change in `crates/linuxbox-schema/src/*.rs`, `crates/linuxbox-i18n/src/lib.rs`, [`catalog/defaults.toml`](catalog/defaults.toml), or `i18n/*.toml` **requires** regenerating all 8 JSON Schemas under `schemas/` (`board`, `config`, `defaults`, `edition`, `i18n`, `profile`, `remote`, `sources`) via:
     ```sh
     cargo run -p linuxbox-cli -- schema export --out schemas
     ```
-- **Declarative Catalogs**:
+- **Declarative Catalogs & Native i18n**:
+  - [`catalog/defaults.toml`](catalog/defaults.toml): canonical defaults, network ports, `/etc/linuxbox/` paths, IR/LED timings, and hardware bounds rendered to `/etc/linuxbox/constants.json`.
+  - `i18n/{en-US,pt-BR,es-ES}.toml`: compile-time verified localization dictionaries compiled natively into [`crates/linuxbox-i18n`](crates/linuxbox-i18n) and exported to `/etc/linuxbox/i18n.json` (plus Kodi `skin.linuxbox` `.po` catalogs). All locales must maintain identical keys and `{placeholder}` sets.
   - `boards/<board>.toml`: defines `[storage]`, `[boot]`, `[audio]`, `[display]`, `[performance]`, `[wifi]`, `[memory]`, `[buttons]`, `[ir]`, `[[protected_gpios]]`, `[[leds]]`, `[led_semantics]` (14 semantic roles), and `[[led_states]]`. Behavior presets live in [`boards/presets/led-behaviors.toml`](boards/presets/led-behaviors.toml).
   - `editions/<edition>.toml`: defines the 5 build/runtime editions — `fusion` (default, dual-mode starting in `linuxtv`), `tv`, `pcbox`, `core`, and `libreelec` — with `[boot]` / `default_mode` and 3-layer `rootfs_layers` (`minirootfs` -> `core-rootfs` -> `tv-rootfs` / `pc-rootfs`).
   - `remotes/<remote>.toml`: declares IR protocol, scancodes, and dual-mode semantic `[actions.linuxtv]` vs `[actions.pcbox]` mappings rendered to `/etc/linuxbox/ir-actions.json`.
   - `profiles/*.toml` & [`sources.toml`](sources.toml): declare OpenRC services, package bundles, and pinned upstream sources (`[armbian]`, `[rootfs]`, `[images.*]`, `[rkbin]`, `[kodi]`), verified by `validate_sources()` and rendered to `/etc/linuxbox/sources.json`.
   - `linuxbox.toml` (generated locally from [`linuxbox.example.toml`](linuxbox.example.toml) via `linuxbox init`, git-ignored alongside `.linuxbox/`).
-- **Zero Hardcode Rule**: never hardcode board IDs (`btv-e9-xt-mx5`, `RK3229`), ALSA sinks, capture ceilings, Kodi cache sizes, CPU/GPU governors, IR scancodes, or thermal thresholds in runtime scripts or `skin.linuxbox` XML when `/etc/linuxbox/runtime.env`, `/etc/linuxbox/ir-actions.json`, or Kodi `.po` strings apply.
+- **Zero Hardcode Rule**: never hardcode board IDs (`btv-e9-xt-mx5`, `RK3229`), ports (`8080`, `8085`), legacy `/tmp/linuxbox-kodi-action.json`, ALSA sinks, capture ceilings, Kodi cache sizes, CPU/GPU governors, IR scancodes, thermal thresholds, or unlocalized UI prose in Rust CLI code or target scripts. Consume `DEFAULTS`/`linuxbox_i18n` in Rust and `/etc/linuxbox/{constants,i18n,ir-actions}.json` + `/etc/linuxbox/runtime.env` in target scripts (enforced by `ssot_guard_tests` & `test_ssot_integrity.py`).
 - **Unprefixed Canonical Target Assets (`assets/`)**:
   - Active daemons and tools live cleanly without legacy prefixes (`led-ctl`, `ir-mouse-daemon`, `linuxtv-init`, `start-linuxtv`, `linuxtv-setup`, `mode-switch`, `web-hub`, `account-hub`, `autologin`). OpenRC services use canonical names (`box-performance`, `ir-remote`, `boot-ready`). Never reintroduce `btv-*` artifacts, `legacy/btv.sh`, bloat daemons (`modemmanager`, `gpsd`, `geoclue`, `upowerd`, `colord`, `cupsd`, `haveged`), or raw `/dev/mem` GPIO pokes.
 - **OpenRC Clockless RK322x Rule**: whenever OpenRC init scripts change on RTC-less RK322x boards, rebuild `/var/cache/rc/deptree` via `rc-update -u` ensuring `deptree` mtime (`2025-01-01 00:00:01`) exceeds init scripts (`2025-01-01 00:00:00`).
@@ -62,11 +64,11 @@ This repository is managed as a **Single Source of Truth (SSOT)**. Keep these ru
 
 ## 5. Line Endings, Windows Build Env & Verification Gates
 
-- **Pure LF (`\n`)**: every tracked text file under `.agents/`, `.github/`, `assets/`, `boards/`, `builder/`, `crates/`, `docs/`, `editions/`, `profiles/`, `remotes/`, `schemas/`, `tests/`, `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `sources.toml`, and `linuxbox.example.toml` **must** use `\n`.
+- **Pure LF (`\n`)**: every tracked text file under `.agents/`, `.github/`, `assets/`, `boards/`, `builder/`, `catalog/`, `crates/`, `docs/`, `editions/`, `i18n/`, `profiles/`, `remotes/`, `schemas/`, `tests/`, `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `sources.toml`, and `linuxbox.example.toml` **must** use `\n`.
 - **Windows Cargo**: keep `%USERPROFILE%\.cargo\bin` in `PATH` or invoke `cargo.exe` directly; set `PYTHONDONTWRITEBYTECODE=1` (`python -B`) for Python runs. Clear `LINUXBOX_ASKPASS_*` / `BTV_ASKPASS_*` environment variables before invoking `linuxbox` SSH subcommands.
 - **Mandatory Pre-Commit Checks**:
   1. `cargo run -p linuxbox-cli -- --config linuxbox.example.toml schema export --out schemas` (`git diff --exit-code schemas/`)
-  2. `cargo run -p linuxbox-cli -- --config linuxbox.example.toml validate`
+  2. `cargo run -p linuxbox-cli -- --lang <en-US|pt-BR|es-ES> --config linuxbox.example.toml validate`
   3. `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`
   4. `python -B -m unittest discover -s tests/python -v`
   5. `bash -n` on POSIX scripts under `builder/`, `assets/init.d/`, and `assets/usr-local-bin/`

@@ -1,0 +1,80 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
+fn non_test_code_lines(raw: &str) -> String {
+    let head = raw.split("#[cfg(test)]").next().unwrap_or(raw);
+    head.lines()
+        .filter(|ln| !ln.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn rust_sources_contain_no_banned_ssot_hardcodes() {
+    let root = repo_root();
+    let crates_dirs = [
+        root.join("crates/linuxbox-schema/src"),
+        root.join("crates/linuxbox-cli/src"),
+    ];
+
+    let banned_rust_literals = [
+        "btv-e9-xt-mx5",
+        "btv-e9-nec",
+        "default_value = \"fusion\"",
+        "default_value = \".linuxbox/stage\"",
+        "web_hub_port = 8080",
+    ];
+
+    for dir in crates_dirs {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            if path.file_name().and_then(|n| n.to_str()) == Some("defaults.rs") {
+                continue;
+            }
+            let raw = fs::read_to_string(&path).unwrap();
+            let scanned = non_test_code_lines(&raw);
+            for pat in banned_rust_literals {
+                assert!(
+                    !scanned.contains(pat),
+                    "Forbidden hardcoded pattern '{pat}' in {}",
+                    path.display()
+                );
+            }
+            assert!(
+                !raw.contains("/tmp/linuxbox-kodi-action.json"),
+                "Forbidden legacy root IPC file '/tmp/linuxbox-kodi-action.json' in {}",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn target_assets_contain_no_legacy_root_kodi_ipc_file() {
+    let root = repo_root();
+    let bin_dir = root.join("assets/usr-local-bin");
+    for entry in fs::read_dir(&bin_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if !path.is_file() {
+            continue;
+        }
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(
+            !raw.contains("/tmp/linuxbox-kodi-action.json"),
+            "Forbidden legacy IPC file '/tmp/linuxbox-kodi-action.json' in {}",
+            path.display()
+        );
+    }
+}
