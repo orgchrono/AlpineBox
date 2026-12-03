@@ -2,7 +2,11 @@
 
 > Idioma: [English](../../../README.md) · **Português (Brasil)** · [Español](../es/README.md)
 
-O **LinuxBox** transforma TV Boxes ARM / Rockchip RK322x (validado na **BTV E9 / R29 `XT-MX5_V01`** e modelado via SSOT para **A95X R1**, **MXQ 4K** e **RK3229 XMS6**) em um sistema modular gravado diretamente na memória **eMMC interna** (zero cartão microSD após o flash inicial).
+O **LinuxBox** (<https://github.com/orgchrono/LinuxBox>) transforma TV Boxes Rockchip RK3228A / RK3228B / RK3229 em um sistema modular gravado diretamente na memória **eMMC interna** (zero cartão microSD após o flash inicial):
+
+- **Validado em hardware:** **BTV E9**, **BTV E9+**, **R29 (`XT-MX5_V01`)**.
+- **Perfis SSOT incluídos:** **A95X R1 / Nexbox**, **MXQ 4K / MXQ Pro / V88 Mars (`R329Q`)**, **XMS6 / H96 Mini**.
+- **Família compatível via `linuxbox board probe`:** **MXQ Pro 4K (`R329Q_V2/V3`)**, **Scishion V88 / Piano / Pro**, **TX2 / TX2-R2**, **T95D / T95Z / T95K**, **Mini M8S (RK3229)**, **Beelink X2**, **MK809V**, **Q+ / Q-Box (RK3229)**, **Sunvell R69**, **XT-MX4N / R28** — veja [**Dispositivos Compatíveis (EN)**](../../COMPATIBLE-DEVICES.md).
 
 Com pipeline de **rootfs em 3 camadas** (`minirootfs` -> `core-rootfs` -> `tv-rootfs` / `pc-rootfs`), você escolhe a edição exata em [`editions/*.toml`](../../../editions/):
 

@@ -245,6 +245,7 @@ class TestBuilderPipeline(unittest.TestCase):
             REPO_ROOT / "tests" / "python" / "test_builder_pipeline.py",
             REPO_ROOT / "docs" / "UPSTREAM-REFERENCES.md",
             REPO_ROOT / "docs" / "ABOUT.md",
+            REPO_ROOT / "docs" / "COMPATIBLE-DEVICES.md",
             REPO_ROOT / "docs" / "ROADMAP.md",
             REPO_ROOT / "docs" / "architecture-ssot.md",
             REPO_ROOT / "docs" / "linuxtv-kodi-vpu.md",

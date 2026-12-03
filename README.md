@@ -2,7 +2,15 @@
 
 > Language: **English** · [Português (Brasil)](docs/i18n/pt-BR/README.md) · [Español](docs/i18n/es/README.md)
 
-**LinuxBox** is a reproducible, zero-hardcode **Single Source of Truth (SSOT)** operating system and cross-platform CLI orchestrator (`Windows`, `Linux`, `macOS`) for Rockchip RK322x / ARM TV Boxes (validated on **BTV E9 / R29 `XT-MX5_V01`** and templated for **A95X R1**, **MXQ 4K**, and **RK3229 XMS6**).
+**LinuxBox** (<https://github.com/orgchrono/LinuxBox>) is a reproducible, zero-hardcode **Single Source of Truth (SSOT)** operating system and cross-platform CLI orchestrator (`Windows`, `Linux`, `macOS`) for Rockchip RK322x / ARM TV Boxes.
+
+### Compatible Devices (`RK3228A / RK3228B / RK3229`)
+
+| Tier | Supported Devices | SSOT Profile / Onboarding |
+| :--- | :--- | :--- |
+| **Verified** | **BTV E9**, **BTV E9+**, **R29 (`XT-MX5_V01`)** | [`boards/btv-e9-xt-mx5.toml`](boards/btv-e9-xt-mx5.toml) |
+| **Included Profiles** | **A95X R1 / Nexbox**, **MXQ 4K / MXQ Pro / V88 Mars (`R329Q`)**, **XMS6 / H96 Mini** | [`a95x-r1.toml`](boards/a95x-r1.toml) · [`mxq-4k.toml`](boards/mxq-4k.toml) · [`rk3229-xms6.toml`](boards/rk3229-xms6.toml) |
+| **Community Bring-Up** | **MXQ Pro 4K (`R329Q_V2/V3`)**, **Scishion V88 / Piano / Pro**, **TX2 / TX2-R2**, **T95D / T95Z / T95K**, **Mini M8S (RK3229)**, **Beelink X2**, **MK809V**, **Q+ / Q-Box (RK3229)**, **Sunvell R69**, **XT-MX4N / R28** | [`docs/COMPATIBLE-DEVICES.md`](docs/COMPATIBLE-DEVICES.md) via `linuxbox board probe` |
 
 It boots directly from internal **eMMC** via USB Maskrom (`rkdeveloptool` — zero SD card required after initial flash) using a **3-layer rootfs pipeline** (`minirootfs` -> `core-rootfs` -> `tv-rootfs` / `pc-rootfs`) declared across **5 canonical SSOT editions**:
 

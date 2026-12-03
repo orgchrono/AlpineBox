@@ -1,5 +1,5 @@
 # ==============================================================================
-# AlpineBox — SSOT Behavior Presets Catalog (LEDs & IR Power Button)
+# LinuxBox — SSOT Behavior Presets Catalog (LEDs & IR Power Button)
 # Synchronized with crates/btv-schema/src/config.rs (`LedBehaviorPreset`, `IrPowerAction`)
 # ==============================================================================
 
