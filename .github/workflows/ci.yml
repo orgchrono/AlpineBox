@@ -55,12 +55,14 @@ jobs:
       - name: Run Python unit tests
         run: python3 -B -m unittest discover -s tests/python -v
 
-      - name: Syntax-check builder and POSIX shell scripts
+      - name: Syntax-check builder, POSIX shell scripts, and Python assets
         run: |
           bash -n builder/build-image.sh builder/check-image.sh assets/init.d/*
           for f in assets/usr-local-bin/*; do
             if head -n 1 "$f" | grep -qE '^#!/bin/(sh|bash)'; then
               bash -n "$f"
+            elif head -n 1 "$f" | grep -qE '^#!.*python3'; then
+              python3 -m py_compile "$f"
             fi
           done
           python3 -m py_compile builder/patch-dtb.py

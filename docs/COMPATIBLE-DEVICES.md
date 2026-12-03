@@ -20,9 +20,12 @@ Ready-to-deploy SSOT templates modeled from upstream DTS overlays (`rk322x-led-c
 
 | Model / Variant | SSOT Profile | SoC | Target DTBs / Notes |
 | :--- | :--- | :--- | :--- |
-| **A95X R1 / Nexbox** | [`boards/a95x-r1.toml`](../boards/a95x-r1.toml) | RK3229 | `led-conf4`, eMMC overlay |
-| **MXQ 4K / MXQ Pro / V88 Mars (`R329Q`)** | [`boards/mxq-4k.toml`](../boards/mxq-4k.toml) | RK3229 | `led-conf2`, classic `R329Q` RK3229 family |
-| **XMS6 / H96 Mini / Generic RK3229** | [`boards/rk3229-xms6.toml`](../boards/rk3229-xms6.toml) | RK3229 | `led-conf1`, fallback DTB donor |
+| **A95X R1 / Nexbox** | [`boards/a95x-r1.toml`](../boards/a95x-r1.toml) | RK3229 (`armv7`) | `led-conf4`, eMMC overlay |
+| **MXQ 4K / MXQ Pro / V88 Mars (`R329Q`)** | [`boards/mxq-4k.toml`](../boards/mxq-4k.toml) | RK3229 (`armv7`) | `led-conf2`, classic `R329Q` RK3229 family |
+| **XMS6 / H96 Mini / Generic RK3229** | [`boards/rk3229-xms6.toml`](../boards/rk3229-xms6.toml) | RK3229 (`armv7`) | `led-conf1`, fallback DTB donor |
+| **H96 Max / A95X R3 (RK3318 / RK3328)** | [`boards/rk3318-box.toml`](../boards/rk3318-box.toml) | RK3318 (`aarch64`) | ARM64 Rockchip (`modesetting`, `256M` CMA, `generic-android-tvbox`) |
+| **T95 / X96Q / Tanix TX6s (Allwinner H616/H618/H313)** | [`boards/h616-tvbox.toml`](../boards/h616-tvbox.toml) | H616 (`aarch64`) | ARM64 Allwinner Panfrost/Cedrus (`ttyS0`, `LBA 16`) |
+| **X96 Air / TX3 (Amlogic S905X3/S905X/S905W)** | [`boards/amlogic-s905x3.toml`](../boards/amlogic-s905x3.toml) | S905X3 (`aarch64`) | ARM64 Amlogic Meson (`ttyAML0`, `LBA 1`) |
 
 ---
 
@@ -45,15 +48,27 @@ Because LinuxBox boots on Armbian `rk322x-box` U-Boot + Linux `6.18.x` kernel/ov
 
 ---
 
-## Bring-Up Workflow for a New Device
+## Bring-Up Workflow, Intra-Box Detection & Developer Mode
 
-1. Capture real device-tree, storage, ALSA, input, and protected-GPIO metadata via SSH:
+LinuxBox includes an on-device **Developer Mode**, multi-ARM probe (`hw-probe`), and **Kodi Dynamic IR Mapper** (`DialogButtonMenu` / Engrenagem / Web Hub `/dev`) so new ARMv7 and ARM64 devices can be adapted without writing boilerplate by hand:
+
+1. **Intra-box auto-detection & board matching over SSH**:
    ```sh
+   cargo run -p linuxbox-cli -- --config linuxbox.toml board match --host <BOX_IP>
    cargo run -p linuxbox-cli -- --config linuxbox.toml board probe --host <BOX_IP> --out boards/<new-board>.toml
    ```
-2. Capture your physical remote's NEC scancodes and configure dual-mode `linuxtv` / `pcbox` bindings:
+   `hw-probe` classifies Rockchip (`RK322x`, `RK3318`/`RK3328`, `RK3399`, `RK356x`, `RK3588`), Allwinner (`H3`/`H5`/`H6`/`H616`/`H618`/`H313`), Amlogic (`S905*`/`S912`/`S922X`), and Broadcom BCM platforms cleanly, detecting MAC OUIs, SDIO Wi-Fi VID:PIDs, `/dev/lirc*`, GPU/VPU nodes, and `[[protected_gpios]]`.
+2. **Developer Mode (`linuxbox dev`, Kodi & Web Hub `:8080/dev`)**:
    ```sh
-   cargo run -p linuxbox-cli -- --config linuxbox.toml ir capture --host <BOX_IP> --out remotes/<new-remote>.toml
+   cargo run -p linuxbox-cli -- --config linuxbox.toml dev status --host <BOX_IP>
+   cargo run -p linuxbox-cli -- --config linuxbox.toml dev enable --host <BOX_IP> --kodi-osd
    ```
-3. Run safe electrical + camera LED discovery (`leds inspect` -> `leds electrical-probe` -> `leds calibrate --camera`).
-4. Validate and contribute your TOML files ([`CONTRIBUTING.md`](../CONTRIBUTING.md)).
+3. **Deterministic Dynamic IR Assignment inside Kodi or Web Hub `/dev`**:
+   - Open Quick Menu (**3 Listras** / **ShutdownMenu** / **Accounts -> IR Remote Mapping**) or `http://<BOX_IP>:8080/dev`.
+   - Select any semantic function (Power, PCBox/LinuxTV, TV, YouTube Livre, Disney+, Netflix, Accounts, Context Menu) and press **1 button** on any physical NEC/RC5/RC6 remote — `ir-mouse-daemon` enforces strict 1-to-1 binding (blocking protected D-Pad/OK/Back/Backspace navigation keys) and hot-reloads `/etc/linuxbox/ir-overrides.json` with zero restarts.
+   - Export the live merged remote definition cleanly back to SSOT:
+     ```sh
+     cargo run -p linuxbox-cli -- --config linuxbox.toml dev export-remote --host <BOX_IP> --remote-id <new-remote> --out remotes/<new-remote>.toml
+     ```
+4. Run safe electrical + camera LED discovery (`leds inspect` -> `leds electrical-probe` -> `leds calibrate --camera`).
+5. Validate and contribute your TOML files ([`CONTRIBUTING.md`](../CONTRIBUTING.md)).

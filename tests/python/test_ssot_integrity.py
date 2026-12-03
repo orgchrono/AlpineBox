@@ -40,7 +40,7 @@ class TestSsotIntegrity(unittest.TestCase):
 
         base = dicts["en-US"]
         kodi_keys = set(base["kodi"].keys())
-        self.assertEqual(kodi_keys, {f"s{i}" for i in range(32001, 32097)})
+        self.assertEqual(kodi_keys, {f"s{i}" for i in range(32001, 32099)})
 
         for loc, doc in dicts.items():
             for sec, base_map in base.items():
@@ -69,7 +69,7 @@ class TestSsotIntegrity(unittest.TestCase):
 
         expected = tuple(
             (idx, en_doc[f"s{idx}"], pt_doc[f"s{idx}"], es_doc[f"s{idx}"])
-            for idx in range(32001, 32097)
+            for idx in range(32001, 32099)
         )
         self.assertEqual(mod.LINUXBOX_SKIN_STRINGS, expected)
 

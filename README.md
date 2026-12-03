@@ -9,8 +9,8 @@
 | Tier | Supported Devices | SSOT Profile / Onboarding |
 | :--- | :--- | :--- |
 | **Verified** | **BTV E9**, **BTV E9+**, **R29 (`XT-MX5_V01`)** | [`boards/btv-e9-xt-mx5.toml`](boards/btv-e9-xt-mx5.toml) |
-| **Included Profiles** | **A95X R1 / Nexbox**, **MXQ 4K / MXQ Pro / V88 Mars (`R329Q`)**, **XMS6 / H96 Mini** | [`a95x-r1.toml`](boards/a95x-r1.toml) · [`mxq-4k.toml`](boards/mxq-4k.toml) · [`rk3229-xms6.toml`](boards/rk3229-xms6.toml) |
-| **Community Bring-Up** | **MXQ Pro 4K (`R329Q_V2/V3`)**, **Scishion V88 / Piano / Pro**, **TX2 / TX2-R2**, **T95D / T95Z / T95K**, **Mini M8S (RK3229)**, **Beelink X2**, **MK809V**, **Q+ / Q-Box (RK3229)**, **Sunvell R69**, **XT-MX4N / R28** | [`docs/COMPATIBLE-DEVICES.md`](docs/COMPATIBLE-DEVICES.md) via `linuxbox board probe` |
+| **Included Profiles** | **A95X R1 / Nexbox**, **MXQ 4K / MXQ Pro / V88 Mars (`R329Q`)**, **XMS6 / H96 Mini**, **RK3318 (`aarch64`)**, **Allwinner H616 (`aarch64`)**, **Amlogic S905X3 (`aarch64`)** | [`a95x-r1.toml`](boards/a95x-r1.toml) · [`mxq-4k.toml`](boards/mxq-4k.toml) · [`rk3229-xms6.toml`](boards/rk3229-xms6.toml) · [`rk3318-box.toml`](boards/rk3318-box.toml) · [`h616-tvbox.toml`](boards/h616-tvbox.toml) · [`amlogic-s905x3.toml`](boards/amlogic-s905x3.toml) |
+| **Community Bring-Up** | **MXQ Pro 4K (`R329Q_V2/V3`)**, **Scishion V88 / Piano / Pro**, **TX2 / TX2-R2**, **T95D / T95Z / T95K**, **Mini M8S (RK3229)**, **Beelink X2**, **MK809V**, **Q+ / Q-Box (RK3229)**, **Sunvell R69**, **XT-MX4N / R28**, Multi-ARM boxes | [`docs/COMPATIBLE-DEVICES.md`](docs/COMPATIBLE-DEVICES.md) via `linuxbox board match` / `board probe` |
 
 It boots directly from internal **eMMC** via USB Maskrom (`rkdeveloptool` — zero SD card required after initial flash) using a **3-layer rootfs pipeline** (`minirootfs` -> `core-rootfs` -> `tv-rootfs` / `pc-rootfs`) declared across **5 canonical SSOT editions**:
 
@@ -31,12 +31,12 @@ In **`LinuxBox Fusion`**, **LinuxTV (`Kodi 21 Omega GBM + V4L2-Request VPU + Mal
 | Guide | Focus |
 | :--- | :--- |
 | [**Project Blueprint & Architecture Deep Dive**](docs/ABOUT.md) | Why Armbian + Alpine `minirootfs` + BusyBox/OpenRC + LibreELEC VPU + Rust SSOT, ARM hardware interfaces, and 1 GiB RAM optimization |
-| [**SSOT Architecture & Multi-Board Ecosystem**](docs/architecture-ssot.md) | `boards/*.toml`, `editions/*.toml`, `remotes/*.toml`, `profiles/*.toml`, `sources.toml`, 6 JSON Schemas, runtime rendering |
-| [**LinuxTV, Kodi 21 VPU & EDID Display**](docs/linuxtv-kodi-vpu.md) | V4L2-Request + CPU fallback, Mali-400 `50 ms`, `40 MiB` cache, `1080p60` TV vs `720p60` OBS, `48 kHz` audio, `skin.linuxbox`, 3-track Accounts & QR |
+| [**SSOT Architecture & Multi-Board Ecosystem**](docs/architecture-ssot.md) | `boards/*.toml`, `editions/*.toml`, `remotes/*.toml`, `profiles/*.toml`, `catalog/defaults.toml`, `i18n/*.toml`, `sources.toml`, 8 JSON Schemas, runtime rendering |
+| [**LinuxTV, Kodi 21 VPU & EDID Display**](docs/linuxtv-kodi-vpu.md) | V4L2-Request + CPU fallback, Mali-400 `50 ms`, `40 MiB` cache, `1080p60` TV vs `720p60` OBS, `48 kHz` audio, `skin.linuxbox`, 3-track Accounts, Kodi Dynamic IR Mapper & QR |
 | [**Hardware Reference: BTV E9 (`XT-MX5_V01`)**](docs/hardware-btv-e9.md) | Protected GPIOs, Tri-State PWM LEDs (`led-ctl`), U-Boot `2026.04` FIT `fdt-1` cold-boot `NET` LED fix, optical calibration |
 | [**Direct eMMC Flashing & OTA Pipeline**](docs/flashing-and-pipeline.md) | `linuxbox build`, 3-layer rootfs cache, Maskrom `rkdeveloptool`, 4 MiB eMMC backup, transactional `linuxbox deploy`, CI/CD |
 | [**Upstream References Matrix**](docs/UPSTREAM-REFERENCES.md) | Armbian `rk322x-box`, Nura/Alpine, LibreELEC `ilmich`, Kodi repos, SHA-256 verification, licenses |
-| [**Contributing Guide**](CONTRIBUTING.md) & [**Roadmap**](docs/ROADMAP.md) | Adding boards (`linuxbox board probe`), mapping IR (`linuxbox ir capture`), agent skills, upcoming milestones |
+| [**Contributing**](CONTRIBUTING.md) · [**Changelog**](CHANGELOG.md) · [**Roadmap**](docs/ROADMAP.md) | Adding boards (`board match` / `board probe`), Developer Mode (`dev`), dynamic IR (`ir capture`), agent skills, releases & milestones |
 | **User Guides (i18n)** | [Português (Brasil)](docs/i18n/pt-BR/README.md) · [Español](docs/i18n/es/README.md) |
 
 ---
@@ -45,19 +45,23 @@ In **`LinuxBox Fusion`**, **LinuxTV (`Kodi 21 Omega GBM + V4L2-Request VPU + Mal
 
 ```text
 LinuxBox/
-├── Cargo.toml                  # Rust workspace (linuxbox-schema + linuxbox-cli)
+├── Cargo.toml                  # Rust workspace (linuxbox-i18n + linuxbox-schema + linuxbox-cli)
+├── CHANGELOG.md                # Release history (Keep a Changelog)
 ├── AGENTS.md                   # SSOT operational rules, pin guardrails, verification gates
 ├── CONTRIBUTING.md             # Board/remote onboarding, schema hygiene, PR checks
 ├── linuxbox.example.toml       # Annotated user configuration template (git-ignored linuxbox.toml via init)
 ├── sources.toml                # Pinned upstream URLs, [armbian], [rootfs], SHA-256 digests, Kodi/Widevine repos
-├── boards/                     # Hardware SSOT specs (btv-e9-xt-mx5, a95x-r1, mxq-4k, rk3229-xms6) + LED presets
+├── catalog/defaults.toml       # Technical SSOT constants rendered to /etc/linuxbox/constants.json
+├── i18n/                       # Compile-time verified en-US, pt-BR, es-ES dictionaries + Kodi .po strings
+├── boards/                     # Hardware SSOT specs (RK322x + RK3318/H616/S905X3 ARM64 starters) & LED presets
 ├── editions/                   # OS editions (fusion, tv, pcbox, core, libreelec)
 ├── remotes/                    # IR definitions with dual-mode [actions.linuxtv] & [actions.pcbox]
 ├── profiles/                   # OpenRC & package bundles (base-desktop, hub-sala, linuxtv, nas-cloud, etc.)
-├── schemas/                    # Auto-exported JSON Schemas (board, config, edition, profile, remote, sources)
-├── assets/                     # Unprefixed target daemons/scripts, udev VPU rules, init.d scripts, keymaps, themes
+├── schemas/                    # Auto-exported 8 JSON Schemas (board, config, defaults, edition, i18n, profile, remote, sources)
+├── assets/                     # Unprefixed daemons/tools (`hw-probe`, `led-ctl`, `ir-mouse-daemon`, `web-hub`, `elogind`, etc.)
 ├── builder/                    # 3-layer image builder (`build-image.sh`, `patch-dtb.py`, FFmpeg V4L2-Request, `check-image.sh`)
 ├── crates/
+│   ├── linuxbox-i18n/          # Native localized dictionary compiler + i18n.json / Kodi .po exporter
 │   ├── linuxbox-schema/        # Strongly typed TOML parser, validator, runtime renderer
 │   └── linuxbox-cli/           # Cross-platform CLI (`linuxbox`) + TUI (`ratatui`)
 ├── docs/                       # Blueprint (`ABOUT.md`), Roadmap (`ROADMAP.md`), English specs + i18n (`pt-BR`, `es`)
@@ -99,10 +103,14 @@ LinuxBox/
 
 ```sh
 linuxbox                                     # Opens interactive TUI dashboard
-linuxbox schema export --out schemas         # Regenerate all 6 JSON Schemas from Rust structs
+linuxbox schema export --out schemas         # Regenerate all 8 JSON Schemas from Rust structs
 linuxbox validate                            # Validate board + edition + profiles + remote + sources
 linuxbox board list                          # List supported SSOT boards and pin counts
+linuxbox board match --host <IP>             # Rank matching boards via intra-box hw-probe
 linuxbox board probe --host <IP> --out boards/new.toml
+linuxbox dev status --host <IP>              # Inspect on-device Developer Mode & SoC/arch probe
+linuxbox dev enable --host <IP> --kodi-osd   # Enable Developer Mode (+ optional Kodi Debug OSD)
+linuxbox dev export-remote --host <IP> --remote-id custom --out remotes/custom.toml
 linuxbox ir map                              # Show dual-mode LinuxTV vs PCBox remote table
 linuxbox ir capture --host <IP> --out remotes/custom.toml
 linuxbox ir test --host <IP>                 # Audit live ir-mouse-daemon, keymaps, /dev/input/event*
@@ -118,5 +126,7 @@ linuxbox uart --port COM3                    # Cross-platform serial console (CO
 
 On the device itself:
 - Switch modes at any time: `sudo mode-switch pcbox` / `sudo mode-switch linuxtv` (or `sudo mode-switch --default linuxtv`).
+- Map any IR button deterministically 1-to-1 inside **Kodi Quick Menu -> Mapear Controle IR** (blocking D-Pad/OK/Back/Backspace navigation keys, hot-reloaded from `/etc/linuxbox/ir-overrides.json`) or via Web Hub `http://<BOX_IP>:8080/dev` (including Live IR Monitor, sanitized logs, and TOML exports).
 - Capture raw IR remote scancodes locally: `sudo python3 /usr/local/bin/ir-mouse-daemon --capture`.
+- Run local intra-box Multi-ARM probe: `/usr/local/bin/hw-probe --json`.
 - Silence cold-boot bright green `NET` LED in U-Boot FIT `fdt-1`: `builder/patch-dtb.py --uboot-fdt` (see [**Hardware Guide**](docs/hardware-btv-e9.md)).

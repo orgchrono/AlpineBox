@@ -21,8 +21,9 @@ Thank you for helping grow **LinuxBox** across more ARM TV Boxes, remotes, and w
 ## 2. Adding Support for a New TV Box (`boards/<board>.toml`)
 
 1. Boot a base Linux/Armbian/LinuxBox system on the target board over Ethernet (`<BOX_IP>`).
-2. Capture a clean, non-destructive hardware scaffold directly via SSH:
+2. Match against existing profiles or capture a clean, non-destructive Multi-ARM hardware scaffold directly via SSH (`hw-probe`):
    ```sh
+   cargo run -p linuxbox-cli -- --config linuxbox.toml board match --host <BOX_IP>
    cargo run -p linuxbox-cli -- --config linuxbox.toml board probe --host <BOX_IP> --out boards/<new-board>.toml
    ```
 3. Review the generated TOML against `schemas/board.schema.json`:
@@ -44,9 +45,11 @@ Thank you for helping grow **LinuxBox** across more ARM TV Boxes, remotes, and w
 
 ## 3. Mapping a New IR Remote (`remotes/<remote>.toml`)
 
-1. Point your remote at the running Box and capture raw NEC scancodes:
+1. Point your remote at the running Box and capture raw NEC scancodes over SSH, or use the interactive **Kodi Dynamic 1-to-1 IR Mapper** (**Quick Menu -> IR Remote Mapping** / Web Hub `http://<BOX_IP>:8080/dev`) and export the merged result:
    ```sh
    cargo run -p linuxbox-cli -- --config linuxbox.toml ir capture --host <BOX_IP> --duration 30 --remote-id <remote-id> --out remotes/<remote-id>.toml
+   cargo run -p linuxbox-cli -- --config linuxbox.toml dev enable --host <BOX_IP> --kodi-osd
+   cargo run -p linuxbox-cli -- --config linuxbox.toml dev export-remote --host <BOX_IP> --remote-id <remote-id> --out remotes/<remote-id>.toml
    ```
 2. Populate semantic `[actions.linuxtv]` and `[actions.pcbox]` bindings (using [`remotes/btv-e9-nec.toml`](remotes/btv-e9-nec.toml) as reference so keys like **Mouse**, **TV**, **Video/Clapperboard**, **Home**, **Gear/Config**, and **Menu** work naturally in both modes).
 3. Link `remote = "<remote-id>"` and `keymap = "<remote-id>.toml"` in `boards/<board>.toml`, then verify:
@@ -88,7 +91,9 @@ Run every check below with zero warnings or CRLF drift before submitting a PR:
 ```sh
 cargo run -p linuxbox-cli -- --config linuxbox.example.toml schema export --out schemas
 git diff --exit-code schemas/
-cargo run -p linuxbox-cli -- --config linuxbox.example.toml validate
+cargo run -p linuxbox-cli -- --lang en-US --config linuxbox.example.toml validate
+cargo run -p linuxbox-cli -- --lang pt-BR --config linuxbox.example.toml validate
+cargo run -p linuxbox-cli -- --lang es-ES --config linuxbox.example.toml validate
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 python -B -m unittest discover -s tests/python -v

@@ -13,8 +13,8 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
-LINUXBOX_SKIN_REV = "11"
-LINUXBOX_ACCOUNTS_ADDON_REV = "4"
+LINUXBOX_SKIN_REV = "12"
+LINUXBOX_ACCOUNTS_ADDON_REV = "5"
 LINUXBOX_YTFREE_ADDON_REV = "2"
 RUNTIME_ENV_DEFAULT_PATH = Path(_SSOT_PATHS.get("runtime_env", "/etc/linuxbox/runtime.env")) if "_SSOT_PATHS" in globals() else Path("/etc/linuxbox/runtime.env")
 
@@ -146,7 +146,7 @@ def _load_ssot_constants() -> dict:
 
 
 def _load_ssot_skin_strings() -> tuple[tuple[int, str, str, str], ...]:
-    """Load skin.linuxbox 32001..32096 localized strings directly from SSOT i18n."""
+    """Load skin.linuxbox 32001..32098 localized strings directly from SSOT i18n."""
     import json
     en_map: dict[str, str] = {}
     pt_map: dict[str, str] = {}
@@ -315,6 +315,11 @@ REMOTE_KEYMAP_XML = """<keymap>
       <backspace>BackSpace</backspace>
     </keyboard>
   </VirtualKeyboard>
+  <NumericInput>
+    <keyboard>
+      <backspace>BackSpace</backspace>
+    </keyboard>
+  </NumericInput>
 </keymap>
 """
 
@@ -3164,6 +3169,16 @@ def _patch_dialog_button_menu_xml(xml_text: str) -> str:
         "\t\t\t\t\t\t<onclick>Dialog.Close(shutdownmenu)</onclick>\n"
         "\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,status)</onclick>\n"
         "\t\t\t\t\t</item>\n"
+        "\t\t\t\t\t<item>\n"
+        "\t\t\t\t\t\t<label>$LOCALIZE[32097]</label>\n"
+        "\t\t\t\t\t\t<onclick>Dialog.Close(shutdownmenu)</onclick>\n"
+        "\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,remote_mapper)</onclick>\n"
+        "\t\t\t\t\t</item>\n"
+        "\t\t\t\t\t<item>\n"
+        "\t\t\t\t\t\t<label>$LOCALIZE[32098]</label>\n"
+        "\t\t\t\t\t\t<onclick>Dialog.Close(shutdownmenu)</onclick>\n"
+        "\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,dev_mode)</onclick>\n"
+        "\t\t\t\t\t</item>\n"
         "\t\t\t\t\t<!-- linuxbox-menu-end -->"
     )
     return re.sub(
@@ -3601,8 +3616,12 @@ LINUXBOX_ACCOUNTS_MANAGER_PY = '''"""Kodi RunScript handler for streaming accoun
 
 import importlib.machinery
 import importlib.util
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
+import time
 
 import xbmc
 import xbmcgui
@@ -3806,6 +3825,263 @@ def run_add_account(hub, home_dir):
     dlg.notification("LinuxBox Contas", f"Conta salva: {label}", xbmcgui.NOTIFICATION_INFO, 3000)
 
 
+def _ssot_paths(hub):
+    return hub.SSOT_CONSTANTS.get("paths", {})
+
+
+def _root_cmd(cmd):
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        return ["sudo", "-n"] + list(cmd)
+    return list(cmd)
+
+
+def _run_root_text(cmd, timeout=8.0):
+    try:
+        res = subprocess.run(_root_cmd(cmd), capture_output=True, text=True, timeout=timeout)
+        return res.returncode, res.stdout, res.stderr
+    except Exception as exc:
+        return 1, "", str(exc)
+
+
+def _run_root_json(cmd, timeout=8.0):
+    rc, out, err = _run_root_text(cmd, timeout=timeout)
+    try:
+        for ln in reversed(out.splitlines()):
+            s = ln.strip()
+            if s.startswith("{"):
+                return rc, json.loads(s), err
+    except Exception:
+        pass
+    return rc, {"ok": False, "error": (err or out).strip()}, err
+
+
+def _cleanup_learning_lock(hub):
+    lock_p = Path(_ssot_paths(hub).get("ir_learning_lock_file", "/run/linuxbox-ir-learning.lock"))
+    try:
+        if lock_p.exists():
+            lock_p.unlink()
+    except OSError:
+        _run_root_text(["rm", "-f", str(lock_p)], timeout=2.0)
+
+
+def _capture_ir_with_progress(hub, func_label):
+    paths = _ssot_paths(hub)
+    ir_bin = str(paths.get("ir_daemon_bin", "/usr/local/bin/ir-mouse-daemon"))
+    timeout_sec = max(3.0, float(hub.SSOT_CONSTANTS.get("ir", {}).get("learn_timeout_sec", 10)))
+    title = hub.i18n_t("ir", "remote_mapper_title")
+    prog = xbmcgui.DialogProgress()
+    prog.create(title, hub.i18n_t("ir", "learn_prompt", func=func_label, sec=int(timeout_sec)))
+
+    proc = subprocess.Popen(
+        _root_cmd(["/usr/bin/python3", ir_bin, "--capture-one", str(timeout_sec)]),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    deadline = time.monotonic() + timeout_sec + 1.5
+    canceled = False
+    try:
+        while proc.poll() is None:
+            rem = max(0.0, deadline - time.monotonic())
+            pct = max(0, min(100, int((rem / max(timeout_sec, 1.0)) * 100)))
+            prog.update(pct, hub.i18n_t("ir", "learn_prompt", func=func_label, sec=max(1, int(rem))))
+            if prog.iscanceled() or time.monotonic() >= deadline:
+                canceled = prog.iscanceled()
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+                break
+            time.sleep(0.15)
+    finally:
+        prog.close()
+
+    if canceled:
+        try:
+            proc.wait(timeout=1.5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        _cleanup_learning_lock(hub)
+        return {"ok": False, "canceled": True}
+
+    out, err = proc.communicate(timeout=2.0)
+    for ln in reversed((out or "").splitlines()):
+        s = ln.strip()
+        if s.startswith("{"):
+            try:
+                return json.loads(s)
+            except Exception:
+                break
+    return {"ok": False, "timeout": True, "error": (err or "").strip()}
+
+
+def run_remote_mapper(hub, home_dir):
+    paths = _ssot_paths(hub)
+    ir_bin = str(paths.get("ir_daemon_bin", "/usr/local/bin/ir-mouse-daemon"))
+    hw_bin = str(paths.get("hw_probe_bin", "/usr/local/bin/hw-probe"))
+    backup_dir = str(paths.get("backup_dir", "/var/backups/linuxbox"))
+    title = hub.i18n_t("ir", "remote_mapper_title")
+    dlg = xbmcgui.Dialog()
+
+    while True:
+        _, state, err = _run_root_json(["/usr/bin/python3", ir_bin, "--list-bindings-json"], timeout=6.0)
+        bindings = state.get("bindings", []) if isinstance(state, dict) else []
+        if not bindings:
+            dlg.ok(title, f"IR daemon helper error: {state.get('error') or err}")
+            return
+
+        items = []
+        for row in bindings:
+            src = row.get("source", "unassigned")
+            sc = row.get("scancode", "")
+            kname = row.get("key_name", "")
+            if src == "custom" and sc:
+                tag = f"[{hub.i18n_t('ir', 'custom_tag')}: {sc}]"
+            elif src == "default" and sc:
+                tag = f"[{hub.i18n_t('ir', 'default_tag')}: {sc} ({kname})]" if kname else f"[{hub.i18n_t('ir', 'default_tag')}: {sc}]"
+            else:
+                tag = f"[{hub.i18n_t('ir', 'unassigned_tag')}]"
+            items.append(f"{row.get('label', row['action'])}  {tag}")
+
+        unbind_idx = len(items)
+        items.append(f"• {hub.i18n_t('ir', 'learn_unbind_label')}")
+        reset_idx = len(items)
+        items.append(f"• {hub.i18n_t('ir', 'learn_reset_label')}")
+        export_idx = len(items)
+        items.append(f"• {hub.i18n_t('ir', 'learn_export_label')}")
+
+        sel = dlg.select(title, items)
+        if sel < 0:
+            return
+
+        if sel == unbind_idx:
+            custom_rows = [r for r in bindings if r.get("source") == "custom"]
+            if not custom_rows:
+                dlg.notification(title, hub.i18n_t("ir", "unassigned_tag"), xbmcgui.NOTIFICATION_INFO, 2000)
+                continue
+            clabels = [f"{r['label']} [{r['scancode']}]" for r in custom_rows]
+            csel = dlg.select(hub.i18n_t("ir", "learn_unbind_label"), clabels)
+            if csel >= 0:
+                chosen = custom_rows[csel]
+                _run_root_json(
+                    ["/usr/bin/python3", ir_bin, "--unbind-override", chosen["scope"], chosen["action"]],
+                    timeout=5.0,
+                )
+            continue
+
+        if sel == reset_idx:
+            if dlg.yesno(title, hub.i18n_t("ir", "learn_reset_confirm")):
+                _run_root_json(["/usr/bin/python3", ir_bin, "--reset-overrides"], timeout=5.0)
+                dlg.notification(title, hub.i18n_t("ir", "learn_reset_done"), xbmcgui.NOTIFICATION_INFO, 2500)
+            continue
+
+        if sel == export_idx:
+            out_path = f"{backup_dir}/remote-custom.toml"
+            rc, res, e = _run_root_json(["/usr/bin/python3", hw_bin, "--export-remote", out_path], timeout=6.0)
+            if res.get("ok"):
+                dlg.notification(title, hub.i18n_t("ir", "learn_exported", path=out_path), xbmcgui.NOTIFICATION_INFO, 3500)
+            else:
+                dlg.ok(title, str(res.get("error") or e or rc))
+            continue
+
+        target_row = bindings[sel]
+        cap = _capture_ir_with_progress(hub, target_row["label"])
+        if cap.get("canceled"):
+            continue
+        if cap.get("blocked_nav"):
+            dlg.ok(title, hub.i18n_t("ir", "learn_blocked_nav", key=cap.get("key_name") or cap.get("scancode", "")))
+            continue
+        if not cap.get("ok") or not cap.get("scancode"):
+            dlg.notification(title, hub.i18n_t("ir", "learn_timeout"), xbmcgui.NOTIFICATION_WARNING, 3000)
+            continue
+
+        _, assign_res, _ = _run_root_json(
+            [
+                "/usr/bin/python3",
+                ir_bin,
+                "--assign-override",
+                target_row["scope"],
+                target_row["action"],
+                cap["scancode"],
+                "--keycode",
+                str(cap.get("keycode", 0)),
+                "--protocol",
+                str(cap.get("protocol", "nec")),
+            ],
+            timeout=5.0,
+        )
+        if assign_res.get("blocked_nav"):
+            dlg.ok(title, hub.i18n_t("ir", "learn_blocked_nav", key=assign_res.get("key_name") or cap["scancode"]))
+        elif assign_res.get("ok"):
+            dlg.notification(
+                title,
+                hub.i18n_t("ir", "learn_assigned", func=target_row["label"], scancode=assign_res["scancode"]),
+                xbmcgui.NOTIFICATION_INFO,
+                3000,
+            )
+
+
+def run_dev_mode(hub, home_dir):
+    paths = _ssot_paths(hub)
+    hw_bin = str(paths.get("hw_probe_bin", "/usr/local/bin/hw-probe"))
+    ev_file = Path(str(paths.get("ir_last_events_file", "/run/linuxbox-ir-last.json")))
+    backup_dir = str(paths.get("backup_dir", "/var/backups/linuxbox"))
+    title = hub.i18n_t("ir", "dev_mode_label")
+    dlg = xbmcgui.Dialog()
+
+    while True:
+        _, dev_state, _ = _run_root_json(["/usr/bin/python3", hw_bin, "--dev-status"], timeout=5.0)
+        enabled = bool(dev_state.get("enabled", False))
+        debug_osd = bool(dev_state.get("kodi_debug_osd", False))
+        hub_url = f"http://{hub.detect_lan_ip()}:{hub.WEB_HUB_PORT}/dev"
+
+        options = [
+            f"Developer Mode: {'ON -> Turn OFF' if enabled else 'OFF -> Turn ON'}",
+            f"Kodi Debug OSD Overlay: {'ON -> Turn OFF' if debug_osd else 'OFF -> Turn ON'}",
+            "Hardware Probe & SoC Summary (ARM/RK/Allwinner/Amlogic)",
+            "Live IR Scancode Log (/run/linuxbox-ir-last.json)",
+            hub.i18n_t("ir", "remote_mapper_label"),
+            f"Export board-probed.toml + remote-custom.toml ({backup_dir})",
+        ]
+        idx = dlg.select(f"{title} • {hub_url}", options)
+        if idx < 0:
+            return
+        if idx == 0:
+            flag = "--dev-disable" if enabled else "--dev-enable"
+            _run_root_json(["/usr/bin/python3", hw_bin, flag], timeout=5.0)
+        elif idx == 1:
+            patch = json.dumps({"enabled": True, "kodi_debug_osd": (not debug_osd)})
+            _run_root_json(["/usr/bin/python3", hw_bin, "--dev-set", patch], timeout=5.0)
+        elif idx == 2:
+            _, txt, err = _run_root_text(["/usr/bin/python3", hw_bin, "--summary"], timeout=8.0)
+            dlg.textviewer(title, txt or err or "No probe data")
+        elif idx == 3:
+            lines = []
+            if ev_file.is_file():
+                try:
+                    evs = json.loads(ev_file.read_text(encoding="utf-8", errors="ignore"))
+                    for e in reversed(evs[-20:]):
+                        lines.append(
+                            f"{e.get('scancode','')}  key={e.get('key','')}  mode={e.get('mode','')}  act={e.get('action','')}  -> {e.get('disposition','')}"
+                        )
+                except Exception as exc:
+                    lines.append(str(exc))
+            nl = chr(10)
+            dlg.textviewer("Live IR Events", nl.join(lines) or "No IR events recorded yet.")
+        elif idx == 4:
+            run_remote_mapper(hub, home_dir)
+        elif idx == 5:
+            b_out = f"{backup_dir}/board-probed.toml"
+            r_out = f"{backup_dir}/remote-custom.toml"
+            _run_root_json(["/usr/bin/python3", hw_bin, "--export-board", b_out], timeout=8.0)
+            _run_root_json(["/usr/bin/python3", hw_bin, "--export-remote", r_out], timeout=6.0)
+            nl = chr(10)
+            dlg.ok(title, f"Exported:{nl}{b_out}{nl}{r_out}{nl}{nl}Web Hub: {hub_url}")
+
+
 def run_status(hub, home_dir):
     services = hub.detect_streaming_services(home_dir)
     vault = hub.load_vault(home_dir)
@@ -3831,6 +4107,10 @@ def run_status(hub, home_dir):
 
     items.append("+ Salvar nova conta / Add saved account")
     actions.append(("add", ""))
+    items.append(hub.i18n_t("ir", "remote_mapper_label"))
+    actions.append(("remote_mapper", ""))
+    items.append(hub.i18n_t("ir", "dev_mode_label"))
+    actions.append(("dev_mode", ""))
 
     idx = xbmcgui.Dialog().select(header, items)
     if idx < 0:
@@ -3838,6 +4118,10 @@ def run_status(hub, home_dir):
     kind, target = actions[idx]
     if kind == "add":
         run_add_account(hub, home_dir)
+    elif kind == "remote_mapper":
+        run_remote_mapper(hub, home_dir)
+    elif kind == "dev_mode":
+        run_dev_mode(hub, home_dir)
     elif kind == "connect":
         run_connect(hub, home_dir, target)
 
@@ -3856,6 +4140,10 @@ def main():
         run_connect(hub, home_dir, args[1].strip().lower())
     elif cmd == "add_account":
         run_add_account(hub, home_dir)
+    elif cmd == "remote_mapper":
+        run_remote_mapper(hub, home_dir)
+    elif cmd == "dev_mode":
+        run_dev_mode(hub, home_dir)
     else:
         run_status(hub, home_dir)
 
@@ -3912,8 +4200,12 @@ LINUXBOX_YTFREE_DEFAULT_PY = '''"""Zero-API-key YouTube browse/search Kodi video
 
 import importlib.machinery
 import importlib.util
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
+import time
 import urllib.parse
 
 import xbmc
@@ -4839,6 +5131,7 @@ def _should_upgrade_existing(target: Path, userdata: Path, key: str, home_dir: P
             or "<FullscreenLiveTV>" not in txt
             or not has_fv_stop
             or "<VirtualKeyboard>" not in txt
+            or "<NumericInput>" not in txt
             or "<config>" not in txt
             or "<info>" not in txt
         )

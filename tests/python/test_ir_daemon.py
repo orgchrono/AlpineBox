@@ -175,13 +175,16 @@ class TestIrMouseDaemon(unittest.TestCase):
         by_sc = dict(entries)
         self.assertEqual(by_sc[0x40404D], mod.KEY_POWER)
         self.assertEqual(by_sc[0x404043], mod.KEY_MUTE)
-        self.assertEqual(by_sc[0x404015], mod.KEY_VOLUP)
+        self.assertEqual(by_sc[0x404015], mod.KEY_TV)
+        self.assertEqual(by_sc[0x404047], mod.BTN_MOUSE)
+        self.assertEqual(by_sc[0x404054], mod.KEY_CONFIG)
         self.assertEqual(by_sc[0x404018], mod.KEY_VOLUP)
         self.assertEqual(by_sc[0x40401C], mod.KEY_VOLDOWN)
         self.assertEqual(by_sc[0x404017], mod.KEY_VOLDOWN)
+        self.assertEqual(by_sc[0x40400C], mod.KEY_BACKSPACE)
         self.assertEqual(by_sc[0x140], mod.KEY_POWER)
-        self.assertEqual(len(mod._pack_keymap_entry(0x404015, mod.KEY_VOLUP, sc_len=8)), 40)
-        self.assertEqual(len(mod._pack_keymap_entry(0x404015, mod.KEY_VOLUP, sc_len=4)), 40)
+        self.assertEqual(len(mod._pack_keymap_entry(0x404018, mod.KEY_VOLUP, sc_len=8)), 40)
+        self.assertEqual(len(mod._pack_keymap_entry(0x404018, mod.KEY_VOLUP, sc_len=4)), 40)
 
         fake_fcntl = mock.MagicMock()
         ioctl_calls = []
@@ -290,6 +293,166 @@ class TestIrMouseDaemon(unittest.TestCase):
             saved = __import__("json").loads(ev_path.read_text(encoding="utf-8"))
             self.assertEqual(len(saved), 20)
             self.assertEqual(saved[-1]["key"], "KEY_CONFIG")
+
+    def test_parse_lirc_scancode_packets_and_toggle_flag(self):
+        import struct
+
+        mod = self._load_daemon_with_env({})
+        pkt_press = struct.pack(mod.LIRC_SCANCODE_FMT, 100, 0, 10, mod.KEY_POWER, 0x40404D)
+        pkt_toggle = struct.pack(mod.LIRC_SCANCODE_FMT, 200, mod.LIRC_SCANCODE_FLAG_TOGGLE, 10, 0, 0x404047)
+        pkt_repeat = struct.pack(mod.LIRC_SCANCODE_FMT, 300, mod.LIRC_SCANCODE_FLAG_REPEAT, 10, mod.KEY_TV, 0x404015)
+        parsed = mod.parse_lirc_scancode_packets(
+            pkt_press + pkt_toggle + pkt_repeat,
+            scancode_map={0x404047: mod.BTN_MOUSE},
+        )
+        self.assertEqual(
+            parsed,
+            [
+                (0x40404D, mod.KEY_POWER, 1),
+                (0x404047, mod.BTN_MOUSE, 1),
+                (0x404015, mod.KEY_TV, 2),
+            ],
+        )
+
+    def test_kodi_context_menu_dispatches_by_current_window(self):
+        mod = self._load_daemon_with_env({})
+        clock = {"t": 2000.0}
+        rpc_calls = []
+
+        def make_rpc(win_id):
+            def _rpc(method, params=None, timeout=1.5):
+                rpc_calls.append((method, params))
+                if method == "GUI.GetProperties":
+                    return {"id": 1, "jsonrpc": "2.0", "result": {"currentwindow": {"id": win_id}}}
+                return {"id": 1, "jsonrpc": "2.0", "result": "OK"}
+
+            return _rpc
+
+        with mock.patch.object(mod.time, "time", side_effect=lambda: clock["t"]):
+            with mock.patch.object(mod, "_kodi_jsonrpc", side_effect=make_rpc(10000)):
+                self.assertEqual(mod.dispatch_semantic_action("kodi:context_menu", True), "kodi:context_menu")
+            clock["t"] += 1.0
+            with mock.patch.object(mod, "_kodi_jsonrpc", side_effect=make_rpc(12005)):
+                self.assertEqual(mod.dispatch_semantic_action("kodi:context_menu", True), "kodi:context_menu")
+            clock["t"] += 1.0
+            with mock.patch.object(mod, "_kodi_jsonrpc", side_effect=make_rpc(10025)):
+                self.assertEqual(mod.dispatch_semantic_action("kodi:context_menu", True), "kodi:context_menu")
+
+        self.assertIn(("GUI.ActivateWindow", {"window": "shutdownmenu"}), rpc_calls)
+        self.assertIn(("Input.ExecuteAction", {"action": "osd"}), rpc_calls)
+        self.assertIn(("Input.ContextMenu", None), rpc_calls)
+
+    def test_dynamic_ir_overrides_deterministic_and_protected_nav_keys(self):
+        import struct
+        import tempfile
+
+        mod = self._load_daemon_with_env({})
+        keymap_path = REPO_ROOT / "assets" / "etc" / "rc_keymaps" / "btv_e9.toml"
+        with tempfile.TemporaryDirectory() as td:
+            ovr_path = str(Path(td) / "ir-overrides.json")
+            lock_path = str(Path(td) / "ir-learn.lock")
+
+            # Nav keys from keymap or kernel keycode are rejected
+            blocked = mod.assign_ir_override(0x40400B, "linuxtv", "kodi:disney", overrides_path=ovr_path, keymap_path=str(keymap_path))
+            self.assertFalse(blocked["ok"])
+            self.assertTrue(blocked["blocked_nav"])
+            self.assertEqual(blocked["key_name"], "KEY_UP")
+
+            # Unknown third-party remote scancode (keycode=0) binds deterministically 1-to-1
+            res1 = mod.assign_ir_override("0xabcdef", "linuxtv", "kodi:disney", keycode=0, overrides_path=ovr_path, keymap_path=str(keymap_path))
+            self.assertTrue(res1["ok"])
+            self.assertEqual(res1["scancode"], "0xabcdef")
+
+            # Re-assigning the same scancode to another function replaces previous action in same scope
+            res2 = mod.assign_ir_override("0xabcdef", "linuxtv", "kodi:netflix", keycode=0, overrides_path=ovr_path, keymap_path=str(keymap_path))
+            self.assertTrue(res2["ok"])
+            self.assertEqual(res2["replaced_action"], "kodi:disney")
+            loaded = mod.load_ir_overrides(ovr_path)
+            self.assertEqual(loaded["bindings"]["linuxtv"], {"0xabcdef": "kodi:netflix"})
+
+            # Assigning a new scancode to kodi:netflix replaces old scancode for kodi:netflix
+            res3 = mod.assign_ir_override("0x654321", "linuxtv", "kodi:netflix", keycode=0, overrides_path=ovr_path, keymap_path=str(keymap_path))
+            self.assertTrue(res3["ok"])
+            self.assertEqual(res3["replaced_scancode"], "0xabcdef")
+            loaded2 = mod.load_ir_overrides(ovr_path)
+            self.assertEqual(loaded2["bindings"]["linuxtv"], {"0x654321": "kodi:netflix"})
+
+            bindings = mod.list_ir_bindings_state(overrides_path=ovr_path, keymap_path=str(keymap_path))
+            self.assertEqual(len(bindings), len(mod.ASSIGNABLE_FUNCTIONS))
+            nf_row = next(r for r in bindings if r["action"] == "kodi:netflix")
+            self.assertEqual(nf_row["source"], "custom")
+            self.assertEqual(nf_row["scancode"], "0x654321")
+            yt_row = next(r for r in bindings if r["action"] == "kodi:ytfree")
+            self.assertEqual(yt_row["source"], "default")
+            self.assertIn("0x404016", yt_row["scancodes"])
+
+            mod.unbind_ir_override("linuxtv", "kodi:netflix", overrides_path=ovr_path)
+            self.assertEqual(mod.load_ir_overrides(ovr_path)["bindings"]["linuxtv"], {})
+
+            mod.assign_ir_override("0x654321", "global", "led:cycle_preset", overrides_path=ovr_path, keymap_path=str(keymap_path))
+            mod.reset_ir_overrides(overrides_path=ovr_path)
+            self.assertEqual(mod.load_ir_overrides(ovr_path)["bindings"]["global"], {})
+
+            # Capture 1 press via LIRC mock verifies learning lock lifecycle and ignores repeats
+            pkt_rep = struct.pack(mod.LIRC_SCANCODE_FMT, 100, mod.LIRC_SCANCODE_FLAG_REPEAT, 10, 0, 0x111111)
+            pkt_new = struct.pack(mod.LIRC_SCANCODE_FMT, 200, mod.LIRC_SCANCODE_FLAG_TOGGLE, 10, 0, 0x222222)
+            reads = [BlockingIOError(), pkt_rep + pkt_new]
+            lock_seen_active = []
+
+            def fake_select(rlist, w, x, t):
+                lock_seen_active.append(mod._is_learning_lock_active(lock_path))
+                return (rlist, [], [])
+
+            def fake_read(fd, n):
+                val = reads.pop(0)
+                if isinstance(val, Exception):
+                    raise val
+                return val
+
+            with mock.patch.object(mod, "open_lirc_devices", return_value={77: "/dev/lirc0"}), \
+                 mock.patch.object(mod.select, "select", side_effect=fake_select), \
+                 mock.patch.object(mod.os, "read", side_effect=fake_read), \
+                 mock.patch.object(mod.os, "close"):
+                cap = mod.capture_single_scancode(timeout_sec=2.0, lock_path=lock_path)
+            self.assertTrue(cap["ok"])
+            self.assertEqual(cap["scancode"], "0x222222")
+            self.assertTrue(any(lock_seen_active))
+            self.assertFalse(Path(lock_path).exists())
+
+    def test_dispatch_remote_mapper_and_dev_mode(self):
+        mod = self._load_daemon_with_env({})
+        queued = []
+        clock = {"t": 3000.0}
+        with mock.patch.object(mod.time, "time", side_effect=lambda: clock["t"]), \
+             mock.patch.object(mod, "_kodi_jsonrpc", return_value=None), \
+             mock.patch.object(mod, "_queue_kodi_builtins", side_effect=lambda b, label="": queued.append((b, label))):
+            self.assertEqual(mod.dispatch_semantic_action("kodi:remote_mapper", True), "kodi:remote_mapper")
+            clock["t"] += 1.0
+            self.assertEqual(mod.dispatch_semantic_action("kodi:dev_mode", True), "kodi:dev_mode")
+        self.assertEqual(queued[0][0], ["RunScript(service.linuxbox.accounts,remote_mapper)"])
+        self.assertEqual(queued[1][0], ["RunScript(service.linuxbox.accounts,dev_mode)"])
+
+    def test_list_ir_bindings_prefers_extended_scancodes(self):
+        import tempfile
+
+        mod = self._load_daemon_with_env({})
+        with tempfile.TemporaryDirectory() as td:
+            km_path = Path(td) / "alpha_sorted.toml"
+            ovr_path = str(Path(td) / "ir-overrides.json")
+            km_path.write_text(
+                '[[protocols]]\n'
+                'name = "test_nec"\n'
+                'protocol = "nec"\n'
+                '[protocols.scancodes]\n'
+                '0x00ff40 = "KEY_POWER"\n'
+                '0x140 = "KEY_POWER"\n'
+                '0x40404d = "KEY_POWER"\n',
+                encoding="utf-8",
+            )
+            bindings = mod.list_ir_bindings_state(overrides_path=ovr_path, keymap_path=str(km_path))
+            pwr = next(r for r in bindings if r["action"] == "power:standby_3tap_poweroff")
+            self.assertEqual(pwr["scancode"], "0x40404d")
+            self.assertEqual(pwr["scancodes"], ["0x40404d", "0x000140", "0x00ff40"])
 
 
 if __name__ == "__main__":

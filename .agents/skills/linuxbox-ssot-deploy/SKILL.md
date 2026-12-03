@@ -2,16 +2,17 @@
 name: linuxbox-ssot-deploy
 description: >-
   Standard workflow for editing LinuxBox SSOT definitions (boards, editions, remotes,
-  profiles, sources), regenerating all 6 JSON Schemas, running the full offline
-  verification suite, deploying transactional OTA updates to the RK3229 Box, and keeping
-  Git clean. Use whenever modifying SSOT TOMLs, linuxbox-schema, linuxbox-cli, or assets.
+  profiles, sources, catalog/defaults.toml, i18n/*.toml), regenerating all 8 JSON Schemas,
+  running the full offline verification suite, deploying transactional OTA updates to the
+  RK3229 Box, and keeping Git clean. Use whenever modifying SSOT TOMLs, linuxbox-i18n,
+  linuxbox-schema, linuxbox-cli, or assets.
 ---
 
 # Workflow SSOT -> Verificação Offline -> Deploy OTA (LinuxBox)
 
 ## Passo 1 — Editar SSOT & Regenerar Schemas
-1. Edite as definições declarativas em `boards/*.toml`, `editions/*.toml`, `remotes/*.toml`, `profiles/*.toml`, `sources.toml`, `crates/linuxbox-schema/` ou `assets/`.
-2. Se qualquer struct serializada em `crates/linuxbox-schema` mudar (`BoardSpec`, `UserConfig`, `EditionSpec`, `ProfileSpec`, `RemoteSpec`, `SourcesManifest`), compile e reexporte todos os 6 schemas:
+1. Edite as definições declarativas em `boards/*.toml`, `editions/*.toml`, `remotes/*.toml`, `profiles/*.toml`, `catalog/defaults.toml`, `i18n/*.toml`, `sources.toml`, `crates/linuxbox-i18n/`, `crates/linuxbox-schema/` ou `assets/`.
+2. Se qualquer struct serializada em `crates/linuxbox-schema` / `crates/linuxbox-i18n`, `catalog/defaults.toml` ou `i18n/*.toml` mudar, compile e reexporte todos os 8 schemas:
    ```sh
    cargo run -p linuxbox-cli -- --config linuxbox.example.toml schema export --out schemas
    git diff --exit-code schemas/
@@ -21,7 +22,9 @@ description: >-
 ## Passo 2 — Bateria Offline Obrigatória
 No Windows, mantenha `%USERPROFILE%\.cargo\bin` no `PATH`, use `python -B` (`PYTHONDONTWRITEBYTECODE=1`) e limpe `LINUXBOX_ASKPASS_*` / `BTV_ASKPASS_*` antes de comandos SSH. Execute na ordem:
 ```sh
-cargo run -p linuxbox-cli -- --config linuxbox.example.toml validate
+cargo run -p linuxbox-cli -- --lang en-US --config linuxbox.example.toml validate
+cargo run -p linuxbox-cli -- --lang pt-BR --config linuxbox.example.toml validate
+cargo run -p linuxbox-cli -- --lang es-ES --config linuxbox.example.toml validate
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 python -B -m unittest discover -s tests/python -v

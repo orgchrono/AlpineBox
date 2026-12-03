@@ -5,8 +5,8 @@
 O **LinuxBox** (<https://github.com/orgchrono/LinuxBox>) transforma TV Boxes Rockchip RK3228A / RK3228B / RK3229 em um sistema modular gravado diretamente na memória **eMMC interna** (zero cartão microSD após o flash inicial):
 
 - **Validado em hardware:** **BTV E9**, **BTV E9+**, **R29 (`XT-MX5_V01`)**.
-- **Perfis SSOT incluídos:** **A95X R1 / Nexbox**, **MXQ 4K / MXQ Pro / V88 Mars (`R329Q`)**, **XMS6 / H96 Mini**.
-- **Família compatível via `linuxbox board probe`:** **MXQ Pro 4K (`R329Q_V2/V3`)**, **Scishion V88 / Piano / Pro**, **TX2 / TX2-R2**, **T95D / T95Z / T95K**, **Mini M8S (RK3229)**, **Beelink X2**, **MK809V**, **Q+ / Q-Box (RK3229)**, **Sunvell R69**, **XT-MX4N / R28** — veja [**Dispositivos Compatíveis (EN)**](../../COMPATIBLE-DEVICES.md).
+- **Perfis SSOT incluídos:** **A95X R1 / Nexbox**, **MXQ 4K / MXQ Pro / V88 Mars (`R329Q`)**, **XMS6 / H96 Mini**, além dos starters ARM64 **`rk3318-box`**, **`h616-tvbox`** e **`amlogic-s905x3`**.
+- **Família compatível via `linuxbox board match` / `board probe`:** **MXQ Pro 4K (`R329Q_V2/V3`)**, **Scishion V88 / Piano / Pro**, **TX2 / TX2-R2**, **T95D / T95Z / T95K**, **Mini M8S (RK3229)**, **Beelink X2**, **MK809V**, **Q+ / Q-Box (RK3229)**, **Sunvell R69**, **XT-MX4N / R28** e placas Multi-ARM — veja [**Dispositivos Compatíveis (EN)**](../../COMPATIBLE-DEVICES.md).
 
 Com pipeline de **rootfs em 3 camadas** (`minirootfs` -> `core-rootfs` -> `tv-rootfs` / `pc-rootfs`), você escolhe a edição exata em [`editions/*.toml`](../../../editions/):
 
@@ -59,9 +59,11 @@ No Windows, `linuxbox flash` integra **WSL2 (`usbipd-win`) + `rkdeveloptool` (`d
 ## 4. LEDs Frontais, Controle IR Dual-Mode & Ferramentas `linuxbox`
 
 - **LEDs PWM (`led-ctl`, 100 Hz sleep + dimmer gamma 2.0):** `POWER` pisca verde no boot, fica verde no PCBox, **lima vivo** no LinuxTV, laranja em alerta térmico (`>= 88 °C`), vermelho fraco em standby e vermelho forte no shutdown; `NET` permanece apagado no boot (`U-Boot FIT --uboot-fdt`) e indica Ethernet (verde), Wi-Fi (lima), degradado (laranja) ou desconectado (vermelho).
-- **Botão Power IR:** 1 toque alterna **Standby ↔ Acordado**; 3 toques dentro de `2,5 s` executam `led-ctl --shutdown` + `/sbin/poweroff`.
+- **Botão Power IR:** 1 toque alterna **Standby ↔ Acordado**; 3 toques dentro de `3,0 s` (`3000 ms`) executam `led-ctl --shutdown` + `/sbin/poweroff`.
+- **Mapeador Dinâmico IR 1-para-1 no Kodi & Modo Desenvolvedor (`/dev`):** pelo menu rápido/energia do Kodi (**Mapear Controle IR** / **Modo Desenvolvedor**) ou em `http://<IP_DA_BOX>:8080/dev`, escolha qualquer função e aperte 1 botão do controle remoto (`ir-mouse-daemon` via `/dev/lirc0` grava em `/etc/linuxbox/ir-overrides.json` sem reiniciar e protege setas, OK, Voltar e Apagar), com Monitor IR ao vivo e logs sanitizados.
 - **Comandos úteis da CLI:**
-  - `linuxbox board probe --host <IP> --out boards/nova-placa.toml` — sonda nova placa com poda segura de GPIOs.
+  - `linuxbox board match --host <IP>` / `linuxbox board probe --host <IP> --out boards/nova-placa.toml` — sonda Multi-ARM (`hw-probe`) com ranqueamento automático e poda segura de GPIOs.
+  - `linuxbox dev status|enable|disable|export-remote --host <IP>` — gerencia Modo Desenvolvedor e exporta `remotes/*.toml`.
   - `linuxbox ir capture --host <IP> --out remotes/meu-controle.toml` — captura teclas NEC novas e gera dual-mode `linuxtv`/`pcbox`.
   - `linuxbox screen --mode kodi --host <IP> --out .linuxbox/tela.png` — captura screenshot live da Box (Kodi/DRM/X11/OBS).
 
@@ -69,7 +71,7 @@ No Windows, `linuxbox flash` integra **WSL2 (`usbipd-win`) + `rkdeveloptool` (`d
 
 ## 5. Documentação Técnica Completa
 
-- [`README.md`](../../../README.md) — Visão geral, edições e referência CLI `linuxbox`
+- [`README.md`](../../../README.md) · [`CHANGELOG.md`](../../../CHANGELOG.md) — Visão geral, releases e referência CLI `linuxbox`
 - [`docs/ABOUT.md`](../../ABOUT.md) — Blueprint arquitetural, comunicação ARM e otimização de RAM
 - [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) · [`docs/ROADMAP.md`](../../ROADMAP.md) — Como contribuir e próximos passos
 - [`docs/architecture-ssot.md`](../../architecture-ssot.md) · [`docs/linuxtv-kodi-vpu.md`](../../linuxtv-kodi-vpu.md) · [`docs/hardware-btv-e9.md`](../../hardware-btv-e9.md) · [`docs/flashing-and-pipeline.md`](../../flashing-and-pipeline.md)

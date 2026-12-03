@@ -106,6 +106,24 @@ else
     fail "/etc/linuxbox/ir-actions.json ausente"
 fi
 
+if [ -f "$MNT_CHK/etc/linuxbox/constants.json" ] && [ -f "$MNT_CHK/etc/linuxbox/i18n.json" ]; then
+    pass "SSOT constants.json e i18n.json presentes"
+else
+    fail "/etc/linuxbox/constants.json ou i18n.json ausente"
+fi
+
+if [ -x "$MNT_CHK/usr/local/bin/hw-probe" ]; then
+    pass "Multi-ARM /usr/local/bin/hw-probe executavel"
+else
+    fail "/usr/local/bin/hw-probe ausente ou sem permissao de execucao"
+fi
+
+if grep -q "^HandlePowerKey=ignore" "$MNT_CHK/etc/elogind/logind.conf.d/10-linuxbox-power.conf" 2>/dev/null; then
+    pass "elogind HandlePowerKey=ignore configurado"
+else
+    fail "10-linuxbox-power.conf sem HandlePowerKey=ignore"
+fi
+
 if [ "$DEFAULT_MODE" = "linuxtv" ]; then
     if [ -x "$MNT_CHK/usr/local/bin/mode-switch" ] && [ -x "$MNT_CHK/usr/local/bin/linuxtv-setup" ]; then
         pass "Scripts LinuxTV (mode-switch + linuxtv-setup) presentes e executaveis"

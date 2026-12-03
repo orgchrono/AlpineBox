@@ -633,7 +633,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "linuxbox-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -656,7 +656,7 @@ dependencies = [
 
 [[package]]
 name = "linuxbox-i18n"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "schemars",
  "serde",
@@ -666,7 +666,7 @@ dependencies = [
 
 [[package]]
 name = "linuxbox-schema"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "linuxbox-i18n",
  "schemars",

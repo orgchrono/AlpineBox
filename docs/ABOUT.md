@@ -22,9 +22,9 @@ Low-cost ARMv7 TV Boxes (such as **RK3229 / BTV E9 `XT-MX5_V01`** with `1024 MiB
 │    • Isolated FFmpeg 6.0.1 V4L2-Request + liblinuxbox-wvcompat.so shim     │
 │    • `skin.linuxbox` + `service.linuxbox.accounts` + `ytfree` (3-track UX) │
 ├────────────────────────────────────────────────────────────────────────────┤
-│ 4. SSOT CONTROL PLANE (Rust `linuxbox-schema` + `linuxbox-cli`)            │
-│    • Boards + Editions + Remotes + Profiles + Sources -> 6 JSON Schemas    │
-│    • Transactional SSH OTA (`deploy`), `screen`, `ir`, `board`, `leds`     │
+│ 4. SSOT CONTROL PLANE (Rust `linuxbox-i18n` + `linuxbox-schema` + `cli`)    │
+│    • Boards + Editions + Remotes + Profiles + Defaults + i18n -> 8 Schemas │
+│    • Transactional SSH OTA (`deploy`), `screen`, `ir`, `board`, `dev`, `leds`│
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -52,7 +52,7 @@ Instead, **LinuxBox Fusion** keeps a **single ext4 root filesystem** built from 
 | Subsystem | Kernel / Bus Interface | User-Space Controller & Safety Rules |
 | :--- | :--- | :--- |
 | **Front-Panel LEDs** | `/dev/gpiochip0..3` character ioctls + `/sys/kernel/debug/pinctrl/.../pinmux-pins` + `/sys/class/leds/working` | [`led-ctl`](../assets/usr-local-bin/led-ctl) unbinds kernel `gpio-leds`, enforces `protected_gpios` + `RK322X_CRITICAL_BUS_PINS` + `gpiochip2:0..6` ban, drives strict `high \| low \| hiz` (with `low -> high -> hiz` release rule against RK3229 DDR latches), and runs 100 Hz sleep-based PWM + gamma 2.0 dimmer. |
-| **IR Remote** | `/dev/input/event*` (`rockchip_ir_recv` NEC decoder) + `ir-keytable` + virtual `uinput` | [`ir-mouse-daemon`](../assets/usr-local-bin/ir-mouse-daemon) loads `/etc/linuxbox/ir-actions.json`, tracks `linuxtv` vs `pcbox` mode dynamically, executes semantic actions (`mode:pcbox`, `mode:linuxtv`, `kodi:*`, `pcbox:*`, `power:standby_3tap_poweroff`), and can synthesize pointer/click in PCBox. |
+| **IR Remote** | `/dev/lirc*` (`LIRC_MODE_SCANCODE`) + `/dev/input/event*` + `elogind` `HandlePowerKey=ignore` | [`ir-mouse-daemon`](../assets/usr-local-bin/ir-mouse-daemon) reads raw LIRC scancodes & keymaps, hot-reloads `/etc/linuxbox/ir-overrides.json` (1-to-1 dynamic Kodi/Web Hub mapper protecting nav keys), executes dual-mode semantic actions, and guards soft-standby vs 3-tap shutdown (`3000 ms`). |
 | **Display & GPU** | `/dev/dri/card0` (DRM/KMS + EDID parser) + `/sys/class/devfreq/20000000.gpu` (Lima) | [`linuxtv-init`](../assets/usr-local-bin/linuxtv-init) inspects connected monitor DTD pixel clocks (`pclk <= 75000 kHz` forces `720p60` for legacy capture cards; `> 75000 kHz` chooses `1080p60`), while `start-linuxtv` configures Mali-400 `simple_ondemand` with `50 ms` polling. |
 | **Hardware VPU** | `/dev/video0` (`rga`), `/dev/video1` (`rkvdec`), `/dev/video2` (enc), `/dev/video3` (`hantro`), `/dev/dma_heap/*` | [`assets/etc/udev/99-rk322x-vpu.rules`](../assets/etc/udev/99-rk322x-vpu.rules) grants `video`/`render` group permissions; Kodi 21 renders `DRMPRIME` zero-copy frames and falls back automatically to Cortex-A7 CPU decoding for unsupported streams or Widevine L3 software decrypt. |
 | **Audio HDMI** | ALSA `/dev/snd/*` (`CARD=HDMI`, I2S0 `100c0000.i2s0`) | LinuxTV stops `pulseaudio` and locks `48000 Hz`, `2.0` (`channels=1`), `config=1` (Fixed), `passthrough=false`, `streamsilence=1` so TVs and OBS HDMI capture cards receive continuous clock-locked PCM. |

@@ -16,11 +16,19 @@ This document tracks verified milestones in the LinuxBox migration and the activ
 
 ---
 
-## Upcoming Milestones (What's Next)
+## Completed Milestones (`v0.2.0` Release)
 
-### 1. Multi-Board Hardware Bring-Up
-- Convert template boards (`a95x-r1`, `mxq-4k`, `rk3229-xms6`) from reference specs into optically calibrated + thermal-verified boards using `linuxbox board probe` and `linuxbox leds calibrate --camera`.
-- Expand `sources.toml` + `boards/` abstractions toward additional affordable ARM TV Box SoCs (`RK3318`/`RK3328`, Allwinner `H616`/`H3`, Amlogic `S905X*`) without breaking RK3229 invariants.
+- **Zero-Hardcode SSOT & Native i18n (`crates/linuxbox-i18n` + `catalog/defaults.toml`)**: centralized runtime ports, `/etc/linuxbox/` paths, IR/LED bounds, and 3-locale dictionaries (`en-US`, `pt-BR`, `es-ES`) verified by compile-time keys/placeholders, 8 exported JSON Schemas (`schemas/*.schema.json`), and anti-hardcode CI guards (`ssot_guard_tests`, `test_ssot_integrity.py`).
+- **Multi-ARM Intra-Box Probing & Starter ARM64 Profiles**: implemented `/usr/local/bin/hw-probe` (`RK322x`/`RK33xx`/`RK35xx`, Allwinner `H3`/`H6`/`H616`/`H313`, Amlogic `S905*`, Broadcom), `linuxbox board match --host <IP>`, generalized `validate_gpio_pin` bounds, and starter manifests [`rk3318-box.toml`](../boards/rk3318-box.toml), [`h616-tvbox.toml`](../boards/h616-tvbox.toml), and [`amlogic-s905x3.toml`](../boards/amlogic-s905x3.toml).
+- **Developer Mode & Live Web Hub Diagnostics (`/dev`)**: added `linuxbox dev {status,enable,disable,export-remote}`, Kodi Quick Menu Developer Mode entry (`$LOCALIZE[32098]`), and Web Hub `/dev` with cached hardware telemetry, 2s Live IR Monitor, sanitized logs (`/api/dev/logs`), and `board.toml` / `remote.toml` downloads.
+- **Kodi-Embedded Dynamic 1-to-1 IR Mapper & `/dev/lirc0` Reliability**: direct `LIRC_MODE_SCANCODE` bypass, `elogind` `HandlePowerKey=ignore` drop-in, real BTV E9 NEC keymap fixes (`0x40404d` Power, `0x404047` Mouse, `0x404015` TV, `0x404054` Config, `0x40400c` BackSpace), window-aware `kodi:context_menu`, and hot-reloaded `/etc/linuxbox/ir-overrides.json` inside `DialogButtonMenu.xml` (`$LOCALIZE[32097]`).
+
+---
+
+## Upcoming Milestones (`v0.3.0+`)
+
+### 1. Multi-Arch Image Builder & Live ARM64 Hardware Bring-Up
+- Parameterize `sources.toml` and `builder/build-image.sh` (`rootfs.arch`, `qemu-aarch64-static`, SoC bootloader LBA offsets) to emit native `.img` artifacts for `rk3318-box`, `h616-tvbox`, and `amlogic-s905x3`, and optically calibrate `a95x-r1`, `mxq-4k`, and `rk3229-xms6`.
 
 ### 2. Automated OBS Visual Regression & Capture Card Matrix
 - Extend `linuxbox screen --mode obs` beyond HTTP snapshot download to native OBS Studio WebSocket v5 (`port 4455`) scene frame capture directly inside `linuxbox test --suite linuxtv`.

@@ -15,6 +15,8 @@ Limpe variáveis `*_ASKPASS_*` antes no PowerShell e execute:
 ```sh
 cargo run -p linuxbox-cli -- --config linuxbox.toml test --suite linuxtv --host <BOX_IP>
 cargo run -p linuxbox-cli -- --config linuxbox.toml ir test --host <BOX_IP>
+cargo run -p linuxbox-cli -- --config linuxbox.toml dev status --host <BOX_IP>
+cargo run -p linuxbox-cli -- --config linuxbox.toml board match --host <BOX_IP>
 ```
 Confirme `PASS` para:
 - `session_mode_linuxtv` (`kodi-gbm` ativo, sem `Xorg` rodando por baixo)
@@ -22,7 +24,7 @@ Confirme `PASS` para:
 - `gpu_mali400_gbm` (`GL_RENDERER = Mali400`, zero fallback por software)
 - `kodi_jsonrpc_alive` (`127.0.0.1:8085` respondendo `pong`)
 - `widevine_cdm_valid` + `streaming_addons_ready`
-- `ir_actions_loaded` (`/etc/linuxbox/ir-actions.json` com ações `linuxtv` e `pcbox`) + `extlinux_boot_menu` (`DEFAULT LinuxTV_Kodi`, `LABEL PCBox_Desktop`).
+- `ir_actions_loaded` (`/etc/linuxbox/ir-actions.json` com ações `linuxtv` e `pcbox`), `/dev/lirc0` aberto em `ir-mouse-daemon`, guarda `10-linuxbox-power.conf` ativo + `extlinux_boot_menu` (`DEFAULT LinuxTV_Kodi`, `LABEL PCBox_Desktop`), e Web Hub `/dev` / `/api/dev` / `/api/dev/logs` HTTP `200`.
 
 ## Passo 2 — Captura Visual de Tela (`linuxbox screen`)
 Capture a tela diretamente da Box ou via OBS Studio WebSocket/HTTP snapshot e inspecione a imagem gerada:

@@ -18,6 +18,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 
 try:
@@ -84,6 +85,10 @@ MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
 
 TOKEN_FILE = "/run/linuxbox-web-hub.token"
 LED_CTL_CMD = ["/usr/bin/python3", str(_PATHS.get("led_ctl_bin", "/usr/local/bin/led-ctl"))]
+HW_PROBE_BIN = str(_PATHS.get("hw_probe_bin", "/usr/local/bin/hw-probe"))
+IR_DAEMON_BIN = str(_PATHS.get("ir_daemon_bin", "/usr/local/bin/ir-mouse-daemon"))
+IR_LAST_EVENTS_FILE = str(_PATHS.get("ir_last_events_file", "/run/linuxbox-ir-last.json"))
+_LEARN_TIMEOUT_SEC = max(2, int(SSOT_CONST.get("ir", {}).get("learn_timeout_sec", 10)))
 
 DEFAULT_LED_STATUS = {
     "version": "0.9.5",
@@ -993,6 +998,247 @@ def apply_accounts_action(patch):
     return True, st
 
 
+def _resolve_runtime_script(configured_path, fallback_name):
+    if configured_path and os.path.isfile(configured_path):
+        return configured_path
+    sibling = os.path.join(os.path.dirname(os.path.abspath(__file__)), fallback_name)
+    if os.path.isfile(sibling):
+        return sibling
+    return configured_path
+
+
+def _python_exec():
+    return "/usr/bin/python3" if os.path.isfile("/usr/bin/python3") else sys.executable
+
+
+_HW_PROBE_MOD = None
+_IR_DAEMON_MOD = None
+_DEV_PROBE_CACHE = None
+
+
+def _get_hw_probe():
+    global _HW_PROBE_MOD
+    if _HW_PROBE_MOD is not None:
+        return _HW_PROBE_MOD
+    target = _resolve_runtime_script(HW_PROBE_BIN, "hw-probe")
+    if not os.path.isfile(target):
+        return None
+    loader = importlib.machinery.SourceFileLoader("linuxbox_webhub_hw_probe", target)
+    spec = importlib.util.spec_from_loader("linuxbox_webhub_hw_probe", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    _HW_PROBE_MOD = mod
+    return mod
+
+
+def _get_ir_daemon():
+    global _IR_DAEMON_MOD
+    if _IR_DAEMON_MOD is not None:
+        return _IR_DAEMON_MOD
+    target = _resolve_runtime_script(IR_DAEMON_BIN, "ir-mouse-daemon")
+    if not os.path.isfile(target):
+        return None
+    loader = importlib.machinery.SourceFileLoader("linuxbox_webhub_ir_daemon", target)
+    spec = importlib.util.spec_from_loader("linuxbox_webhub_ir_daemon", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    _IR_DAEMON_MOD = mod
+    return mod
+
+
+def _run_helper_json(script_path, fallback_name, args, timeout=8):
+    target = _resolve_runtime_script(script_path, fallback_name)
+    try:
+        res = subprocess.run(
+            [_python_exec(), target] + list(args),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        for ln in reversed((res.stdout or "").splitlines()):
+            s = ln.strip()
+            if s.startswith("{"):
+                return res.returncode, json.loads(s), res.stderr
+        return res.returncode, {"ok": False, "error": (res.stderr or res.stdout).strip()}, res.stderr
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return 1, {"ok": False, "error": str(exc)}, str(exc)
+
+
+def get_dev_status(refresh_probe=False):
+    global _DEV_PROBE_CACHE
+    hw_mod = _get_hw_probe()
+    ir_mod = _get_ir_daemon()
+
+    if hw_mod is not None:
+        dev_mode = hw_mod.load_dev_mode()
+        if refresh_probe or _DEV_PROBE_CACHE is None:
+            _DEV_PROBE_CACHE = hw_mod.collect_hardware_probe(include_led_inspect=refresh_probe)
+        probe = dict(_DEV_PROBE_CACHE)
+        probe["dev_mode"] = dev_mode
+    else:
+        dev_mode = {"enabled": False, "kodi_debug_osd": False, "auto_capture_ir": True}
+        probe = {"model": "unknown", "soc": "unknown", "arch": "armv7", "compatible": [], "ram_mb": 0, "blocks": []}
+
+    bindings = ir_mod.list_ir_bindings_state() if ir_mod is not None else []
+    last_events = []
+    if os.path.isfile(IR_LAST_EVENTS_FILE):
+        try:
+            with open(IR_LAST_EVENTS_FILE, "r", encoding="utf-8", errors="ignore") as ev_fh:
+                raw_ev = json.loads(ev_fh.read())
+            if isinstance(raw_ev, list):
+                last_events = raw_ev[-20:]
+        except (OSError, ValueError):
+            pass
+    return {
+        "dev_mode": dev_mode,
+        "probe": probe,
+        "ir_bindings": bindings,
+        "ir_last_events": last_events,
+    }
+
+
+def apply_dev_action(patch):
+    if not isinstance(patch, dict):
+        return False, "Payload invalido."
+    hw_mod = _get_hw_probe()
+    ir_mod = _get_ir_daemon()
+    act = str(patch.get("action", "")).strip().lower()
+    if not act and any(k in patch for k in ("enabled", "kodi_debug_osd", "auto_capture_ir")):
+        act = "set_dev"
+
+    if act == "set_dev":
+        if hw_mod is None:
+            return False, "Modulo hw-probe indisponivel."
+        sub = {}
+        for k in ("enabled", "kodi_debug_osd", "auto_capture_ir"):
+            if k in patch:
+                sub[k] = bool(patch[k])
+        hw_mod.save_dev_mode(sub, apply_kodi=True)
+        return True, get_dev_status()
+
+    if act == "capture_assign":
+        scope = str(patch.get("scope", "")).strip()
+        target_action = str(patch.get("target_action", "")).strip()
+        if not scope or not target_action:
+            return False, "Informe 'scope' e 'target_action'."
+        tsec = max(2, min(20, int(patch.get("timeout_sec", _LEARN_TIMEOUT_SEC) or _LEARN_TIMEOUT_SEC)))
+        rc_c, cap, err_c = _run_helper_json(IR_DAEMON_BIN, "ir-mouse-daemon", ["--capture-one", str(tsec)], timeout=tsec + 4)
+        if cap.get("blocked_nav"):
+            return False, f"Tecla de navegacao protegida: {cap.get('key_name') or cap.get('scancode', '')}"
+        if rc_c != 0 or not cap.get("ok") or not cap.get("scancode"):
+            return False, str(cap.get("error") or ("Tempo esgotado sem sinal IR." if cap.get("timeout") else err_c or "Falha na captura IR."))
+        if ir_mod is not None:
+            assign_res = ir_mod.assign_ir_override(
+                str(cap["scancode"]),
+                scope,
+                target_action,
+                keycode=int(cap.get("keycode", 0) or 0),
+                protocol=str(cap.get("protocol", "nec")),
+            )
+        else:
+            _, assign_res, _ = _run_helper_json(
+                IR_DAEMON_BIN,
+                "ir-mouse-daemon",
+                ["--assign-override", scope, target_action, str(cap["scancode"]), "--keycode", str(cap.get("keycode", 0))],
+                timeout=5,
+            )
+        if not assign_res.get("ok"):
+            return False, str(assign_res.get("error") or "Falha ao atribuir scancode.")
+        st = get_dev_status()
+        st["assigned"] = assign_res
+        return True, st
+
+    if act == "assign_manual":
+        scope = str(patch.get("scope", "")).strip()
+        target_action = str(patch.get("target_action", "")).strip()
+        scancode = str(patch.get("scancode", "")).strip()
+        if not scope or not target_action or not scancode:
+            return False, "Informe 'scope', 'target_action' e 'scancode'."
+        if ir_mod is None:
+            return False, "Modulo ir-mouse-daemon indisponivel."
+        assign_res = ir_mod.assign_ir_override(
+            scancode,
+            scope,
+            target_action,
+            keycode=int(patch.get("keycode", 0) or 0),
+        )
+        if not assign_res.get("ok"):
+            return False, str(assign_res.get("error") or "Falha ao atribuir scancode.")
+        st = get_dev_status()
+        st["assigned"] = assign_res
+        return True, st
+
+    if act == "unbind":
+        scope = str(patch.get("scope", "")).strip()
+        target_action = str(patch.get("target_action", "")).strip()
+        if ir_mod is None:
+            return False, "Modulo ir-mouse-daemon indisponivel."
+        ir_mod.unbind_ir_override(scope, target_action)
+        return True, get_dev_status()
+
+    if act == "reset_ir":
+        if ir_mod is None:
+            return False, "Modulo ir-mouse-daemon indisponivel."
+        ir_mod.reset_ir_overrides()
+        return True, get_dev_status()
+
+    return False, f"Acao de desenvolvedor desconhecida: {act}"
+
+
+_DEV_SECRET_KV_RE = re.compile(
+    r"""(?i)(?<![A-Za-z0-9_])(["']?(?:api_key|client_secret|access_token|refresh_token|password|token)["']?\s*[:=]\s*)(["']?)([^"'\s&,;}\]]+)\2"""
+)
+_DEV_BEARER_RE = re.compile(r"""(?i)(Authorization\s*:\s*Bearer\s+)([^\s"']+)""")
+
+
+def _sanitize_log_text(text: str) -> str:
+    cleaned = _DEV_BEARER_RE.sub(r"\1[REDACTED]", text)
+    cleaned = _DEV_SECRET_KV_RE.sub(r"\1\2[REDACTED]\2", cleaned)
+    return cleaned
+
+
+def get_dev_logs(source="kodi", max_lines=80, kodi_log_path=None, events_path=None):
+    src = (source or "kodi").strip().lower()
+    limit = max(10, min(250, int(max_lines or 80)))
+    if src == "kodi":
+        target = kodi_log_path or f"/home/{LINUXBOX_USER}/.kodi/temp/kodi.log"
+        if os.path.isfile(target):
+            try:
+                with open(target, "r", encoding="utf-8", errors="replace") as fh:
+                    lines = fh.read().splitlines()[-limit:]
+            except OSError as exc:
+                lines = [f"(Falha ao ler {target}: {exc})"]
+        else:
+            lines = [f"(Log do Kodi ainda nao disponivel em {target})"]
+    elif src == "dmesg":
+        rc, out, err = _run_cmd(["dmesg"], timeout=3)
+        if rc == 0 and out.strip():
+            lines = out.splitlines()[-limit:]
+        else:
+            lines = [f"(Falha ao ler dmesg: {(err or 'indisponivel').strip()})"]
+    elif src == "ir":
+        target = events_path or IR_LAST_EVENTS_FILE
+        lines = []
+        if target and os.path.isfile(target):
+            try:
+                with open(target, "r", encoding="utf-8", errors="ignore") as ev_fh:
+                    raw_ev = json.loads(ev_fh.read())
+                if isinstance(raw_ev, list):
+                    for ev in raw_ev[-limit:]:
+                        lines.append(
+                            f"{ev.get('scancode', '')}  {ev.get('key', '')}  "
+                            f"[{ev.get('mode', '')}]  action={ev.get('action', '') or '-'}  "
+                            f"result={ev.get('disposition', '')}"
+                        )
+            except (OSError, ValueError) as exc:
+                lines = [f"(Falha ao ler eventos IR: {exc})"]
+        if not lines:
+            lines = [f"(Nenhum evento IR registrado em {target})"]
+    else:
+        lines = [f"Fonte de log desconhecida '{src}'. Use kodi, dmesg ou ir."]
+    return _sanitize_log_text("\n".join(lines)) + "\n"
+
+
 def get_telemetry():
     mem_total, mem_avail, swap_total, swap_used = 1024, 512, 384, 0
     try:
@@ -1162,6 +1408,7 @@ form{{display:inline}}
     <a class="btn btn-sec" href="/accounts">Contas Streaming</a>
     <a class="btn btn-sec" href="/settings">Configuracoes</a>
     <a class="btn btn-sec" href="/leds">Configurar LEDs</a>
+    <a class="btn btn-sec" href="/dev">Dev Mode</a>
     <a class="btn btn-sec" href="/clock">Relogio Nixie</a>
     <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="theme_next"><button class="btn" type="submit">Trocar Tema E16</button></form>
     <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="mode_linuxtv"><button class="btn btn-sec" type="submit">Modo LinuxTV</button></form>
@@ -1316,6 +1563,7 @@ select,input[type=number]{background:#0d1117;color:var(--text);border:1px solid 
     <a class="btn btn-mut" href="/">Voltar ao Hub</a>
     <a class="btn btn-sec" href="/accounts">Contas Streaming</a>
     <a class="btn btn-sec" href="/settings">Configuracoes</a>
+    <a class="btn btn-sec" href="/dev">Dev Mode</a>
     <a class="btn btn-sec" href="/clock">Relogio Nixie</a>
   </div>
 </div>
@@ -1708,6 +1956,7 @@ form{display:inline}
     <a class="btn btn-mut" href="/">Voltar ao Hub</a>
     <a class="btn btn-sec" href="/accounts">Contas Streaming</a>
     <a class="btn btn-sec" href="/leds">Configurar LEDs</a>
+    <a class="btn btn-sec" href="/dev">Dev Mode</a>
     <a class="btn btn-sec" href="/clock">Relogio Nixie</a>
   </div>
 </div>
@@ -2033,6 +2282,7 @@ summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--accent)}
     <a class="btn btn-mut" href="/">Voltar ao Hub</a>
     <a class="btn btn-sec" href="/settings">Configuracoes</a>
     <a class="btn btn-sec" href="/leds">Configurar LEDs</a>
+    <a class="btn btn-sec" href="/dev">Dev Mode</a>
   </div>
 </div>
 
@@ -2598,6 +2848,249 @@ ALLOWED_PROFILES = {
 }
 
 
+HTML_DEV = """<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LinuxBox Developer Mode</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--accent:#38bdf8;--green:#22c55e;--amber:#f59e0b;--red:#ef4444;--text:#e6edf3;--muted:#8b949e}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);padding:20px;line-height:1.45;max-width:1160px;margin:0 auto}
+.header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #30363d;padding-bottom:14px;margin-bottom:18px;flex-wrap:wrap;gap:12px}
+.nav,.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.badges{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.badge{font-size:12px;padding:3px 9px;border-radius:999px;background:#21262d;border:1px solid #30363d;color:var(--muted)}
+.badge.ok{color:#bbf7d0;border-color:#22c55e}
+.badge.warn{color:#fde68a;border-color:#f59e0b}
+.btn{display:inline-block;background:#238636;color:#fff;text-decoration:none;padding:7px 12px;border-radius:8px;font-size:12px;font-weight:600;border:none;cursor:pointer}
+.btn-sec{background:#1f6feb}
+.btn-mut{background:#30363d}
+.btn-warn{background:#9a3412}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:16px}
+.card{background:var(--card);border:1px solid #30363d;border-radius:12px;padding:16px;margin-bottom:16px}
+.card h2{color:var(--accent);font-size:15px;margin-bottom:8px}
+.sub{font-size:13px;color:var(--muted);margin-bottom:10px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid #21262d;vertical-align:middle}
+th{color:var(--muted);font-size:12px;text-transform:uppercase}
+code{background:#21262d;padding:2px 6px;border-radius:5px;font-size:12px}
+pre.logbox{background:#0b0f14;border:1px solid #30363d;border-radius:8px;padding:10px;font-size:12px;line-height:1.4;max-height:280px;overflow:auto;white-space:pre-wrap;color:#cbd5e1}
+.toast{position:fixed;right:18px;bottom:18px;background:#1f6feb;color:#fff;padding:10px 14px;border-radius:10px;font-size:13px;font-weight:600;display:none;max-width:420px;box-shadow:0 8px 24px #0008}
+</style>
+</head>
+<body>
+<div class="header">
+  <div>
+    <h1>Modo Desenvolvedor, Sonda ARM &amp; Controle IR</h1>
+    <div class="badges">
+      <span class="badge" id="bDev">Dev: ...</span>
+      <span class="badge" id="bSoc">SoC: ...</span>
+      <span class="badge" id="bGuard">Power Guard: ...</span>
+      <span class="badge" id="bRam">RAM: ...</span>
+    </div>
+  </div>
+  <div class="nav">
+    <a class="btn btn-mut" href="/">Voltar ao Hub</a>
+    <a class="btn btn-sec" href="/accounts">Contas Streaming</a>
+    <a class="btn btn-sec" href="/settings">Configuracoes</a>
+    <a class="btn btn-sec" href="/leds">Configurar LEDs</a>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>Controle do Modo Desenvolvedor</h2>
+    <p class="sub">Ative diagnosticos intra-box, exporte manifests Multi-ARM para contribuicao SSOT e capture botoes IR.</p>
+    <div class="row" style="margin-bottom:10px">
+      <button type="button" class="btn" id="btnToggleDev" onclick="toggleDevMode()">Ativar Dev Mode</button>
+      <button type="button" class="btn btn-sec" id="btnToggleOsd" onclick="toggleKodiOsd()">Kodi Debug OSD: OFF</button>
+      <button type="button" class="btn btn-mut" onclick="refreshDev(true)">Atualizar Sonda</button>
+    </div>
+    <div class="row">
+      <a class="btn btn-sec" href="/api/dev/board.toml" download="board-probed.toml">Baixar board-probed.toml</a>
+      <a class="btn btn-sec" href="/api/dev/remote.toml" download="remote-custom.toml">Baixar remote-custom.toml</a>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Sonda Hardware Multi-ARM (Live)</h2>
+    <table>
+      <tbody id="probeBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="header" style="border:none;padding:0;margin-bottom:10px">
+    <div>
+      <h2>Mapeamento Dinamico do Controle Remoto (1-para-1 Deterministico)</h2>
+      <p class="sub" style="margin:0">Escolha uma funcao e clique em <strong>Capturar Botao</strong>; depois aponte o controle para a Box dentro de 10s. Setas, OK, Voltar e Apagar sao protegidas.</p>
+    </div>
+    <button type="button" class="btn btn-warn" onclick="resetIr()">Restaurar Padroes IR</button>
+  </div>
+  <table>
+    <thead><tr><th>Escopo</th><th>Funcao</th><th>Scancode Atual</th><th>Origem</th><th>Acoes</th></tr></thead>
+    <tbody id="irBody"></tbody>
+  </table>
+</div>
+
+<div class="card">
+  <div class="header" style="border:none;padding:0;margin-bottom:10px">
+    <h2 style="margin:0">Ultimos Eventos IR Capturados (/run/linuxbox-ir-last.json)</h2>
+    <button type="button" class="btn btn-sec" id="btnLiveIr" onclick="toggleLiveIr()">Monitor IR ao Vivo: OFF</button>
+  </div>
+  <table>
+    <thead><tr><th>Scancode</th><th>Tecla</th><th>Modo</th><th>Acao</th><th>Resultado</th></tr></thead>
+    <tbody id="evBody"></tbody>
+  </table>
+</div>
+
+<div class="card">
+  <div class="header" style="border:none;padding:0;margin-bottom:10px">
+    <div>
+      <h2>Logs de Diagnostico (Sanitizados)</h2>
+      <p class="sub" style="margin:0">Inspecao rapida de Kodi, kernel dmesg e eventos IR (chaves e senhas ocultadas).</p>
+    </div>
+    <div class="row">
+      <button type="button" class="btn btn-sec" onclick="loadDevLog('kodi')">Kodi Log</button>
+      <button type="button" class="btn btn-sec" onclick="loadDevLog('dmesg')">dmesg</button>
+      <button type="button" class="btn btn-mut" onclick="loadDevLog('ir')">Eventos IR</button>
+    </div>
+  </div>
+  <pre class="logbox" id="logOut">Clique em uma fonte acima para carregar os logs.</pre>
+</div>
+
+<div class="toast" id="toast"></div>
+<script>
+var CSRF = "__CSRF_TOKEN__";
+var STATE = __INITIAL_DEV_JSON__;
+
+function escH(s) {
+  return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+function showToast(msg, isErr) {
+  var el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.background = isErr ? "#b91c1c" : "#1f6feb";
+  el.style.display = "block";
+  clearTimeout(window._tTmr);
+  window._tTmr = setTimeout(function() { el.style.display = "none"; }, 4200);
+}
+async function postDev(payload) {
+  var res = await fetch("/api/dev", {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-CSRF-Token": CSRF},
+    body: JSON.stringify(payload)
+  });
+  var data = await res.json();
+  if (!res.ok || !data.ok) {
+    showToast(data.error || ("HTTP " + res.status), true);
+    return null;
+  }
+  STATE = data;
+  renderAll();
+  return data;
+}
+function toggleDevMode() {
+  var cur = !!(STATE.dev_mode && STATE.dev_mode.enabled);
+  postDev({action: "set_dev", enabled: !cur, kodi_debug_osd: cur ? false : !!(STATE.dev_mode && STATE.dev_mode.kodi_debug_osd)});
+}
+function toggleKodiOsd() {
+  var cur = !!(STATE.dev_mode && STATE.dev_mode.kodi_debug_osd);
+  postDev({action: "set_dev", enabled: true, kodi_debug_osd: !cur});
+}
+async function captureAssign(scope, action, label) {
+  showToast("Aponte o controle e pressione o botao para: " + label + " (10s)...", false);
+  var out = await postDev({action: "capture_assign", scope: scope, target_action: action});
+  if (out && out.assigned) {
+    showToast("Mapeado " + label + " -> " + out.assigned.scancode, false);
+  }
+}
+function unbindIr(scope, action) {
+  postDev({action: "unbind", scope: scope, target_action: action});
+}
+function resetIr() {
+  if (confirm("Restaurar todos os botoes IR para o padrao da placa?")) {
+    postDev({action: "reset_ir"});
+  }
+}
+async function refreshDev(forceProbe) {
+  var r = await fetch("/api/dev" + (forceProbe ? "?refresh=1" : ""));
+  if (r.ok) { STATE = await r.json(); renderAll(); }
+}
+window._liveIrTmr = null;
+function toggleLiveIr() {
+  var b = document.getElementById("btnLiveIr");
+  if (window._liveIrTmr) {
+    clearInterval(window._liveIrTmr);
+    window._liveIrTmr = null;
+    if (b) { b.textContent = "Monitor IR ao Vivo: OFF"; b.className = "btn btn-sec"; }
+  } else {
+    refreshDev(false);
+    window._liveIrTmr = setInterval(function() { refreshDev(false); }, 2000);
+    if (b) { b.textContent = "Monitor IR ao Vivo: ON (2s)"; b.className = "btn"; }
+  }
+}
+async function loadDevLog(src) {
+  var pre = document.getElementById("logOut");
+  if (pre) pre.textContent = "Carregando " + src + "...";
+  try {
+    var r = await fetch("/api/dev/logs?source=" + encodeURIComponent(src));
+    var txt = await r.text();
+    if (pre) pre.textContent = txt || "(vazio)";
+  } catch (e) {
+    if (pre) pre.textContent = "Falha ao carregar log: " + e;
+  }
+}
+function renderAll() {
+  var dm = STATE.dev_mode || {};
+  var p = STATE.probe || {};
+  var bDev = document.getElementById("bDev");
+  bDev.textContent = dm.enabled ? "Dev Mode: ATIVO" : "Dev Mode: DESATIVADO";
+  bDev.className = "badge " + (dm.enabled ? "ok" : "");
+  document.getElementById("bSoc").textContent = "SoC: " + (p.soc || "?") + " (" + (p.arch || "?") + ")";
+  var bG = document.getElementById("bGuard");
+  bG.textContent = "Power Guard: " + (p.elogind_power_guard ? "OK" : "AUSENTE");
+  bG.className = "badge " + (p.elogind_power_guard ? "ok" : "warn");
+  document.getElementById("bRam").textContent = "RAM: " + (p.ram_mb || 0) + " MiB";
+
+  document.getElementById("btnToggleDev").textContent = dm.enabled ? "Desativar Dev Mode" : "Ativar Dev Mode";
+  document.getElementById("btnToggleOsd").textContent = "Kodi Debug OSD: " + (dm.kodi_debug_osd ? "ON" : "OFF");
+
+  var rows = [
+    ["Modelo", p.model || "unknown"],
+    ["SoC / Familia", (p.soc || "?") + " / " + (p.soc_family || "?") + " (" + (p.arch || "?") + ")"],
+    ["GPU / VPU", (p.gpu_driver || "?") + " | " + (p.vpu_driver || "?")],
+    ["Armazenamento", (p.storage_kind || "?") + " | " + ((p.blocks || []).join(", ") || "-")],
+    ["Rede / Wi-Fi", ((p.net_ifaces || []).join(", ") || "-") + " | Wi-Fi: " + ((p.wifi_hints || []).join(", ") || "-")],
+    ["ALSA Audio", (p.alsa_cards || []).join(" | ") || "-"],
+    ["IR / LIRC", ((p.rc_devices || []).map(function(x){ return x.rc + "(" + (x.driver || x.name) + ")"; }).join(", ") || "-")]
+  ];
+  document.getElementById("probeBody").innerHTML = rows.map(function(r){
+    return "<tr><th style='width:140px'>" + escH(r[0]) + "</th><td>" + escH(r[1]) + "</td></tr>";
+  }).join("");
+
+  document.getElementById("irBody").innerHTML = (STATE.ir_bindings || []).map(function(b){
+    var scTxt = b.scancode ? ("<code>" + escH(b.scancode) + "</code>" + (b.key_name ? " <small>(" + escH(b.key_name) + ")</small>" : "")) : "-";
+    var actBtns = "<button type='button' class='btn btn-sec' onclick='captureAssign(" + JSON.stringify(b.scope) + "," + JSON.stringify(b.action) + "," + JSON.stringify(b.label) + ")'>Capturar Botao</button>";
+    if (b.source === "custom") {
+      actBtns += " <button type='button' class='btn btn-mut' onclick='unbindIr(" + JSON.stringify(b.scope) + "," + JSON.stringify(b.action) + ")'>Limpar</button>";
+    }
+    return "<tr><td><code>" + escH(b.scope) + "</code></td><td>" + escH(b.label) + "</td><td>" + scTxt + "</td><td>" + escH(b.source) + "</td><td>" + actBtns + "</td></tr>";
+  }).join("");
+
+  var evs = (STATE.ir_last_events || []).slice().reverse();
+  document.getElementById("evBody").innerHTML = evs.length ? evs.map(function(e){
+    return "<tr><td><code>" + escH(e.scancode) + "</code></td><td>" + escH(e.key) + "</td><td>" + escH(e.mode) + "</td><td>" + escH(e.action || "-") + "</td><td>" + escH(e.disposition) + "</td></tr>";
+  }).join("") : "<tr><td colspan='5' style='color:var(--muted)'>Nenhum evento registrado ainda.</td></tr>";
+}
+renderAll();
+</script>
+</body>
+</html>"""
+
+
 class ReusableServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
 
@@ -2644,8 +3137,10 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         path = urllib.parse.urlparse(self.path).path
-        if path in ("/api/leds", "/api/settings", "/api/accounts"):
+        if path in ("/api/leds", "/api/settings", "/api/accounts", "/api/dev"):
             ctype = "application/json; charset=utf-8"
+        elif path in ("/api/dev/board.toml", "/api/dev/remote.toml", "/api/dev/logs"):
+            ctype = "text/plain; charset=utf-8"
         elif path == "/api/qr.png":
             ctype = "image/png"
         else:
@@ -2715,6 +3210,47 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
             )
             self._send_bytes(200, "text/html; charset=utf-8", page.encode("utf-8"), {"Cache-Control": "no-store"})
             return
+        if parsed.path == "/api/dev":
+            qs = urllib.parse.parse_qs(parsed.query)
+            refresh = qs.get("refresh", ["0"])[0] in ("1", "true", "yes")
+            payload = json.dumps(get_dev_status(refresh_probe=refresh), ensure_ascii=False).encode("utf-8")
+            self._send_bytes(200, "application/json; charset=utf-8", payload, {"Cache-Control": "no-store"})
+            return
+        if parsed.path == "/api/dev/board.toml":
+            hw_mod = _get_hw_probe()
+            st = get_dev_status(refresh_probe=False)
+            txt = hw_mod.render_board_scaffold_toml(st["probe"]) if hw_mod is not None else ""
+            self._send_bytes(
+                200,
+                "text/plain; charset=utf-8",
+                txt.encode("utf-8"),
+                {"Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="board-probed.toml"'},
+            )
+            return
+        if parsed.path == "/api/dev/remote.toml":
+            hw_mod = _get_hw_probe()
+            txt = hw_mod.export_merged_remote_toml() if hw_mod is not None else ""
+            self._send_bytes(
+                200,
+                "text/plain; charset=utf-8",
+                txt.encode("utf-8"),
+                {"Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="remote-custom.toml"'},
+            )
+            return
+        if parsed.path == "/api/dev/logs":
+            qs = urllib.parse.parse_qs(parsed.query)
+            src = qs.get("source", ["kodi"])[0]
+            txt = get_dev_logs(source=src)
+            self._send_bytes(200, "text/plain; charset=utf-8", txt.encode("utf-8"), {"Cache-Control": "no-store"})
+            return
+        if parsed.path == "/dev":
+            st_json = json.dumps(get_dev_status(), ensure_ascii=False).replace("</", "<\\/")
+            page = (
+                HTML_DEV.replace("__CSRF_TOKEN__", html.escape(CSRF_TOKEN))
+                .replace("__INITIAL_DEV_JSON__", st_json)
+            )
+            self._send_bytes(200, "text/html; charset=utf-8", page.encode("utf-8"), {"Cache-Control": "no-store"})
+            return
         t = get_telemetry()
         t["token"] = CSRF_TOKEN
         t["extra_links"] = render_extra_links()
@@ -2732,6 +3268,9 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
             return
         if path == "/api/accounts":
             self._handle_json_api(apply_accounts_action)
+            return
+        if path == "/api/dev":
+            self._handle_json_api(apply_dev_action)
             return
 
         if path == "/settings/apply":

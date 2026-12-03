@@ -5,8 +5,8 @@
 **LinuxBox** (<https://github.com/orgchrono/LinuxBox>) convierte TV Boxes Rockchip RK3228A / RK3228B / RK3229 en un sistema modular **grabado directamente en la eMMC interna** (cero tarjeta SD tras la instalación):
 
 - **Verificado en hardware:** **BTV E9**, **BTV E9+**, **R29 (`XT-MX5_V01`)**.
-- **Perfiles SSOT incluidos:** **A95X R1 / Nexbox**, **MXQ 4K / MXQ Pro / V88 Mars (`R329Q`)**, **XMS6 / H96 Mini**.
-- **Familia compatible mediante `linuxbox board probe`:** **MXQ Pro 4K (`R329Q_V2/V3`)**, **Scishion V88 / Piano / Pro**, **TX2 / TX2-R2**, **T95D / T95Z / T95K**, **Mini M8S (RK3229)**, **Beelink X2**, **MK809V**, **Q+ / Q-Box (RK3229)**, **Sunvell R69**, **XT-MX4N / R28** — ver [**Dispositivos Compatibles (EN)**](../../COMPATIBLE-DEVICES.md).
+- **Perfiles SSOT incluidos:** **A95X R1 / Nexbox**, **MXQ 4K / MXQ Pro / V88 Mars (`R329Q`)**, **XMS6 / H96 Mini**, junto a los perfiles ARM64 **`rk3318-box`**, **`h616-tvbox`** y **`amlogic-s905x3`**.
+- **Familia compatible mediante `linuxbox board match` / `board probe`:** **MXQ Pro 4K (`R329Q_V2/V3`)**, **Scishion V88 / Piano / Pro**, **TX2 / TX2-R2**, **T95D / T95Z / T95K**, **Mini M8S (RK3229)**, **Beelink X2**, **MK809V**, **Q+ / Q-Box (RK3229)**, **Sunvell R69**, **XT-MX4N / R28** y dispositivos Multi-ARM — ver [**Dispositivos Compatibles (EN)**](../../COMPATIBLE-DEVICES.md).
 
 Con compilación de **rootfs en 3 capas** (`minirootfs` -> `core-rootfs` -> `tv-rootfs` / `pc-rootfs`), puedes elegir entre 5 ediciones en [`editions/*.toml`](../../../editions/):
 
@@ -56,14 +56,15 @@ En Windows, `linuxbox flash` orquesta **WSL2 (`usbipd-win`) + `rkdeveloptool` (`
 ## 4. LEDs Frontales, Control IR Dual-Mode y CLI `linuxbox`
 
 - **LEDs PWM (`led-ctl`, dimmer gamma 2.0):** `POWER` verde en PCBox, **lima** en LinuxTV, naranja por alerta térmica (`>= 88 °C`), rojo suave en standby y rojo intenso al apagar; `NET` silencioso en arranque (`--uboot-fdt`) e indicador vivo de red.
-- **Botón Power IR:** 1 toque alterna **Standby ↔ Activo**; 3 toques rápidos dentro de `2,5 s` apagan el sistema de forma segura (`led-ctl --shutdown` + `/sbin/poweroff`).
-- **Herramientas útiles:** `linuxbox board probe`, `linuxbox ir capture`, `linuxbox ir test`, `linuxbox screen --mode kodi`.
+- **Botón Power IR:** 1 toque alterna **Standby ↔ Activo**; 3 toques rápidos dentro de `3,0 s` (`3000 ms`) apagan el sistema de forma segura (`led-ctl --shutdown` + `/sbin/poweroff`).
+- **Mapeo Dinámico IR 1-a-1 en Kodi y Modo Desarrollador (`/dev`):** desde el menú rápido/energía de Kodi o `http://<IP_DE_LA_BOX>:8080/dev`, elige cualquier función y pulsa 1 botón del mando (`ir-mouse-daemon` mediante `/dev/lirc0` guarda en `/etc/linuxbox/ir-overrides.json` en caliente protegiendo flechas, OK, Atrás y Borrar), con monitor IR en vivo y logs sanitizados.
+- **Herramientas útiles:** `linuxbox board match`, `linuxbox board probe`, `linuxbox dev status|enable|export-remote`, `linuxbox ir capture`, `linuxbox ir test`, `linuxbox screen --mode kodi`.
 
 ---
 
 ## 5. Documentación Técnica Completa
 
-- [`README.md`](../../../README.md) — Resumen general y comandos `linuxbox`
+- [`README.md`](../../../README.md) · [`CHANGELOG.md`](../../../CHANGELOG.md) — Resumen general, versiones y comandos `linuxbox`
 - [`docs/ABOUT.md`](../../ABOUT.md) — Arquitectura híbrida, comunicación con hardware ARM y memoria
 - [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) · [`docs/ROADMAP.md`](../../ROADMAP.md) — Guía para contribuir y próximos pasos
 - [`docs/architecture-ssot.md`](../../architecture-ssot.md) · [`docs/linuxtv-kodi-vpu.md`](../../linuxtv-kodi-vpu.md) · [`docs/hardware-btv-e9.md`](../../hardware-btv-e9.md) · [`docs/flashing-and-pipeline.md`](../../flashing-and-pipeline.md)

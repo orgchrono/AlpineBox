@@ -231,6 +231,7 @@
         "capture_default_sec",
         "kodi_ipc_poll_ms",
         "kodi_jsonrpc_timeout_ms",
+        "learn_timeout_sec",
         "min_tap_gap_ms",
         "mode_switch_debounce_ms",
         "mouse_step_px",
@@ -257,6 +258,11 @@
         "kodi_jsonrpc_timeout_ms": {
           "type": "integer",
           "format": "uint32",
+          "minimum": 0.0
+        },
+        "learn_timeout_sec": {
+          "type": "integer",
+          "format": "uint64",
           "minimum": 0.0
         },
         "min_tap_gap_ms": {
@@ -390,14 +396,18 @@
         "config_filename",
         "constants_json",
         "default_mode_file",
+        "dev_mode_file",
         "edition_json",
         "etc_dir",
         "example_config_filename",
         "ffmpeg_vpu_dir",
+        "hw_probe_bin",
         "i18n_json",
         "ir_actions_json",
         "ir_daemon_bin",
         "ir_last_events_file",
+        "ir_learning_lock_file",
+        "ir_overrides_file",
         "kodi_action_file",
         "kodi_active_qr_file",
         "kodi_autofill_file",
@@ -453,6 +463,9 @@
         "default_mode_file": {
           "type": "string"
         },
+        "dev_mode_file": {
+          "type": "string"
+        },
         "edition_json": {
           "type": "string"
         },
@@ -465,6 +478,9 @@
         "ffmpeg_vpu_dir": {
           "type": "string"
         },
+        "hw_probe_bin": {
+          "type": "string"
+        },
         "i18n_json": {
           "type": "string"
         },
@@ -475,6 +491,12 @@
           "type": "string"
         },
         "ir_last_events_file": {
+          "type": "string"
+        },
+        "ir_learning_lock_file": {
+          "type": "string"
+        },
+        "ir_overrides_file": {
           "type": "string"
         },
         "kodi_action_file": {

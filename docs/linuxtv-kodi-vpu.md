@@ -63,8 +63,9 @@ In LinuxTV mode, `pulseaudio` interferes with direct IEC958/I2S HDMI PCM capture
 ## 4. `skin.linuxbox`, PCBox Switch, Kodi Account Router & YouTube Livre
 
 `sync_linuxbox_skin()` builds `skin.linuxbox` atop `skin.estuary` with zero hardcoded text:
-- **Localized `.po` catalogs**: merges `#32001..#32096` idempotently into `language/resource.language.{en_gb,pt_br,es_es}/strings.po`, mapped automatically from `LINUXBOX_LOCALE` (`en_US.UTF-8`, `en_GB.UTF-8`, `pt_BR.UTF-8`, `es_ES.UTF-8`).
-- **Home hubs & PCBox entrypoints**: dedicated **Disney+**, **Netflix** (automatic Wall `500` viewmode), **YouTube** (**YouTube Livre**, **YouTube Google Account**, **Setup / Connect YouTube**), **Favorites**, **Accounts**, **Files & USB**, and **PCBox (Desktop)** entries in both Home (`Open PCBox`) and Power Menu (`DialogButtonMenu.xml` — including direct **Accounts & QR** `RunScript(service.linuxbox.accounts,status)`).
+- **Localized `.po` catalogs**: merges `#32001..#32098` idempotently into `language/resource.language.{en_gb,pt_br,es_es}/strings.po`, generated from `i18n/*.toml` (`crates/linuxbox-i18n`) and mapped automatically from `LINUXBOX_LOCALE` (`en_US.UTF-8`, `en_GB.UTF-8`, `pt_BR.UTF-8`, `es_ES.UTF-8`).
+- **Home hubs & PCBox entrypoints**: dedicated **Disney+**, **Netflix** (automatic Wall `500` viewmode + folder sandbox bypass), **YouTube** (**YouTube Livre**, **YouTube Google Account**, **Setup / Connect YouTube**), **Favorites**, **Accounts**, **Files & USB**, and **PCBox (Desktop)** entries in both Home (`Open PCBox`) and Power Menu (`DialogButtonMenu.xml` — including **Accounts & QR**, `$LOCALIZE[32097]` **IR Remote Mapping**, and `$LOCALIZE[32098]` **Developer Mode**).
+- **Dynamic Deterministic 1-to-1 IR Mapper & Developer Mode in Kodi (`service.linuxbox.accounts`)**: launch from the Power Menu (`DialogButtonMenu.xml`) to select any assignable function (`global` / `linuxtv` / `pcbox`), press **1 physical remote button** within `10s` (`LIRC_MODE_SCANCODE`), enforce strict 1-to-1 assignments while protecting D-Pad/OK/Back/Backspace navigation keys, and hot-reload `/etc/linuxbox/ir-overrides.json` without restarting Kodi (`kodi.log` & `<NumericInput>` BackSpace fixed).
 - **3-track Kodi Account Router (`service.linuxbox.accounts` + Web Hub `/accounts`)**:
   - **Track 1 — Google / YouTube (`#google`)**: [`account-hub`](../assets/usr-local-bin/account-hub) exposes a 4-state diagnostic (`api_missing`, `partial`, `ready_for_oauth`, `connected`) reading `settings.xml`, `api_keys.json`, and `access_manager.json`. Intercepts `key.requirement` / `ytaddon.page.link/keys` dialogs and guides users to `/accounts#google` (`client_secret_*.json` upload, Data API v3 validation, OAuth `Passo 1/N`).
   - **Zero-API-key YouTube Free (`plugin.video.linuxbox.ytfree`)**: browse feeds (`Trending`, `Music`, `Gaming`, `News`, `Sports`), search via YouTube InnerTube without API keys, save local search history/favorites, or cast URLs from `/accounts`.
@@ -87,11 +88,13 @@ cargo run -p linuxbox-cli -- --config linuxbox.toml screen --mode kodi --host <B
 
 ---
 
-## 6. Dual-Mode IR Remote Mapping & Capture (`ir-mouse-daemon`)
+## 6. Dual-Mode IR Remote Mapping, `/dev/lirc0` & Capture (`ir-mouse-daemon`)
 
 - Semantic actions live in `remotes/<remote>.toml` -> `/etc/linuxbox/ir-actions.json` (keymaps in `/etc/rc_keymaps/`), inspected locally via `linuxbox ir map` and captured live via `linuxbox ir capture --host <BOX_IP>`.
+- **Direct `/dev/lirc0` Scancode Bypass & `elogind` Power Guard**: `ir-mouse-daemon` reads raw `LIRC_MODE_SCANCODE` packets alongside `/dev/input/event*` (falling back gracefully cleanly), while `/etc/elogind/logind.conf.d/10-linuxbox-power.conf` (`HandlePowerKey=ignore`) prevents premature suspend on hardware `KEY_POWER`.
+- **Dynamic Hot-Reload Overrides (`/etc/linuxbox/ir-overrides.json`)**: buttons mapped via Kodi (`$LOCALIZE[32097]`) or Web Hub `/dev` override defaults immediately with protected D-Pad/OK/Back/Backspace guards.
 - **LinuxTV vs PCBox mode-aware defaults (`btv-e9-nec`)**:
   - `BTN_MOUSE` / `KEY_F6`: switches `LinuxTV -> PCBox` (`mode:pcbox`) when in Kodi, or toggles virtual mouse cursor (`pcbox:toggle_mouse`) inside PCBox.
-  - `KEY_TV` / `KEY_VIDEO`: opens Live TV / Search inside LinuxTV, or switches straight back `PCBox -> LinuxTV` (`mode:linuxtv`).
-  - `KEY_HOME` / `KEY_CONFIG` / `KEY_SETUP` / `KEY_MENU`: context-appropriate actions (`kodi:home`/`kodi:accounts`/`kodi:context_menu` vs `pcbox:web_hub`/`pcbox:settings`/`pcbox:app_menu`).
-  - `KEY_POWER`: `standby_3tap_poweroff` (1 press toggles Wake ↔ Standby HDMI+LED; 3 taps within `2500 ms` triggers `led-ctl --shutdown` + `/sbin/poweroff`).
+  - `KEY_TV` / `KEY_VIDEO`: opens Live TV / YouTube Livre inside LinuxTV, or switches straight back `PCBox -> LinuxTV` (`mode:linuxtv`).
+  - `KEY_HOME` / `KEY_CONFIG` / `KEY_SETUP` / `KEY_MENU`: context-appropriate actions (`kodi:home`/`kodi:accounts`/`kodi:context_menu` via JSON-RPC window awareness vs `pcbox:web_hub`/`pcbox:settings`/`pcbox:app_menu`).
+  - `KEY_POWER` (`0x40404d`): `standby_3tap_poweroff` (1 press toggles Wake ↔ Standby HDMI+LED; 3 taps within `3000 ms` triggers `led-ctl --shutdown` + `/sbin/poweroff`).

@@ -76,6 +76,10 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
         &assets.join("etc/polkit-1/rules.d"),
         &rootfs.join("etc/polkit-1/rules.d"),
     )?;
+    copy_dir_flat_files(
+        &assets.join("etc/elogind/logind.conf.d"),
+        &rootfs.join("etc/elogind/logind.conf.d"),
+    )?;
     copy_dir_flat_files(&assets.join("etc/conf.d"), &rootfs.join("etc/conf.d"))?;
     copy_dir_flat_files(&assets.join("etc/chrony"), &rootfs.join("etc/chrony"))?;
     copy_dir_flat_files(&assets.join("etc/network"), &rootfs.join("etc/network"))?;

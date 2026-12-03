@@ -57,6 +57,9 @@ pub struct PathsDefaultsSpec {
     pub session_mode_file: String,
     pub standby_hold_file: String,
     pub ir_last_events_file: String,
+    pub ir_overrides_file: String,
+    pub ir_learning_lock_file: String,
+    pub dev_mode_file: String,
     pub kodi_ipc_dir: String,
     pub kodi_action_file: String,
     pub kodi_active_qr_file: String,
@@ -64,6 +67,7 @@ pub struct PathsDefaultsSpec {
     pub ffmpeg_vpu_dir: String,
     pub wvcompat_so: String,
     pub led_ctl_bin: String,
+    pub hw_probe_bin: String,
     pub ir_daemon_bin: String,
     pub mode_switch_bin: String,
     pub account_hub_bin: String,
@@ -94,6 +98,7 @@ pub struct IrDefaultsSpec {
     pub kodi_ipc_poll_ms: u32,
     pub kodi_jsonrpc_timeout_ms: u32,
     pub capture_default_sec: u64,
+    pub learn_timeout_sec: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

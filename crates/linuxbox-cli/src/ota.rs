@@ -24,7 +24,7 @@ extlinux/extlinux.conf boot/extlinux/extlinux.conf \
 etc/init.d/box-performance etc/init.d/ir-remote etc/init.d/leds-early etc/init.d/boot-ready \
 etc/init.d/btv-performance etc/init.d/btv-ir-remote etc/init.d/btv-leds-early etc/init.d/btv-boot-ready \
 usr/local/bin/account-hub usr/local/bin/app-menu usr/local/bin/appliance-ctl usr/local/bin/autologin \
-usr/local/bin/enter-loader usr/local/bin/expand-rootfs usr/local/bin/hdmi-init usr/local/bin/ir-mouse-daemon \
+usr/local/bin/enter-loader usr/local/bin/expand-rootfs usr/local/bin/hdmi-init usr/local/bin/hw-probe usr/local/bin/ir-mouse-daemon \
 usr/local/bin/led-ctl usr/local/bin/linuxtv-init usr/local/bin/linuxtv-setup usr/local/bin/mode-switch \
 usr/local/bin/open-url usr/local/bin/settings-gui usr/local/bin/start-desktop usr/local/bin/start-linuxtv \
 usr/local/bin/streaming-validator usr/local/bin/theme-switcher usr/local/bin/web-hub \
@@ -257,9 +257,9 @@ for old_svc in btv-ir-remote btv-boot-ready btv-performance btv-leds-early ir-re
 done
 
 echo ">>> [1/6] Instalando binarios e scripts em /usr/local/bin..."
-mkdir -p /usr/local/bin /usr/local/lib /etc/linuxbox /etc/init.d /etc/conf.d /etc/X11/xorg.conf.d /etc/firefox/policies /etc/rc_keymaps /etc/modprobe.d /etc/modules-load.d /etc/udev/rules.d /etc/NetworkManager/conf.d /etc/NetworkManager/system-connections /etc/polkit-1/rules.d /etc/chrony /etc/nftables.d /var/lib/chrony /var/lib/misc /etc/dnsmasq.d /etc/sudoers.d /usr/share/backgrounds
+mkdir -p /usr/local/bin /usr/local/lib /etc/linuxbox /etc/init.d /etc/conf.d /etc/elogind/logind.conf.d /etc/X11/xorg.conf.d /etc/firefox/policies /etc/rc_keymaps /etc/modprobe.d /etc/modules-load.d /etc/udev/rules.d /etc/NetworkManager/conf.d /etc/NetworkManager/system-connections /etc/polkit-1/rules.d /etc/chrony /etc/nftables.d /var/lib/chrony /var/lib/misc /etc/dnsmasq.d /etc/sudoers.d /usr/share/backgrounds
 cp -rf "$STAGE/usr/local/bin/." /usr/local/bin/ 2>/dev/null || true
-for lb_bin in account-hub app-menu appliance-ctl autologin enter-loader expand-rootfs hdmi-init ir-mouse-daemon led-ctl linuxtv-init linuxtv-setup mode-switch open-url settings-gui start-desktop start-linuxtv streaming-validator theme-switcher web-hub; do
+for lb_bin in account-hub app-menu appliance-ctl autologin enter-loader expand-rootfs hdmi-init hw-probe ir-mouse-daemon led-ctl linuxtv-init linuxtv-setup mode-switch open-url settings-gui start-desktop start-linuxtv streaming-validator theme-switcher web-hub; do
     [ -e "/usr/local/bin/$lb_bin" ] && chown root:root "/usr/local/bin/$lb_bin" && chmod 755 "/usr/local/bin/$lb_bin" 2>/dev/null || true
 done
 if [ -f /usr/local/lib/libbtv-wvcompat.so ] && [ ! -e /usr/local/lib/liblinuxbox-wvcompat.so ]; then
@@ -294,6 +294,7 @@ rm -f /etc/NetworkManager/conf.d/10-btv-wifi.conf \
       /etc/polkit-1/rules.d/50-btv-desktop.rules 2>/dev/null || true
 [ -s /etc/linuxbox/runtime.env ] && rm -rf /etc/btv 2>/dev/null || true
 [ -d "$STAGE/etc/polkit-1/rules.d" ] && cp -rf "$STAGE/etc/polkit-1/rules.d/." /etc/polkit-1/rules.d/ 2>/dev/null || true
+[ -d "$STAGE/etc/elogind/logind.conf.d" ] && cp -rf "$STAGE/etc/elogind/logind.conf.d/." /etc/elogind/logind.conf.d/ 2>/dev/null || true
 cp -rf "$STAGE/etc/chrony/." /etc/chrony/ 2>/dev/null || true
 [ -d "$STAGE/etc/nftables.d" ] && cp -rf "$STAGE/etc/nftables.d/." /etc/nftables.d/ 2>/dev/null || true
 cp -rf "$STAGE/etc/conf.d/." /etc/conf.d/ 2>/dev/null || true
@@ -303,14 +304,14 @@ cp -rf "$STAGE/etc/sysctl.conf" /etc/sysctl.conf 2>/dev/null || true
 [ -d "$STAGE/usr/share/applications" ] && cp -rf "$STAGE/usr/share/applications/." /usr/share/applications/ 2>/dev/null || true
 rm -f /usr/share/applications/*-nura-*.desktop /usr/share/pixmaps/nura_*.svg 2>/dev/null || true
 
-chown -R root:root /etc/linuxbox /etc/X11 /etc/firefox /etc/chrony /etc/nftables.d /etc/NetworkManager/system-connections /etc/polkit-1/rules.d 2>/dev/null || true
+chown -R root:root /etc/linuxbox /etc/X11 /etc/firefox /etc/chrony /etc/nftables.d /etc/NetworkManager/system-connections /etc/polkit-1/rules.d /etc/elogind/logind.conf.d 2>/dev/null || true
 chown root:root /etc/asound.conf /etc/sysctl.conf /etc/NetworkManager/conf.d/10-linuxbox-wifi.conf 2>/dev/null || true
 chmod 700 /etc/NetworkManager/system-connections 2>/dev/null || true
 chmod 600 /etc/NetworkManager/system-connections/*.nmconnection 2>/dev/null || true
-chmod 644 /etc/linuxbox/leds.conf /etc/linuxbox/runtime.env /etc/linuxbox/constants.json /etc/linuxbox/i18n.json /etc/linuxbox/linuxbox-leds-overlay.dts /etc/linuxbox/ir-actions.json /etc/linuxbox/default-mode /etc/linuxbox/manifest.json /etc/linuxbox/profiles.json /etc/linuxbox/sources.json /etc/chrony/chrony.conf /etc/nftables.d/60_linuxbox_appliance.nft /etc/NetworkManager/conf.d/10-linuxbox-wifi.conf /etc/polkit-1/rules.d/*.rules /etc/asound.conf /etc/sysctl.conf /etc/locale.conf /etc/vconsole.conf 2>/dev/null || true
+chmod 644 /etc/linuxbox/leds.conf /etc/linuxbox/runtime.env /etc/linuxbox/constants.json /etc/linuxbox/i18n.json /etc/linuxbox/linuxbox-leds-overlay.dts /etc/linuxbox/ir-actions.json /etc/linuxbox/default-mode /etc/linuxbox/manifest.json /etc/linuxbox/profiles.json /etc/linuxbox/sources.json /etc/chrony/chrony.conf /etc/nftables.d/60_linuxbox_appliance.nft /etc/NetworkManager/conf.d/10-linuxbox-wifi.conf /etc/polkit-1/rules.d/*.rules /etc/elogind/logind.conf.d/*.conf /etc/asound.conf /etc/sysctl.conf /etc/locale.conf /etc/vconsole.conf 2>/dev/null || true
 chmod 755 /etc/X11 /etc/X11/xorg.conf.d /etc/linuxbox /etc/linuxbox/xinitrc /etc/firefox /etc/firefox/policies \
           /etc/init.d /etc/udev /etc/udev/rules.d /etc/rc_keymaps /etc/modprobe.d \
-          /etc/modules-load.d /etc/NetworkManager /etc/NetworkManager/conf.d /etc/polkit-1 /etc/polkit-1/rules.d /etc/chrony /etc/nftables.d /etc/conf.d \
+          /etc/modules-load.d /etc/NetworkManager /etc/NetworkManager/conf.d /etc/polkit-1 /etc/polkit-1/rules.d /etc/elogind /etc/elogind/logind.conf.d /etc/chrony /etc/nftables.d /etc/conf.d \
           /usr/local/bin /usr/share/pixmaps /usr/share/applications /usr/share/backgrounds 2>/dev/null || true
 
 if [ ! -s /usr/share/backgrounds/nura_cyber_hd.ppm ] && command -v python3 >/dev/null 2>&1; then
@@ -535,6 +536,9 @@ if [ -x /etc/init.d/box-performance ]; then
 fi
 if [ -x /etc/init.d/ir-remote ]; then
     /etc/init.d/ir-remote restart 2>/dev/null || true
+fi
+if [ -x /etc/init.d/elogind ]; then
+    rc-service elogind reload >/dev/null 2>&1 || true
 fi
 if [ -x /etc/init.d/chronyd ]; then
     rc-service chronyd restart >/dev/null 2>&1 || rc-service chronyd start >/dev/null 2>&1 || true

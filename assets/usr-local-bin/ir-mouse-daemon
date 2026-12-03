@@ -28,6 +28,13 @@ MSC_SCAN = 0x04
 EVIOCGKEYCODE_V2 = 0x80284504
 EVIOCSKEYCODE_V2 = 0x40284504
 
+LIRC_SET_REC_MODE = 0x40046912
+LIRC_MODE_SCANCODE = 8
+LIRC_SCANCODE_FLAG_TOGGLE = 1
+LIRC_SCANCODE_FLAG_REPEAT = 2
+LIRC_SCANCODE_FMT = "<QHHIQ"
+LIRC_SCANCODE_SIZE = struct.calcsize(LIRC_SCANCODE_FMT)
+
 KEY_ESC = 1
 KEY_BACKSPACE = 14
 KEY_ENTER = 28
@@ -317,6 +324,9 @@ POWER_STATE_FILE = str(_PATHS.get("power_state_file", "/run/linuxbox_power_state
 SESSION_MODE_FILE = str(_PATHS.get("session_mode_file", "/run/linuxbox-session-mode"))
 STANDBY_HOLD_FILE = str(_PATHS.get("standby_hold_file", "/run/linuxbox_standby_hold"))
 IR_LAST_EVENTS_FILE = str(_PATHS.get("ir_last_events_file", "/run/linuxbox-ir-last.json"))
+IR_OVERRIDES_PATH = str(_PATHS.get("ir_overrides_file", "/etc/linuxbox/ir-overrides.json"))
+IR_LEARNING_LOCK_PATH = str(_PATHS.get("ir_learning_lock_file", "/run/linuxbox-ir-learning.lock"))
+LEARN_TIMEOUT_SEC = max(2.0, float(_IR.get("learn_timeout_sec", 10)))
 KODI_ACTION_FILE = str(_PATHS.get("kodi_action_file", "/tmp/linuxbox-kodi-ipc/action.json"))
 LED_CTL_BIN = str(_PATHS.get("led_ctl_bin", "/usr/local/bin/led-ctl"))
 MODE_SWITCH_BIN = str(_PATHS.get("mode_switch_bin", "/usr/local/bin/mode-switch"))
@@ -330,7 +340,284 @@ KODI_JSONRPC_TIMEOUT_SEC = max(0.3, float(_IR.get("kodi_jsonrpc_timeout_ms", 150
 POWER_SCANCODES = set()
 MODE_TOGGLE_SCANCODES = set()
 MAPPED_KEYMAP_SCANCODES = set()
+SCANCODE_TO_KEYCODE = {}
 IR_EVENT_HISTORY = []
+IR_OVERRIDES = {"version": 1, "bindings": {"global": {}, "linuxtv": {}, "pcbox": {}}, "scancodes": {}}
+_IR_OVERRIDES_STAT = None
+
+PROTECTED_NAV_KEYCODES = frozenset({
+    KEY_UP,
+    KEY_DOWN,
+    KEY_LEFT,
+    KEY_RIGHT,
+    KEY_ENTER,
+    KEY_OK,
+    KEY_BACK,
+    KEY_BACKSPACE,
+    KEY_ESC,
+})
+
+ASSIGNABLE_FUNCTIONS = (
+    ("global", "power:standby_3tap_poweroff", "func_power_3tap"),
+    ("global", "led:cycle_preset", "func_led_cycle"),
+    ("linuxtv", "mode:pcbox", "func_mode_pcbox"),
+    ("linuxtv", "kodi:free_tv", "func_kodi_free_tv"),
+    ("linuxtv", "kodi:ytfree", "func_kodi_ytfree"),
+    ("linuxtv", "kodi:disney", "func_kodi_disney"),
+    ("linuxtv", "kodi:netflix", "func_kodi_netflix"),
+    ("linuxtv", "kodi:accounts", "func_kodi_accounts"),
+    ("linuxtv", "kodi:context_menu", "func_kodi_context_menu"),
+    ("linuxtv", "kodi:quick_menu", "func_kodi_quick_menu"),
+    ("linuxtv", "kodi:remote_mapper", "func_kodi_remote_mapper"),
+    ("linuxtv", "kodi:dev_mode", "func_kodi_dev_mode"),
+    ("pcbox", "mode:linuxtv", "func_mode_linuxtv"),
+    ("pcbox", "pcbox:toggle_mouse", "func_pcbox_toggle_mouse"),
+    ("pcbox", "pcbox:web_hub", "func_pcbox_web_hub"),
+    ("pcbox", "pcbox:settings", "func_pcbox_settings"),
+    ("pcbox", "pcbox:app_menu", "func_pcbox_app_menu"),
+    ("pcbox", "pcbox:browser", "func_pcbox_browser"),
+    ("pcbox", "pcbox:files", "func_pcbox_files"),
+)
+ASSIGNABLE_SET = {(scope, act): i18n_k for scope, act, i18n_k in ASSIGNABLE_FUNCTIONS}
+
+
+def normalize_scancode_hex(sc) -> str:
+    """Normalize integer or string IR scancode into canonical 0x lowercase hex."""
+    val = int(sc, 0) if isinstance(sc, str) else int(sc)
+    val &= 0xFFFFFFFFFFFFFFFF
+    return f"0x{val:06x}" if val <= 0xFFFFFF else f"0x{val:x}"
+
+
+def _empty_ir_overrides() -> dict:
+    return {"version": 1, "bindings": {"global": {}, "linuxtv": {}, "pcbox": {}}, "scancodes": {}}
+
+
+def load_ir_overrides(overrides_path=None) -> dict:
+    target = overrides_path or IR_OVERRIDES_PATH
+    base = _empty_ir_overrides()
+    if not target or not os.path.isfile(target):
+        return base
+    try:
+        with open(target, "r", encoding="utf-8", errors="ignore") as _ofh:
+            raw = json.loads(_ofh.read())
+        if isinstance(raw, dict):
+            bindings = raw.get("bindings")
+            if isinstance(bindings, dict):
+                for scope in ("global", "linuxtv", "pcbox"):
+                    src = bindings.get(scope)
+                    if isinstance(src, dict):
+                        for k, v in src.items():
+                            try:
+                                base["bindings"][scope][normalize_scancode_hex(k)] = str(v).strip()
+                            except (ValueError, TypeError):
+                                pass
+            sc_meta = raw.get("scancodes")
+            if isinstance(sc_meta, dict):
+                for k, v in sc_meta.items():
+                    if isinstance(v, dict):
+                        try:
+                            base["scancodes"][normalize_scancode_hex(k)] = dict(v)
+                        except (ValueError, TypeError):
+                            pass
+    except (OSError, ValueError):
+        pass
+    return base
+
+
+def save_ir_overrides(data: dict, overrides_path=None) -> str:
+    target = overrides_path or IR_OVERRIDES_PATH
+    parent = os.path.dirname(target) or "/etc/linuxbox"
+    os.makedirs(parent, exist_ok=True)
+    tmp = f"{target}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(data, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, target)
+    return target
+
+
+def _maybe_reload_ir_overrides(overrides_path=None) -> dict:
+    global IR_OVERRIDES, _IR_OVERRIDES_STAT
+    target = overrides_path or IR_OVERRIDES_PATH
+    try:
+        st = os.stat(target)
+        sig = (getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9)), st.st_size)
+    except OSError:
+        sig = None
+    if sig != _IR_OVERRIDES_STAT:
+        IR_OVERRIDES = load_ir_overrides(target)
+        _IR_OVERRIDES_STAT = sig
+    return IR_OVERRIDES
+
+
+def _is_learning_lock_active(lock_path=None) -> bool:
+    target = lock_path or IR_LEARNING_LOCK_PATH
+    if not target or not os.path.exists(target):
+        return False
+    try:
+        age = time.time() - os.path.getmtime(target)
+        if 0 <= age < 30.0:
+            return True
+        os.unlink(target)
+    except OSError:
+        pass
+    return False
+
+
+def _ensure_scancode_table(keymap_path=None) -> dict:
+    if not SCANCODE_TO_KEYCODE or keymap_path is not None:
+        entries = parse_rc_keymap_toml(keymap_path or IR_KEYMAP_PATH)
+        if keymap_path is None:
+            MAPPED_KEYMAP_SCANCODES.update(sc for sc, _ in entries)
+            SCANCODE_TO_KEYCODE.update(entries)
+        return dict(entries)
+    return SCANCODE_TO_KEYCODE
+
+
+def assign_ir_override(
+    scancode,
+    scope: str,
+    action: str,
+    keycode: int = 0,
+    protocol: str = "nec",
+    overrides_path=None,
+    keymap_path=None,
+) -> dict:
+    """Deterministically assign 1 physical scancode to 1 action in scope (1-to-1)."""
+    scope_clean = (scope or "").strip().lower()
+    action_clean = (action or "").strip()
+    if (scope_clean, action_clean) not in ASSIGNABLE_SET:
+        return {"ok": False, "error": f"Unknown assignable function {scope_clean}:{action_clean}"}
+    try:
+        sc_int = int(scancode, 0) if isinstance(scancode, str) else int(scancode)
+        sc_hex = normalize_scancode_hex(sc_int)
+    except (ValueError, TypeError):
+        return {"ok": False, "error": f"Invalid scancode '{scancode}'"}
+
+    sc_table = _ensure_scancode_table(keymap_path)
+    eff_keycode = int(keycode or 0) or int(sc_table.get(sc_int, 0))
+    if eff_keycode in PROTECTED_NAV_KEYCODES:
+        return {
+            "ok": False,
+            "blocked_nav": True,
+            "scancode": sc_hex,
+            "keycode": eff_keycode,
+            "key_name": KEYCODE_NAMES.get(eff_keycode, f"KEY_{eff_keycode}"),
+        }
+
+    data = load_ir_overrides(overrides_path)
+    scope_map = data["bindings"].setdefault(scope_clean, {})
+    replaced_action = scope_map.pop(sc_hex, None)
+    replaced_scancode = None
+    for existing_sc in [k for k, v in scope_map.items() if v == action_clean]:
+        replaced_scancode = existing_sc
+        scope_map.pop(existing_sc, None)
+
+    scope_map[sc_hex] = action_clean
+    kname = KEYCODE_NAMES.get(eff_keycode, f"KEY_{eff_keycode}") if eff_keycode else ""
+    data["scancodes"][sc_hex] = {
+        "keycode": eff_keycode,
+        "key_name": kname,
+        "protocol": str(protocol or _IR.get("protocol", "nec")),
+        "updated_ts": round(time.time(), 3),
+    }
+    save_ir_overrides(data, overrides_path)
+    return {
+        "ok": True,
+        "scope": scope_clean,
+        "action": action_clean,
+        "scancode": sc_hex,
+        "keycode": eff_keycode,
+        "key_name": kname,
+        "replaced_action": replaced_action,
+        "replaced_scancode": replaced_scancode,
+    }
+
+
+def unbind_ir_override(scope: str, action: str, overrides_path=None) -> dict:
+    scope_clean = (scope or "").strip().lower()
+    action_clean = (action or "").strip()
+    data = load_ir_overrides(overrides_path)
+    scope_map = data["bindings"].get(scope_clean, {})
+    removed = [sc for sc, act in scope_map.items() if act == action_clean]
+    for sc in removed:
+        scope_map.pop(sc, None)
+    save_ir_overrides(data, overrides_path)
+    return {"ok": True, "scope": scope_clean, "action": action_clean, "removed": removed}
+
+
+def reset_ir_overrides(overrides_path=None) -> dict:
+    data = _empty_ir_overrides()
+    save_ir_overrides(data, overrides_path)
+    return {"ok": True}
+
+
+def list_ir_bindings_state(actions_path=None, overrides_path=None, keymap_path=None) -> list:
+    """Return every assignable function with active custom or default IR button metadata."""
+    actions = load_ir_actions(actions_path)
+    overrides = load_ir_overrides(overrides_path)
+    sc_table = _ensure_scancode_table(keymap_path)
+
+    key_to_scs = {}
+    for sc_int, code in sc_table.items():
+        kname = KEYCODE_NAMES.get(code, f"KEY_{code}")
+        sc_hex = normalize_scancode_hex(sc_int)
+        bucket = key_to_scs.setdefault(kname, [])
+        if sc_hex not in bucket:
+            bucket.append(sc_hex)
+
+    rows = []
+    for scope, action, i18n_k in ASSIGNABLE_FUNCTIONS:
+        custom_map = overrides["bindings"].get(scope, {})
+        custom_scs = sorted(sc for sc, act in custom_map.items() if act == action)
+        default_keys = []
+        target_actions = {action}
+        if action == "kodi:ytfree":
+            target_actions.add("kodi:search")
+        modes_to_scan = ("linuxtv", "pcbox") if scope == "global" else (scope,)
+        for m in modes_to_scan:
+            for kname, act in actions.get(m, {}).items():
+                if act in target_actions and kname not in default_keys:
+                    default_keys.append(kname)
+
+        default_scs = []
+        for kname in default_keys:
+            for sc_hex in key_to_scs.get(kname, []):
+                if sc_hex not in default_scs:
+                    default_scs.append(sc_hex)
+        default_scs.sort(key=lambda sc: (0 if int(sc, 16) > 0xFFFF else 1, sc))
+
+        if custom_scs:
+            sc_hex = custom_scs[0]
+            meta = overrides["scancodes"].get(sc_hex, {})
+            key_name = str(meta.get("key_name", "") or "")
+            source = "custom"
+            scancodes_disp = custom_scs
+        elif default_scs:
+            sc_hex = default_scs[0]
+            key_name = ", ".join(default_keys)
+            source = "default"
+            scancodes_disp = default_scs
+        else:
+            sc_hex = ""
+            key_name = ""
+            source = "unassigned"
+            scancodes_disp = []
+
+        rows.append(
+            {
+                "scope": scope,
+                "action": action,
+                "i18n_key": i18n_k,
+                "label": _i18n_ir(i18n_k, action),
+                "source": source,
+                "scancode": sc_hex,
+                "scancodes": scancodes_disp,
+                "key_name": key_name,
+            }
+        )
+    return rows
 
 
 def load_ir_actions(actions_path=None):
@@ -452,6 +739,8 @@ def load_ir_keymap(keymap_path=None, devices=None):
     entries = parse_rc_keymap_toml(keymap_path or IR_KEYMAP_PATH)
     MAPPED_KEYMAP_SCANCODES.clear()
     MAPPED_KEYMAP_SCANCODES.update(sc for sc, _ in entries)
+    SCANCODE_TO_KEYCODE.clear()
+    SCANCODE_TO_KEYCODE.update(entries)
     if fcntl is None or not entries:
         return {}
     targets = find_rc_event_devices() if devices is None else list(devices)
@@ -916,7 +1205,53 @@ def dispatch_semantic_action(action: str, in_linuxtv: bool, actions_map=None) ->
                 {"window": "shutdownmenu"},
                 label=_i18n_ir("quick_menu_label", "Quick Menu"),
             )
-        elif op in ("home", "context_menu"):
+        elif op == "context_menu":
+            win_resp = _kodi_jsonrpc(
+                "GUI.GetProperties",
+                {"properties": ["currentwindow"]},
+                timeout=0.45,
+            )
+            win_id = None
+            if isinstance(win_resp, dict):
+                win_info = (win_resp.get("result") or {}).get("currentwindow")
+                if isinstance(win_info, dict):
+                    win_id = win_info.get("id")
+            if win_id == 10000:
+                _dispatch_kodi_direct(
+                    "ActivateWindow(ShutdownMenu)",
+                    "GUI.ActivateWindow",
+                    {"window": "shutdownmenu"},
+                    label=_i18n_ir("quick_menu_label", "Quick Menu"),
+                )
+            elif win_id in (12005, 12006):
+                _dispatch_kodi_direct(
+                    "Action(OSD)",
+                    "Input.ExecuteAction",
+                    {"action": "osd"},
+                    label=_i18n_ir("quick_menu_label", "Quick Menu"),
+                )
+            else:
+                _dispatch_kodi_direct(
+                    "Action(ContextMenu)",
+                    "Input.ContextMenu",
+                    None,
+                    label=_i18n_ir("quick_menu_label", "Quick Menu"),
+                )
+        elif op == "remote_mapper":
+            _dispatch_kodi_direct(
+                "RunScript(service.linuxbox.accounts,remote_mapper)",
+                "Addons.ExecuteAddon",
+                {"addonid": "service.linuxbox.accounts", "params": ["remote_mapper"]},
+                label=_i18n_ir("remote_mapper_label", "IR Remote Mapping"),
+            )
+        elif op == "dev_mode":
+            _dispatch_kodi_direct(
+                "RunScript(service.linuxbox.accounts,dev_mode)",
+                "Addons.ExecuteAddon",
+                {"addonid": "service.linuxbox.accounts", "params": ["dev_mode"]},
+                label=_i18n_ir("dev_mode_label", "Developer Mode & Hardware"),
+            )
+        elif op == "home":
             # Handled natively by Kodi linuxbox_remote.xml to avoid double execution
             return "native_kodi"
         return f"kodi:{op}"
@@ -959,9 +1294,52 @@ def is_ir_or_board_key_device(ev_path):
     return any(tok in dev_name for tok in ("ir", "gpio-keys", "adc-keys", "rockchip", "remote"))
 
 
-def open_input_devices():
+def open_lirc_devices():
+    """Open /dev/lirc* receivers in LIRC_MODE_SCANCODE to bypass evdev EVIOCGRAB."""
     fds = {}
+    if fcntl is None:
+        return fds
+    for dev in sorted(glob.glob("/dev/lirc*")):
+        fd = None
+        try:
+            fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
+            mode_buf = bytearray(struct.pack("<I", LIRC_MODE_SCANCODE))
+            fcntl.ioctl(fd, LIRC_SET_REC_MODE, mode_buf, True)
+            fds[fd] = dev
+            fd = None
+        except OSError:
+            pass
+        finally:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+    return fds
+
+
+def parse_lirc_scancode_packets(data: bytes, scancode_map=None):
+    """Unpack kernel struct lirc_scancode packets into (scancode, keycode, ev_val)."""
+    lookup = SCANCODE_TO_KEYCODE if scancode_map is None else scancode_map
+    events = []
+    for offset in range(0, len(data) - LIRC_SCANCODE_SIZE + 1, LIRC_SCANCODE_SIZE):
+        _, flags, _, keycode, scancode = struct.unpack(
+            LIRC_SCANCODE_FMT, data[offset : offset + LIRC_SCANCODE_SIZE]
+        )
+        # LIRC_SCANCODE_FLAG_TOGGLE (1) accompanies valid presses; only bit 1 (2) is repeat.
+        val = 2 if (flags & LIRC_SCANCODE_FLAG_REPEAT) else 1
+        sc = int(scancode) & 0xFFFFFFFFFFFFFFFF
+        code = int(keycode) if keycode else int(lookup.get(sc, 0))
+        events.append((sc, code, val))
+    return events
+
+
+def open_input_devices(skip_rc: bool = False):
+    fds = {}
+    rc_devs = set(find_rc_event_devices()) if skip_rc else set()
     for ev in sorted(glob.glob("/dev/input/event*")):
+        if ev in rc_devs:
+            continue
         if not is_ir_or_board_key_device(ev):
             continue
         try:
@@ -972,28 +1350,37 @@ def open_input_devices():
 
 
 def capture_ir_scancodes(duration_sec: float = 25.0, json_out: bool = False):
-    """Captures raw NEC scancodes (MSC_SCAN) and EV_KEY live from IR receivers."""
-    devs = find_rc_event_devices()
-    if not devs:
-        msg = "Nenhum receptor /sys/class/rc encontrado."
-        if json_out:
-            print("LINUXBOX_IR_CAPTURE_JSON:" + json.dumps({"ok": False, "error": msg, "events": [], "scancodes": {}}), flush=True)
-        else:
-            print(msg, flush=True)
-        return 1
-    fds = {}
-    for ev in devs:
-        try:
-            fds[os.open(ev, os.O_RDONLY | os.O_NONBLOCK)] = ev
-        except OSError as exc:
-            if not json_out:
-                print(f"Falha ao abrir {ev}: {exc}", flush=True)
-    if not fds:
-        return 1
+    """Captures raw NEC scancodes via /dev/lirc* (preferred) or evdev fallback."""
+    if not SCANCODE_TO_KEYCODE:
+        SCANCODE_TO_KEYCODE.update(parse_rc_keymap_toml(IR_KEYMAP_PATH))
+
+    lirc_fds = open_lirc_devices()
+    use_lirc = bool(lirc_fds)
+    fds = dict(lirc_fds)
+    if not use_lirc:
+        devs = find_rc_event_devices()
+        if not devs:
+            msg = "Nenhum receptor /sys/class/rc encontrado."
+            if json_out:
+                print("LINUXBOX_IR_CAPTURE_JSON:" + json.dumps({"ok": False, "error": msg, "events": [], "scancodes": {}}), flush=True)
+            else:
+                print(msg, flush=True)
+            return 1
+        for ev in devs:
+            try:
+                fds[os.open(ev, os.O_RDONLY | os.O_NONBLOCK)] = ev
+            except OSError as exc:
+                if not json_out:
+                    print(f"Falha ao abrir {ev}: {exc}", flush=True)
+        if not fds:
+            return 1
+
     if not json_out:
-        print(f"Capturando IR em {list(fds.values())} por {duration_sec:.1f}s...", flush=True)
+        mode_note = " (LIRC_MODE_SCANCODE)" if use_lirc else ""
+        print(f"Capturando IR em {list(fds.values())}{mode_note} por {duration_sec:.1f}s...", flush=True)
     else:
         print(f"READY duration={duration_sec:.1f} devices={list(fds.values())}", file=sys.stderr, flush=True)
+
     start_ts = time.time()
     deadline = start_ts + max(1.0, float(duration_sec))
     last_scan = None
@@ -1001,10 +1388,44 @@ def capture_ir_scancodes(duration_sec: float = 25.0, json_out: bool = False):
     events = []
     scancodes = {}
     pending_scan = None
+    lirc_bufs = {fd: bytearray() for fd in lirc_fds}
     try:
         while time.time() < deadline:
             rlist, _, _ = select.select(list(fds.keys()), [], [], 0.5)
             for fd in rlist:
+                if use_lirc:
+                    try:
+                        chunk = os.read(fd, LIRC_SCANCODE_SIZE * 16)
+                    except OSError:
+                        continue
+                    lirc_bufs[fd].extend(chunk)
+                    usable = (len(lirc_bufs[fd]) // LIRC_SCANCODE_SIZE) * LIRC_SCANCODE_SIZE
+                    if not usable:
+                        continue
+                    pkt_bytes = bytes(lirc_bufs[fd][:usable])
+                    del lirc_bufs[fd][:usable]
+                    for sc, code, val in parse_lirc_scancode_packets(pkt_bytes, SCANCODE_TO_KEYCODE):
+                        if val == 2:
+                            continue
+                        now = time.time()
+                        if sc == last_scan and (now - last_scan_ts) <= 0.25:
+                            continue
+                        last_scan = sc
+                        last_scan_ts = now
+                        elapsed = round(max(0.0, now - start_ts), 2)
+                        sc_hex = f"0x{sc:06x}"
+                        kname = KEYCODE_NAMES.get(code, f"KEY_{code}") if code else ""
+                        events.append({"t": elapsed, "type": "scan", "dev": fds[fd], "scancode": sc_hex})
+                        if kname:
+                            events.append({"t": elapsed, "type": "key", "dev": fds[fd], "code": code, "name": kname})
+                            scancodes[sc_hex] = kname
+                        else:
+                            scancodes.setdefault(sc_hex, "")
+                        if not json_out:
+                            suffix = f" key={kname}" if kname else ""
+                            print(f"t=+{elapsed:5.1f}s SCAN dev={fds[fd]} scancode={sc_hex}{suffix}", flush=True)
+                    continue
+
                 try:
                     data = os.read(fd, EVENT_SIZE * 8)
                 except OSError:
@@ -1042,6 +1463,127 @@ def capture_ir_scancodes(duration_sec: float = 25.0, json_out: bool = False):
     return 0
 
 
+def capture_single_scancode(timeout_sec: float = LEARN_TIMEOUT_SEC, lock_path=None) -> dict:
+    """Acquire learning lock and capture 1 clean non-repeat press for deterministic assignment."""
+    _ensure_scancode_table()
+    lock_target = lock_path or IR_LEARNING_LOCK_PATH
+    try:
+        os.makedirs(os.path.dirname(lock_target) or "/run", exist_ok=True)
+        with open(lock_target, "w", encoding="utf-8") as lfh:
+            lfh.write(f"{os.getpid()} {time.time():.3f}\n")
+        os.chmod(lock_target, 0o644)
+    except OSError:
+        pass
+
+    lirc_fds = open_lirc_devices()
+    use_lirc = bool(lirc_fds)
+    fds = dict(lirc_fds)
+    if not use_lirc:
+        for ev in find_rc_event_devices():
+            try:
+                fds[os.open(ev, os.O_RDONLY | os.O_NONBLOCK)] = ev
+            except OSError:
+                pass
+
+    if not fds:
+        try:
+            if os.path.exists(lock_target):
+                os.unlink(lock_target)
+        except OSError:
+            pass
+        return {"ok": False, "error": "No IR receiver available"}
+
+    # Drain any stale frames already queued in driver FIFO before user presses the new button
+    for fd in list(fds.keys()):
+        for _ in range(8):
+            try:
+                if not os.read(fd, 512):
+                    break
+            except OSError:
+                break
+
+    deadline = time.time() + max(1.0, float(timeout_sec))
+    lirc_bufs = {fd: bytearray() for fd in lirc_fds}
+    proto = str(_IR.get("protocol", "nec"))
+    last_msc = None
+    try:
+        while time.time() < deadline:
+            rlist, _, _ = select.select(list(fds.keys()), [], [], 0.2)
+            for fd in rlist:
+                if use_lirc:
+                    try:
+                        chunk = os.read(fd, LIRC_SCANCODE_SIZE * 8)
+                    except OSError:
+                        continue
+                    lirc_bufs[fd].extend(chunk)
+                    usable = (len(lirc_bufs[fd]) // LIRC_SCANCODE_SIZE) * LIRC_SCANCODE_SIZE
+                    if not usable:
+                        continue
+                    pkt_bytes = bytes(lirc_bufs[fd][:usable])
+                    del lirc_bufs[fd][:usable]
+                    for sc, code, val in parse_lirc_scancode_packets(pkt_bytes, SCANCODE_TO_KEYCODE):
+                        if val == 2:
+                            continue
+                        kname = KEYCODE_NAMES.get(code, f"KEY_{code}") if code else ""
+                        blocked = code in PROTECTED_NAV_KEYCODES
+                        return {
+                            "ok": not blocked,
+                            "blocked_nav": blocked,
+                            "scancode": normalize_scancode_hex(sc),
+                            "scancode_int": int(sc),
+                            "keycode": int(code),
+                            "key_name": kname,
+                            "protocol": proto,
+                        }
+                    continue
+
+                try:
+                    data = os.read(fd, EVENT_SIZE * 8)
+                except OSError:
+                    continue
+                for offset in range(0, len(data) - EVENT_SIZE + 1, EVENT_SIZE):
+                    _, _, ev_type, code, val = struct.unpack(EVENT_FORMAT, data[offset : offset + EVENT_SIZE])
+                    if ev_type == EV_MSC and code == MSC_SCAN:
+                        last_msc = val & 0xFFFFFFFF
+                    elif ev_type == EV_KEY and val == 1 and last_msc is not None:
+                        kname = KEYCODE_NAMES.get(code, f"KEY_{code}") if code else ""
+                        blocked = code in PROTECTED_NAV_KEYCODES
+                        return {
+                            "ok": not blocked,
+                            "blocked_nav": blocked,
+                            "scancode": normalize_scancode_hex(last_msc),
+                            "scancode_int": int(last_msc),
+                            "keycode": int(code),
+                            "key_name": kname,
+                            "protocol": proto,
+                        }
+        if not use_lirc and last_msc is not None:
+            code = int(SCANCODE_TO_KEYCODE.get(last_msc, 0))
+            kname = KEYCODE_NAMES.get(code, f"KEY_{code}") if code else ""
+            blocked = code in PROTECTED_NAV_KEYCODES
+            return {
+                "ok": not blocked,
+                "blocked_nav": blocked,
+                "scancode": normalize_scancode_hex(last_msc),
+                "scancode_int": int(last_msc),
+                "keycode": code,
+                "key_name": kname,
+                "protocol": proto,
+            }
+        return {"ok": False, "timeout": True}
+    finally:
+        for fd in list(fds.keys()):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            if os.path.exists(lock_target):
+                os.unlink(lock_target)
+        except OSError:
+            pass
+
+
 def record_ir_event(scancode_int, keycode_name, mode_key, action_str, disposition, events_file=None):
     """Append an IR event summary to the live diagnostics ring buffer (max 20 entries)."""
     target = events_file or IR_LAST_EVENTS_FILE
@@ -1075,21 +1617,133 @@ def main():
     except Exception:
         pass
     IR_ACTIONS = load_ir_actions()
-    if not MAPPED_KEYMAP_SCANCODES:
-        MAPPED_KEYMAP_SCANCODES.update(sc for sc, _ in parse_rc_keymap_toml(IR_KEYMAP_PATH))
+    _maybe_reload_ir_overrides()
+    if not MAPPED_KEYMAP_SCANCODES or not SCANCODE_TO_KEYCODE:
+        entries = parse_rc_keymap_toml(IR_KEYMAP_PATH)
+        MAPPED_KEYMAP_SCANCODES.update(sc for sc, _ in entries)
+        SCANCODE_TO_KEYCODE.update(entries)
     threading.Thread(target=monitor_physical_update_button, daemon=True).start()
+
+    def _resolve_override_action(sc_int, mode_key):
+        if sc_int is None:
+            return ""
+        try:
+            sc_hex = normalize_scancode_hex(sc_int)
+        except (ValueError, TypeError):
+            return ""
+        ovr = _maybe_reload_ir_overrides().get("bindings", {})
+        return ovr.get(mode_key, {}).get(sc_hex, "") or ovr.get("global", {}).get(sc_hex, "")
+
+    def _process_key_event(sc_int, code, val):
+        kname = KEYCODE_NAMES.get(code, f"CODE_{code}") if code else (f"SC_0x{sc_int:x}" if sc_int is not None else "CODE_0")
+        in_ltv = is_linuxtv_mode()
+        mode_key = "linuxtv" if in_ltv else "pcbox"
+        if _is_learning_lock_active():
+            if val == 1:
+                record_ir_event(sc_int, kname, mode_key, "", "learning_paused")
+            return
+
+        ovr_act = _resolve_override_action(sc_int, mode_key) if val == 1 else ""
+        default_act = IR_ACTIONS.get(mode_key, {}).get(kname, "") if (code and kname and val == 1) else ""
+        sem_act = ovr_act or default_act
+
+        if sem_act:
+            disp = dispatch_semantic_action(sem_act, in_ltv, IR_ACTIONS)
+            if val == 1:
+                record_ir_event(sc_int, kname, mode_key, sem_act, disp)
+            if disp not in ("ignored", "noop", "native_kodi"):
+                return
+
+        if code in (KEY_POWER, KEY_SLEEP, KEY_WAKEUP) and val == 1:
+            handle_power_button()
+            record_ir_event(sc_int, kname, mode_key, "power:fallback", "power")
+            return
+        if val == 1 and not sem_act:
+            record_ir_event(sc_int, kname, mode_key, "", "unmapped_key")
+        if in_standby or in_ltv:
+            return
+        if not code:
+            return
+
+        if code == KEY_VOLUP:
+            adjust_desktop_volume("up")
+            return
+        if code == KEY_VOLDOWN:
+            adjust_desktop_volume("down")
+            return
+        if code == KEY_MUTE and val == 1:
+            adjust_desktop_volume("mute")
+            return
+
+        cur_step = STEP * (2 if val == 2 else 1)
+        if not mouse_mode:
+            return
+        if code == KEY_UP:
+            run_as_user(["xdotool", "mousemove_relative", "--", "0", str(-cur_step)])
+        elif code == KEY_DOWN:
+            run_as_user(["xdotool", "mousemove_relative", "--", "0", str(cur_step)])
+        elif code == KEY_LEFT:
+            run_as_user(["xdotool", "mousemove_relative", "--", str(-cur_step), "0"])
+        elif code == KEY_RIGHT:
+            run_as_user(["xdotool", "mousemove_relative", "--", str(cur_step), "0"])
+        elif code in (KEY_ENTER, KEY_OK) and val == 1:
+            run_as_user(["xdotool", "click", "1"])
+        elif code in (KEY_BACK, KEY_ESC) and val == 1:
+            run_as_user(["xdotool", "click", "3"])
 
     last_msc = None
     while True:
-        fds = open_input_devices()
-        if not fds:
+        lirc_fds = open_lirc_devices()
+        ev_fds = open_input_devices(skip_rc=bool(lirc_fds))
+        all_fds = list(lirc_fds.keys()) + list(ev_fds.keys())
+        if not all_fds:
             time.sleep(3)
             continue
+        lirc_bufs = {fd: bytearray() for fd in lirc_fds}
         try:
             start_ts = time.time()
             while time.time() - start_ts < 30:
-                rlist, _, _ = select.select(list(fds.keys()), [], [], 2.0)
+                rlist, _, _ = select.select(all_fds, [], [], 2.0)
                 for fd in rlist:
+                    if fd in lirc_fds:
+                        try:
+                            chunk = os.read(fd, LIRC_SCANCODE_SIZE * 16)
+                        except OSError:
+                            continue
+                        lirc_bufs[fd].extend(chunk)
+                        usable = (len(lirc_bufs[fd]) // LIRC_SCANCODE_SIZE) * LIRC_SCANCODE_SIZE
+                        if not usable:
+                            continue
+                        pkt_bytes = bytes(lirc_bufs[fd][:usable])
+                        del lirc_bufs[fd][:usable]
+                        for sc, code, val in parse_lirc_scancode_packets(pkt_bytes, SCANCODE_TO_KEYCODE):
+                            if code == 0:
+                                mode_key = "linuxtv" if is_linuxtv_mode() else "pcbox"
+                                if _is_learning_lock_active():
+                                    if val == 1:
+                                        record_ir_event(sc, f"SC_0x{sc:x}", mode_key, "", "learning_paused")
+                                    continue
+                                if val == 1 and _resolve_override_action(sc, mode_key):
+                                    _process_key_event(sc, 0, val)
+                                elif val == 1:
+                                    if sc in POWER_SCANCODES and sc not in MAPPED_KEYMAP_SCANCODES:
+                                        handle_power_button()
+                                        record_ir_event(sc, "MSC_POWER", "global", "power:scancode", "power")
+                                    elif sc in MODE_TOGGLE_SCANCODES and sc not in MAPPED_KEYMAP_SCANCODES:
+                                        handle_mode_toggle()
+                                        record_ir_event(sc, "MSC_MODE", "global", "mode:scancode", "mode")
+                                    else:
+                                        record_ir_event(
+                                            sc,
+                                            f"SC_0x{sc:x}",
+                                            mode_key,
+                                            "",
+                                            "unmapped_scancode",
+                                        )
+                                continue
+                            _process_key_event(sc, code, val)
+                        continue
+
                     try:
                         data = os.read(fd, EVENT_SIZE * 8)
                     except OSError:
@@ -1099,6 +1753,12 @@ def main():
                         if ev_type == EV_MSC and code == MSC_SCAN:
                             sc = val & 0xFFFFFFFF
                             last_msc = sc
+                            mode_key = "linuxtv" if is_linuxtv_mode() else "pcbox"
+                            if _is_learning_lock_active():
+                                continue
+                            if sc not in MAPPED_KEYMAP_SCANCODES and _resolve_override_action(sc, mode_key):
+                                _process_key_event(sc, 0, 1)
+                                continue
                             if sc in POWER_SCANCODES and sc not in MAPPED_KEYMAP_SCANCODES:
                                 handle_power_button()
                                 record_ir_event(sc, "MSC_POWER", "global", "power:scancode", "power")
@@ -1109,54 +1769,9 @@ def main():
                                 continue
                         if ev_type != EV_KEY or val == 0:
                             continue
-                        kname = KEYCODE_NAMES.get(code, f"CODE_{code}")
-                        in_ltv = is_linuxtv_mode()
-                        mode_key = "linuxtv" if in_ltv else "pcbox"
-                        sem_act = IR_ACTIONS.get(mode_key, {}).get(kname, "") if (kname and val == 1) else ""
-
-                        if sem_act:
-                            disp = dispatch_semantic_action(sem_act, in_ltv, IR_ACTIONS)
-                            if val == 1:
-                                record_ir_event(last_msc, kname, mode_key, sem_act, disp)
-                            if disp not in ("ignored", "noop", "native_kodi"):
-                                continue
-
-                        if code in (KEY_POWER, KEY_SLEEP, KEY_WAKEUP) and val == 1:
-                            handle_power_button()
-                            record_ir_event(last_msc, kname, mode_key, "power:fallback", "power")
-                            continue
-                        if val == 1 and not sem_act:
-                            record_ir_event(last_msc, kname, mode_key, "", "unmapped_key")
-                        if in_standby or in_ltv:
-                            continue
-
-                        if code == KEY_VOLUP:
-                            adjust_desktop_volume("up")
-                            continue
-                        if code == KEY_VOLDOWN:
-                            adjust_desktop_volume("down")
-                            continue
-                        if code == KEY_MUTE and val == 1:
-                            adjust_desktop_volume("mute")
-                            continue
-
-                        cur_step = STEP * (2 if val == 2 else 1)
-                        if not mouse_mode:
-                            continue
-                        if code == KEY_UP:
-                            run_as_user(["xdotool", "mousemove_relative", "--", "0", str(-cur_step)])
-                        elif code == KEY_DOWN:
-                            run_as_user(["xdotool", "mousemove_relative", "--", "0", str(cur_step)])
-                        elif code == KEY_LEFT:
-                            run_as_user(["xdotool", "mousemove_relative", "--", str(-cur_step), "0"])
-                        elif code == KEY_RIGHT:
-                            run_as_user(["xdotool", "mousemove_relative", "--", str(cur_step), "0"])
-                        elif code in (KEY_ENTER, KEY_OK) and val == 1:
-                            run_as_user(["xdotool", "click", "1"])
-                        elif code in (KEY_BACK, KEY_ESC) and val == 1:
-                            run_as_user(["xdotool", "click", "3"])
+                        _process_key_event(last_msc, code, val)
         finally:
-            for fd in list(fds.keys()):
+            for fd in all_fds:
                 try:
                     os.close(fd)
                 except OSError:
@@ -1168,6 +1783,13 @@ if __name__ == "__main__":
     parser.add_argument("--load-keymap", nargs="?", const=IR_KEYMAP_PATH, help="Loads rc_keymap via EVIOCSKEYCODE_V2 and exits")
     parser.add_argument("--capture", type=float, nargs="?", const=25.0, help="Captura scancodes IR ao vivo em segundos")
     parser.add_argument("--capture-json", type=float, nargs="?", const=25.0, help="Captura scancodes IR e imprime LINUXBOX_IR_CAPTURE_JSON")
+    parser.add_argument("--list-bindings-json", action="store_true", help="Print assignable functions and active IR bindings as JSON")
+    parser.add_argument("--capture-one", type=float, nargs="?", const=LEARN_TIMEOUT_SEC, help="Capture 1 button press for dynamic IR assignment")
+    parser.add_argument("--assign-override", nargs=3, metavar=("SCOPE", "ACTION", "SCANCODE"), help="Deterministically bind a scancode to SCOPE ACTION")
+    parser.add_argument("--keycode", type=int, default=0, help="Optional Linux keycode for --assign-override")
+    parser.add_argument("--protocol", default=str(_IR.get("protocol", "nec")), help="Optional IR protocol for --assign-override")
+    parser.add_argument("--unbind-override", nargs=2, metavar=("SCOPE", "ACTION"), help="Clear custom binding for SCOPE ACTION")
+    parser.add_argument("--reset-overrides", action="store_true", help="Reset all custom IR bindings to board defaults")
     args = parser.parse_args()
     if args.load_keymap:
         res = load_ir_keymap(args.load_keymap)
@@ -1177,4 +1799,24 @@ if __name__ == "__main__":
         sys.exit(capture_ir_scancodes(args.capture_json, json_out=True))
     if args.capture is not None:
         sys.exit(capture_ir_scancodes(args.capture, json_out=False))
+    if args.list_bindings_json:
+        print(json.dumps({"ok": True, "bindings": list_ir_bindings_state(), "overrides": load_ir_overrides()}, ensure_ascii=False))
+        sys.exit(0)
+    if args.capture_one is not None:
+        res = capture_single_scancode(args.capture_one)
+        print(json.dumps(res, ensure_ascii=False))
+        sys.exit(0 if res.get("ok") else 1)
+    if args.assign_override:
+        sc_arg_scope, sc_arg_act, sc_arg_code = args.assign_override
+        res = assign_ir_override(sc_arg_code, sc_arg_scope, sc_arg_act, keycode=args.keycode, protocol=args.protocol)
+        print(json.dumps(res, ensure_ascii=False))
+        sys.exit(0 if res.get("ok") else 1)
+    if args.unbind_override:
+        res = unbind_ir_override(args.unbind_override[0], args.unbind_override[1])
+        print(json.dumps(res, ensure_ascii=False))
+        sys.exit(0)
+    if args.reset_overrides:
+        res = reset_ir_overrides()
+        print(json.dumps(res, ensure_ascii=False))
+        sys.exit(0)
     main()

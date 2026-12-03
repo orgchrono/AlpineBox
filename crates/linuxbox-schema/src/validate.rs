@@ -32,19 +32,43 @@ fn validate_semantic_target<'a>(role_name: &str, raw_target: &'a str) -> Result<
 }
 
 fn validate_gpio_pin(
+    soc: &str,
     owner: &str,
     chip: &str,
     line: u32,
     protected: &HashSet<(&str, u32)>,
 ) -> Result<(), SchemaError> {
-    if !matches!(chip, "gpiochip0" | "gpiochip1" | "gpiochip2" | "gpiochip3") {
+    let is_rk322x = soc.trim().to_ascii_uppercase().starts_with("RK322");
+    let valid_chip = if is_rk322x {
+        matches!(chip, "gpiochip0" | "gpiochip1" | "gpiochip2" | "gpiochip3")
+    } else {
+        matches!(
+            chip,
+            "gpiochip0"
+                | "gpiochip1"
+                | "gpiochip2"
+                | "gpiochip3"
+                | "gpiochip4"
+                | "gpiochip5"
+                | "gpiochip6"
+                | "gpiochip7"
+        )
+    };
+    if !valid_chip {
+        let range_hint = if is_rk322x {
+            "gpiochip0..3"
+        } else {
+            "gpiochip0..7"
+        };
         return Err(SchemaError::Validation(format!(
-            "{owner} uses invalid chip '{chip}' (expected gpiochip0..3)"
+            "{owner} uses invalid chip '{chip}' (expected {range_hint})"
         )));
     }
-    if line >= 32 {
+    let max_lines = if is_rk322x { 32 } else { 256 };
+    if line >= max_lines {
         return Err(SchemaError::Validation(format!(
-            "{owner} uses invalid line {line} (expected 0..31)"
+            "{owner} uses invalid line {line} (expected 0..{})",
+            max_lines - 1
         )));
     }
     if protected.contains(&(chip, line)) {
@@ -153,6 +177,7 @@ pub fn validate_all(
 
     for led in &board.leds {
         validate_gpio_pin(
+            &board.soc,
             &format!("LED '{}'", led.role.as_str()),
             &led.chip,
             led.line,
@@ -255,6 +280,7 @@ pub fn validate_all(
         let mut preset_pins = HashSet::new();
         for pin in &preset.pins {
             validate_gpio_pin(
+                &board.soc,
                 &format!("LED state '{}'", preset.name),
                 &pin.chip,
                 pin.line,

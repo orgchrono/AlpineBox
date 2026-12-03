@@ -129,6 +129,7 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(km_root.findtext("./Home/keyboard/menu"), "ActivateWindow(ShutdownMenu)")
             self.assertEqual(km_root.findtext("./FullscreenVideo/keyboard/info"), "PlayerProcessInfo")
             self.assertEqual(km_root.findtext("./VirtualKeyboard/keyboard/backspace"), "BackSpace")
+            self.assertEqual(km_root.findtext("./NumericInput/keyboard/backspace"), "BackSpace")
             self.assertIsNone(km_root.find("./global/keyboard/back"))
             self.assertEqual(km_root.findtext("./global/remote/back"), "Back")
 
@@ -146,6 +147,7 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(km_after.findtext("./VideoOSD/keyboard/back"), "Close")
             self.assertEqual(km_after.findtext("./global/remote/back"), "Back")
             self.assertEqual(km_after.findtext("./VirtualKeyboard/keyboard/backspace"), "BackSpace")
+            self.assertEqual(km_after.findtext("./NumericInput/keyboard/backspace"), "BackSpace")
             ia_root = ET.parse(userdata / "addon_data" / "inputstream.adaptive" / "settings.xml").getroot()
             ia_settings = {el.attrib["id"]: el.text for el in ia_root.findall("./setting")}
             self.assertEqual(ia_settings["adaptivestream.res.max"], "1080p")
@@ -482,6 +484,12 @@ class TestLinuxTV(unittest.TestCase):
             self.assertIn("$LOCALIZE[32004]", btn_menu_txt)
             self.assertIn("Quit()", btn_menu_txt)
             self.assertIn("RunScript(service.linuxbox.accounts,status)", btn_menu_txt)
+            self.assertIn("$LOCALIZE[32097]", btn_menu_txt)
+            self.assertIn("RunScript(service.linuxbox.accounts,remote_mapper)", btn_menu_txt)
+            self.assertIn("$LOCALIZE[32098]", btn_menu_txt)
+            self.assertIn("RunScript(service.linuxbox.accounts,dev_mode)", btn_menu_txt)
+            self.assertEqual(mod.LINUXBOX_SKIN_REV, "12")
+            self.assertEqual(mod.LINUXBOX_ACCOUNTS_ADDON_REV, "5")
 
             confirm_txt = (skin_dir / "xml" / "DialogConfirm.xml").read_text(encoding="utf-8")
             self.assertIn("LinuxBoxQR.Image", confirm_txt)

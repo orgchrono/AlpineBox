@@ -109,9 +109,9 @@ fn main() {
         "base locale {base_tag} sections mismatch"
     );
 
-    // Validate Kodi numeric keys s32001..=s32096
+    // Validate Kodi numeric keys s32001..=s32098
     let kodi_entries = &base_sections["kodi"];
-    for id in 32001..=32096 {
+    for id in 32001..=32098 {
         let k = format!("s{id}");
         assert!(
             kodi_entries.contains_key(&k),

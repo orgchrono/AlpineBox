@@ -763,3 +763,76 @@ fn ir_map_table_contains_linuxtv_and_pcbox_actions() {
     assert!(table.contains("KEY_VIDEO"));
 }
 
+#[test]
+fn generates_multi_arm_board_scaffolds_and_ranks_board_matches() {
+    use linuxbox_cli::board_probe::{
+        format_board_scaffold_toml, match_boards_against_probe, BoardProbeReport, ProbeInspectJson,
+        ProbeLedPin,
+    };
+    use linuxbox_schema::{load_profiles, validate_all, BoardSpec, UserConfig};
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let cfg: UserConfig = linuxbox_schema::load_toml(&root.join("linuxbox.example.toml")).unwrap();
+    let profiles = load_profiles(&root.join("profiles"), &cfg.profiles).unwrap();
+
+    let h616_rep = BoardProbeReport {
+        model: "Tanix TX6s H616".into(),
+        compatible: vec!["allwinner,sun50i-h616".into()],
+        uname_arch: "aarch64".into(),
+        ram_mb: 2048,
+        storage_kind: "emmc".into(),
+        mac_ouis: vec!["00:11:22".into()],
+        wifi_hints: vec!["rtl8189ftv".into()],
+        led_inspect: Some(ProbeInspectJson {
+            protected: vec![ProbeLedPin {
+                chip: "gpiochip4".into(),
+                line: 40,
+                consumer: "ir-rx".into(),
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let h616_toml = format_board_scaffold_toml(&h616_rep);
+    let h616_spec: BoardSpec = toml::from_str(&h616_toml).unwrap();
+    assert_eq!(h616_spec.soc, "H616");
+    assert_eq!(h616_spec.arch, "aarch64");
+    assert_eq!(h616_spec.storage.lba_idbloader, 16);
+    assert_eq!(h616_spec.boot.cma_mb, 256);
+    validate_all(&cfg, &h616_spec, &profiles).unwrap();
+
+    let s905_rep = BoardProbeReport {
+        model: "X96 Air S905X3".into(),
+        compatible: vec!["amlogic,meson-sm1".into(), "amlogic,s905x3".into()],
+        uname_arch: "aarch64".into(),
+        ram_mb: 4096,
+        storage_kind: "emmc".into(),
+        ..Default::default()
+    };
+    let s905_spec: BoardSpec = toml::from_str(&format_board_scaffold_toml(&s905_rep)).unwrap();
+    assert_eq!(s905_spec.soc, "S905X3");
+    assert_eq!(s905_spec.storage.lba_idbloader, 1);
+    assert_eq!(s905_spec.boot.uart_console, "ttyAML0,115200n8");
+    validate_all(&cfg, &s905_spec, &profiles).unwrap();
+
+    let btv_rep = BoardProbeReport {
+        model: "Rockchip RK322x Box".into(),
+        compatible: vec!["rockchip,rk3229".into(), "btv,xt-mx5".into()],
+        uname_arch: "armv7l".into(),
+        ram_mb: 1024,
+        storage_kind: "emmc".into(),
+        mac_ouis: vec!["ec:2c:e9".into()],
+        ..Default::default()
+    };
+
+    let btv_matches = match_boards_against_probe(&root.join("boards"), &btv_rep).unwrap();
+    assert_eq!(btv_matches[0].id, "btv-e9-xt-mx5");
+    assert!(btv_matches[0].score >= 85);
+
+    let h616_matches = match_boards_against_probe(&root.join("boards"), &h616_rep).unwrap();
+    assert_eq!(h616_matches[0].id, "h616-tvbox");
+
+    let s905_matches = match_boards_against_probe(&root.join("boards"), &s905_rep).unwrap();
+    assert_eq!(s905_matches[0].id, "amlogic-s905x3");
+}
+

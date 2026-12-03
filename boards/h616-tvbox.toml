@@ -1,0 +1,70 @@
+id = "h616-tvbox"
+name = "Allwinner H616 / H618 / H313 TV Box (T95 / X96Q / Tanix TX6s)"
+soc = "H616"
+arch = "aarch64"
+ram_mb = 2048
+mac_oui = []
+dtb_hints = ["h616", "h618", "h313", "sun50i"]
+led_profile_name = ""
+
+[storage]
+kind = "emmc"
+overlay = "emmc"
+sector_bytes = 512
+lba_idbloader = 16
+lba_uboot_fit = 80
+lba_trust = 24576
+lba_boot_part = 32768
+
+[boot]
+dtb = "sun50i-h616-tvbox.dtb"
+fallback_dtb = "sun50i-h6-tvbox.dtb"
+boot_mode = "extlinux"
+hdmi_mode = "video=HDMI-A-1:1280x720@60e"
+cma_mb = 256
+xorg_driver = "modesetting"
+uart_earlycon = "uart8250,mmio32,0x05000000"
+uart_console = "ttyS0,115200n8"
+
+[audio]
+alsa_hdmi_device = "ALSA:default"
+sample_rate = 48000
+channels = 2
+
+[display]
+kodi_hdmi_profile = "auto"
+legacy_capture_max_pclk_khz = 75000
+boot_timeout_ds = 10
+
+[performance]
+cpu_governor = "schedutil"
+gpu_governor = "simple_ondemand"
+gpu_polling_ms = 50
+thermal_warn_high_c = 88
+thermal_warn_clear_c = 82
+kodi_cache_mb = 64
+
+[wifi]
+chip = "generic-sdio"
+blacklist_modules = []
+blacklist_cpufreq = false
+
+[memory]
+default_zram_mb = 512
+zram_algo = "lz4"
+swappiness = 35
+disable_emmc_swap = true
+
+[buttons]
+enabled = false
+saradc_threshold = 120
+short_press_action = "restart_desktop"
+long_press_action = "enter_usb_loader"
+maskrom_hold_sec = 5
+allow_destructive_maskrom = false
+
+[ir]
+remote = "generic-android-tvbox"
+keymap = "linuxbox_remote.toml"
+protocol = "nec"
+power_scancodes = [0x140, 0x40404d]

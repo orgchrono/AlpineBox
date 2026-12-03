@@ -443,6 +443,95 @@ class TestWebHub(unittest.TestCase):
                 self.assertEqual(st4, 200)
                 self.assertNotIn("casa", [p["id"] for p in res4["vault"]["profiles"]])
 
+    def test_dev_pages_apis_toml_downloads_and_csrf(self):
+        for method, path in (
+            ("HEAD", "/dev"),
+            ("GET", "/dev"),
+            ("HEAD", "/api/dev"),
+            ("GET", "/api/dev"),
+            ("HEAD", "/api/dev/board.toml"),
+            ("GET", "/api/dev/board.toml"),
+            ("HEAD", "/api/dev/remote.toml"),
+            ("GET", "/api/dev/remote.toml"),
+            ("HEAD", "/api/dev/logs?source=ir"),
+            ("GET", "/api/dev/logs?source=ir"),
+        ):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=6)
+            conn.request(method, path)
+            resp = conn.getresponse()
+            body = resp.read()
+            conn.close()
+            self.assertEqual(resp.status, 200, f"{method} {path} returned {resp.status}")
+            if path == "/dev" and method == "GET":
+                html_txt = body.decode("utf-8")
+                self.assertIn("Modo Desenvolvedor", html_txt)
+                self.assertIn("btnLiveIr", html_txt)
+                self.assertIn("logOut", html_txt)
+                self.assertIn(web_hub.CSRF_TOKEN, html_txt)
+                scripts = re.findall(r"<script>(.*?)</script>", html_txt, re.S)
+                self.assertTrue(scripts)
+                for script in scripts:
+                    _assert_js_syntax_sane(self, script)
+            elif path == "/api/dev" and method == "GET":
+                data = json.loads(body.decode("utf-8"))
+                for key in ("dev_mode", "probe", "ir_bindings", "ir_last_events"):
+                    self.assertIn(key, data)
+                self.assertGreaterEqual(len(data["ir_bindings"]), 19)
+            elif path == "/api/dev/board.toml" and method == "GET":
+                self.assertIn(b"[storage]", body)
+                self.assertIn(b"[boot]", body)
+            elif path == "/api/dev/remote.toml" and method == "GET":
+                self.assertIn(b"[scancodes]", body)
+
+        with tempfile.TemporaryDirectory() as td:
+            klog = Path(td) / "kodi.log"
+            klog.write_text(
+                "INFO: ok\n"
+                'api_key=AIzaFake123 "client_secret": "GOCSPX-secret"\n'
+                "Authorization: Bearer ya29.secret_tok token=xyz999\n"
+                "refresh_token='1//ref_secret' password=hunter2\n",
+                encoding="utf-8",
+            )
+            sanitized = web_hub.get_dev_logs(source="kodi", kodi_log_path=str(klog))
+            for secret in ("AIzaFake123", "GOCSPX-secret", "ya29.secret_tok", "xyz999", "1//ref_secret", "hunter2"):
+                self.assertNotIn(secret, sanitized)
+            self.assertIn("[REDACTED]", sanitized)
+            self.assertIn("INFO: ok", sanitized)
+
+        conn_bad = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
+        conn_bad.request(
+            "POST",
+            "/api/dev",
+            body=json.dumps({"action": "set_dev", "enabled": True}),
+            headers={"Content-Type": "application/json", "X-CSRF-Token": "wrong"},
+        )
+        resp_bad = conn_bad.getresponse()
+        resp_bad.read()
+        conn_bad.close()
+        self.assertEqual(resp_bad.status, 403)
+
+        dev_calls = []
+
+        def fake_dev_apply(patch):
+            dev_calls.append(patch)
+            return True, {"dev_mode": {"enabled": True, "kodi_debug_osd": True}, "probe": {}, "ir_bindings": [], "ir_last_events": []}
+
+        with mock.patch.object(web_hub, "apply_dev_action", side_effect=fake_dev_apply):
+            conn_ok = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
+            conn_ok.request(
+                "POST",
+                "/api/dev",
+                body=json.dumps({"action": "set_dev", "enabled": True, "kodi_debug_osd": True}),
+                headers={"Content-Type": "application/json", "X-CSRF-Token": web_hub.CSRF_TOKEN},
+            )
+            resp_ok = conn_ok.getresponse()
+            res_ok = json.loads(resp_ok.read().decode("utf-8"))
+            conn_ok.close()
+            self.assertEqual(resp_ok.status, 200)
+            self.assertTrue(res_ok["ok"])
+            self.assertTrue(res_ok["dev_mode"]["enabled"])
+            self.assertEqual(dev_calls[-1], {"action": "set_dev", "enabled": True, "kodi_debug_osd": True})
+
 
 if __name__ == "__main__":
     unittest.main()

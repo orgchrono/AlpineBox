@@ -49,6 +49,9 @@ power_state_file = "/run/linuxbox_power_state"
 session_mode_file = "/run/linuxbox-session-mode"
 standby_hold_file = "/run/linuxbox_standby_hold"
 ir_last_events_file = "/run/linuxbox-ir-last.json"
+ir_overrides_file = "/etc/linuxbox/ir-overrides.json"
+ir_learning_lock_file = "/run/linuxbox-ir-learning.lock"
+dev_mode_file = "/etc/linuxbox/dev-mode.json"
 kodi_ipc_dir = "/tmp/linuxbox-kodi-ipc"
 kodi_action_file = "/tmp/linuxbox-kodi-ipc/action.json"
 kodi_active_qr_file = "/tmp/linuxbox-kodi-ipc/active-qr.json"
@@ -56,6 +59,7 @@ kodi_autofill_file = "/tmp/linuxbox-kodi-ipc/autofill.json"
 ffmpeg_vpu_dir = "/usr/local/lib/linuxbox-ffmpeg-v4l2request"
 wvcompat_so = "/usr/local/lib/liblinuxbox-wvcompat.so"
 led_ctl_bin = "/usr/local/bin/led-ctl"
+hw_probe_bin = "/usr/local/bin/hw-probe"
 ir_daemon_bin = "/usr/local/bin/ir-mouse-daemon"
 mode_switch_bin = "/usr/local/bin/mode-switch"
 account_hub_bin = "/usr/local/bin/account-hub"
@@ -84,6 +88,7 @@ mouse_step_px = 18
 kodi_ipc_poll_ms = 350
 kodi_jsonrpc_timeout_ms = 1500
 capture_default_sec = 25
+learn_timeout_sec = 10
 
 [leds]
 pwm_hz = 100

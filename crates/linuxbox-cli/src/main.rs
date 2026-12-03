@@ -15,7 +15,7 @@ use linuxbox_cli::logs::capture_logs;
 use linuxbox_cli::ota::run_ota;
 use linuxbox_cli::pipeline::{run_pipeline, PipelineOptions, PipelineStage};
 use linuxbox_cli::sources_cmd::{run_sources, SourcesAction};
-use linuxbox_cli::board_probe::{handle_board, BoardAction};
+use linuxbox_cli::board_probe::{handle_board, handle_dev, BoardAction, DevAction};
 use linuxbox_cli::ir_cmd::{handle_ir, IrAction};
 use linuxbox_cli::screen::{run_screen, ScreenMode};
 use linuxbox_cli::ssh::{resolve_ssh_target, run_interactive_ssh};
@@ -214,6 +214,11 @@ pub enum Commands {
     Board {
         #[command(subcommand)]
         action: BoardAction,
+    },
+    /// Manage Developer Mode, intra-box ARM probe, and custom IR export over SSH
+    Dev {
+        #[command(subcommand)]
+        action: DevAction,
     },
 }
 
@@ -475,6 +480,9 @@ fn dispatch(
         }
         Commands::Board { action } => {
             with_ctx(root_opt, cfg_opt, cli_lang, |ctx| handle_board(ctx, action))?
+        }
+        Commands::Dev { action } => {
+            with_ctx(root_opt, cfg_opt, cli_lang, |ctx| handle_dev(ctx, action))?
         }
     }
     Ok(())

@@ -35,8 +35,8 @@ fn all_keys_non_empty_and_placeholders_consistent() {
 }
 
 #[test]
-fn kodi_entries_cover_contiguous_32001_to_32096() {
-    assert_eq!(ALL_KODI_ENTRIES.len(), 96);
+fn kodi_entries_cover_contiguous_32001_to_32098() {
+    assert_eq!(ALL_KODI_ENTRIES.len(), 98);
     for (idx, &(id, _)) in ALL_KODI_ENTRIES.iter().enumerate() {
         assert_eq!(id, 32001 + idx as u32, "gap or out-of-order Kodi string ID");
     }
@@ -50,14 +50,14 @@ fn export_i18n_json_and_kodi_po_roundtrip() {
     assert_eq!(parsed.default_locale, "en-US");
     assert_eq!(parsed.supported_locales.len(), 3);
     assert_eq!(parsed.messages.len(), 3);
-    assert_eq!(parsed.kodi_po.get("en_gb").unwrap().len(), 96);
-    assert_eq!(parsed.kodi_po.get("pt_br").unwrap().len(), 96);
-    assert_eq!(parsed.kodi_po.get("es_es").unwrap().len(), 96);
+    assert_eq!(parsed.kodi_po.get("en_gb").unwrap().len(), 98);
+    assert_eq!(parsed.kodi_po.get("pt_br").unwrap().len(), 98);
+    assert_eq!(parsed.kodi_po.get("es_es").unwrap().len(), 98);
 
     for loc in [Locale::PtBr, Locale::EsEs] {
         let po = export_kodi_po(loc);
         assert!(!po.contains('\r'), "kodi .po export must be pure LF");
-        for id in 32001..=32096 {
+        for id in 32001..=32098 {
             let marker = format!("msgctxt \"#{id}\"");
             assert!(po.contains(&marker), "missing {marker} in {:?}", loc);
         }

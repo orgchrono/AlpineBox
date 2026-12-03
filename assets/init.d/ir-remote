@@ -17,7 +17,7 @@ start_pre() {
     modprobe ir_nec_decoder 2>/dev/null || true
     modprobe uinput 2>/dev/null || true
     for proto in /sys/class/rc/rc*/protocols; do
-        [ -e "$proto" ] && echo "+nec +rc-5 +rc-6 +sony +jvc" > "$proto" 2>/dev/null || true
+        [ -e "$proto" ] && echo "+nec +rc-5 +rc-6 +sony +jvc +lirc" > "$proto" 2>/dev/null || true
     done
     KEYMAP="${LINUXBOX_IR_KEYMAP:-/etc/rc_keymaps/btv_e9.toml}"
     if [ -f "$KEYMAP" ] && [ -x /usr/bin/python3 ] && [ -f /usr/local/bin/ir-mouse-daemon ]; then
