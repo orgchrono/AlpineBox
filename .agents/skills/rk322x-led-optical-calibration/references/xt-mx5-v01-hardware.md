@@ -16,7 +16,7 @@ Resultado confirmado por varredura óptica limpa nos 71 GPIOs livres seguros via
 - `all`: `off` (`3:21=low, 0:1=low, 2:8=low, 2:14=low`).
 
 ## Dimmer Global (`intensity_pct`)
-Escala perceptual gamma 2.0 no daemon (`btv-led-ctl v0.9.1+`):
+Escala perceptual gamma 2.0 no daemon (`/usr/local/bin/led-ctl`):
 - `100%` -> fator `1.00` (`green` `3:21=35%`, `net_green` `2:8=static high`).
 - `40%` -> fator `0.16` (`3:21=6%`, `2:8=16%`).
 - `15%` -> fator `0.0225` (`3:21=1%`, `2:8=2%`).

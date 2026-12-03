@@ -1,75 +1,71 @@
-# AlpineBox — Guia do Usuário (Português - Brasil)
+# LinuxBox — Guia do Usuário (Português - Brasil)
 
 > Idioma: [English](../../../README.md) · **Português (Brasil)** · [Español](../es/README.md)
 
-O **AlpineBox** transforma TV Boxes Rockchip RK322x (validado na **BTV E9 / R29 `XT-MX5_V01`** e modelado via SSOT para **A95X R1**, **MXQ 4K** e **RK3229 XMS6**) em um sistema **Dual-Mode gravado diretamente na eMMC** (sem cartão SD após a gravação inicial):
+O **LinuxBox** transforma TV Boxes ARM / Rockchip RK322x (validado na **BTV E9 / R29 `XT-MX5_V01`** e modelado via SSOT para **A95X R1**, **MXQ 4K** e **RK3229 XMS6**) em um sistema modular gravado diretamente na memória **eMMC interna** (zero cartão microSD após o flash inicial).
 
-- **AlpineBox Desktop (`E16 + Web Hub :8080`)**: área de trabalho leve com navegador, portal web local na porta `8080`, controle remoto IR (mouse + Power em 3 estados) e LEDs PWM calibrados opticamente.
-- **LinuxTV (`Kodi 21 Omega GBM + VPU Hardware + Mali-400`)**: interface de TV em tela cheia com decodificação por hardware (`rkvdec` / `hantro` / `rockchip-rga`) + fallback automático para CPU quad-core sem travamentos, GPU Mali-400 até `500 MHz` (`simple_ondemand` `50 ms`), cache de leitura antecipada de `40 MiB`, saída HDMI inteligente (`1080p60` nativo em TVs / `720p60` automático em placas de captura Blackmagic `BMD HDMI` no OBS), áudio `48 kHz` ALSA sem ruído no OBS e suporte a **Disney+**, **Netflix**, **Prime Video**, **HBO Max**, **Paramount+** e **YouTube**.
+Com pipeline de **rootfs em 3 camadas** (`minirootfs` -> `core-rootfs` -> `tv-rootfs` / `pc-rootfs`), você escolhe a edição exata em [`editions/*.toml`](../../../editions/):
+
+- **`LinuxBox Fusion` *(Padrão)*:** inicia direto no **LinuxTV (`Kodi 21 Omega GBM + VPU Hardware + Mali-400`)** e alterna em ~3 s para o **PCBox (`E16 + Web Hub :8080`)** sob demanda, economizando RAM e espaço numa única partição eMMC.
+- **`LinuxBox TV` (~285 MB RAM):** appliance dedicado só ao **LinuxTV** (Kodi + streaming + Web Hub + Accounts), sem X11/E16.
+- **`PCBox` (~210 MB RAM):** estação leve de desktop (E16 + Tint2 + navegador + Web Hub), sem Kodi.
+- **`LinuxBox Core` (~75 MB RAM):** base headless OpenRC ultraleve para servidores, NAS, impressão/AirPlay ou IoT.
+- **`LinuxBox LibreELEC` (~300 MB RAM):** imagem LibreELEC RK322x com DTB, controle IR e calibração LED do projeto.
 
 ---
 
 ## 1. Instalação Limpa Direto na eMMC (Sem Cartão SD)
 
-Todo o sistema vai direto para a memória interna **eMMC** via USB Maskrom (`rkdeveloptool`):
-
 ```sh
-# 1. Gere e valide sua configuracao local (btv.toml)
-cargo run --release -p btv-cli -- init
-cargo run --release -p btv-cli -- validate
+# 1. Gere e valide sua configuracao local (linuxbox.toml)
+cargo run --release -p linuxbox-cli -- init --edition fusion --board btv-e9-xt-mx5
+cargo run --release -p linuxbox-cli -- validate
 
-# 2. Verifique fontes e compile a imagem comprimida Dual-Mode
-cargo run --release -p btv-cli -- sources check
-cargo run --release -p btv-cli -- build --target fusion --compress
+# 2. Verifique fontes e compile a imagem comprimida em 3 camadas
+cargo run --release -p linuxbox-cli -- sources check
+cargo run --release -p linuxbox-cli -- build --target fusion --compress
 
 # 3. Grave diretamente na eMMC via cabo USB-A Macho-Macho na porta OTG
-cargo run --release -p btv-cli -- flash
+cargo run --release -p linuxbox-cli -- flash
 ```
 
-No Windows, o comando `btv flash` detecta ou orienta automaticamente o anexo USB via **WSL2 (`usbipd-win`)** ou aplicativo nativo **RKDevTool** (`VID 2207 / PID 320b`). Veja detalhes completos em [**Flashing & Pipeline (EN)**](../../flashing-and-pipeline.md).
+No Windows, `linuxbox flash` integra **WSL2 (`usbipd-win`) + `rkdeveloptool` (`db` -> `wl 0x0` -> `rd`)** (`VID 2207 / PID 320b`) ou **RKDevTool**. Detalhes completos em [**Flashing & Pipeline (EN)**](../../flashing-and-pipeline.md).
 
 ---
 
 ## 2. Desempenho Máximo (`1080p60` na TV, `720p60` no OBS)
 
-- **Smart TVs / Monitores Full HD (`1080p60`)**: o `btv-linuxtv-init` lê o EDID do conector DRM e ativa `1920x1080 @ 60 Hz` automaticamente.
-- **Captura no OBS (Blackmagic `BMD HDMI` antiga)**: placas antigas limitam o clock DTD a `74250 kHz` (recebem tela preta em `1080p60`); por isso a Box detecta automaticamente `BMD` / `HXA` e entrega `1280x720 @ 60 Hz` cristalino com áudio `48 kHz`. Caso queira forçar `1080p30` ou `1080p60`, basta ajustar `[display].kodi_hdmi_profile` no `btv.toml` (ou `BTV_HDMI_MODE` em `/etc/btv/runtime.env`).
-- **Fluidez sem engasgos**:
-  - CPU a `1.2 GHz` (`schedutil` / fallback `ondemand`), Mali-400 a `500 MHz` (`simple_ondemand` `50 ms`), `ionice -c 2 -n 0 nice -n -5` no Kodi, reserva `cma=128M` e cache de streaming de `40 MiB` (`readfactor 6.0`, blocos de `128 KB`).
-  - Se um vídeo usar codec ou perfil não suportado pelo bloco VPU (`rkvdec`/`hantro`), o player recai de forma transparente para decodificação CPU multi-thread sem congelar o vídeo.
+- **Smart TVs / Monitores (`1080p60`):** `linuxtv-init` lê o EDID DRM e ativa `1920x1080 @ 60 Hz` automaticamente quando o pixel clock DTD passa de `75000 kHz`.
+- **Captura no OBS (Blackmagic `BMD HDMI` antiga):** detectando `BMD` / `HXA` ou `pclk <= 75000 kHz`, entrega `1280x720 @ 60 Hz` cristalino com áudio ALSA HDMI travado em **`48000 Hz`** (`pulseaudio` encerrado no modo LinuxTV).
+- **Zero engasgos e baixo uso de RAM:** remoção de daemons desnecessários (`modemmanager`, `gpsd`, `geoclue`, `upowerd`, `colord`, `cupsd`, `haveged`), `zram` `lz4` (`384 MiB`), reserva `cma=128M`, CPU a `1.2 GHz` (`schedutil` / fallback `ondemand`), GPU Mali-400 em `simple_ondemand` (`50 ms` até `500 MHz`), VPU V4L2-Request isolado (`/usr/local/lib/linuxbox-ffmpeg-v4l2request`) + fallback CPU automático e cache de `40 MiB`.
 
 ---
 
-## 3. Alternando entre LinuxTV e Desktop & Streamings
+## 3. LinuxTV como Padrão, Acesso ao PCBox & Streamings
 
-- **Atalhos de troca rápida (~3 s):**
-  - Na Box: clique em **LinuxTV** na área de trabalho, use o **Web Hub** (`http://box.local:8080`) ou rode `sudo btv-mode-switch linuxtv` / `sudo btv-mode-switch desktop`.
-  - No Kodi: selecione **Voltar ao Desktop** na barra superior.
-- **Suas contas de Disney+ e Netflix ficam protegidas:** atualizações OTA (`btv deploy --host <IP> --skip-packages`) preservam integralmente os bancos de sessão e tokens de login.
-- **Idiomas, miniaturas e Kodi Account Hub em 3 Trilhas (`skin.alpinebox` rev 9):** suporte nativo em **Português (Brasil)**, **English** e **Español** via SSOT `[desktop].locale` (`pt_BR.UTF-8`, `en_US.UTF-8`, `es_ES.UTF-8`), cards adaptativos sem cortes no Wall `500`, QR Code automático offline nos diálogos de ativação (`google.com/device`, `key.requirement`, Disney+, Max, etc.) e Gestor de Contas na TV e em `http://box.local:8080/accounts` com assistente Google/YouTube API v3 (upload `client_secret_*.json`), **YouTube Livre (Sem API)**, importação automática de e-mail já conectado e upload de `NFAuthenticationKey.key` (Netflix).
-
----
-
-## 4. LEDs Frontais, Botão Power & Correção do LED NET no Boot Frio
-
-- **Semântica padrão (`[leds]` `standard`):**
-  - `POWER`: pisca verde no boot (`35%` PWM sem vazar luz para o acrílico do NET), verde sólido no Desktop, **lima vivo** no LinuxTV, laranja em alerta térmico (`>= 88 °C`), vermelho fraco visível em standby e vermelho forte no desligamento.
-  - `NET`: apagado durante todo o boot (`net_off`); depois indica Ethernet (verde), Wi-Fi (lima), link sem IP/rota (laranja) ou sem cabo/link (vermelho).
-- **Botão Power do controle IR:**
-  - **1 toque**: alterna **Standby ↔ Acordado** (apaga/acende HDMI e alterna LED).
-  - **3 toques rápidos** (dentro de `2,5 s`): aciona LED vermelho forte (`--shutdown`) e desliga o sistema.
-- **Capturar botões extras do controle IR (TV, Cinema, Mouse, Engrenagem, 3 risquinhos):**
-  ```sh
-  sudo python3 /usr/local/bin/btv-ir-mouse-daemon --capture
-  ```
-- **Silenciando o LED verde forte do `NET` ao ligar na tomada (U-Boot FIT):** consulte o procedimento com backup obrigatório dos 4 MB iniciais de `/dev/mmcblk2` em [**Hardware BTV E9 (EN)**](../../hardware-btv-e9.md).
+- **Abrindo o PCBox pelo LinuxTV (~3 s):**
+  - Na tela inicial ou menu Energia do Kodi (`skin.linuxbox`): selecione **Abrir PCBox (Desktop E16)** / **PCBox (Desktop)**.
+  - No controle IR (`remotes/btv-e9-nec.toml`): pressione **Mouse** (`BTN_MOUSE` / `KEY_F6`) no LinuxTV para abrir o PCBox, e **TV** (`KEY_TV`) ou **Filme/Cinema** (`KEY_VIDEO`) no PCBox para voltar ao LinuxTV.
+  - Via **Web Hub** (`http://box.local:8080`) ou SSH (`sudo mode-switch pcbox` / `sudo mode-switch linuxtv`).
+- **Suas contas ficam preservadas:** atualizações OTA (`linuxbox deploy --host <IP> --skip-packages`) mantêm intactos os bancos de **Disney+**, **Netflix** e **YouTube**.
+- **Idiomas e Kodi Account Router (`service.linuxbox.accounts` + `plugin.video.linuxbox.ytfree`):** tradução nativa em **Português (Brasil)**, **English** e **Español**, QR Code offline automático em ativações (`LinuxBoxQR.*`), assistente Google/YouTube API v3 (`http://box.local:8080/accounts#google`, interceptando `key.requirement`), **YouTube Livre (Sem API)**, cofre `~/.config/linuxbox/accounts.json` e upload de `NFAuthenticationKey.key` (Netflix).
 
 ---
 
-## 5. Guias Técnicos Completos (Inglês — SSOT)
+## 4. LEDs Frontais, Controle IR Dual-Mode & Ferramentas `linuxbox`
 
-- [`README.md`](../../../README.md) — Visão geral e referência rápida CLI
-- [`docs/architecture-ssot.md`](../../architecture-ssot.md) — Esquemas SSOT (`boards/`, `profiles/`, `sources.toml`)
-- [`docs/linuxtv-kodi-vpu.md`](../../linuxtv-kodi-vpu.md) — VPU, Mali-400, EDID/OBS, áudio 48 kHz e i18n
-- [`docs/hardware-btv-e9.md`](../../hardware-btv-e9.md) — GPIOs protegidos, LEDs Tri-State PWM e patch U-Boot FIT
-- [`docs/flashing-and-pipeline.md`](../../flashing-and-pipeline.md) — Gravação eMMC Maskrom e deploy OTA
+- **LEDs PWM (`led-ctl`, 100 Hz sleep + dimmer gamma 2.0):** `POWER` pisca verde no boot, fica verde no PCBox, **lima vivo** no LinuxTV, laranja em alerta térmico (`>= 88 °C`), vermelho fraco em standby e vermelho forte no shutdown; `NET` permanece apagado no boot (`U-Boot FIT --uboot-fdt`) e indica Ethernet (verde), Wi-Fi (lima), degradado (laranja) ou desconectado (vermelho).
+- **Botão Power IR:** 1 toque alterna **Standby ↔ Acordado**; 3 toques dentro de `2,5 s` executam `led-ctl --shutdown` + `/sbin/poweroff`.
+- **Comandos úteis da CLI:**
+  - `linuxbox board probe --host <IP> --out boards/nova-placa.toml` — sonda nova placa com poda segura de GPIOs.
+  - `linuxbox ir capture --host <IP> --out remotes/meu-controle.toml` — captura teclas NEC novas e gera dual-mode `linuxtv`/`pcbox`.
+  - `linuxbox screen --mode kodi --host <IP> --out .linuxbox/tela.png` — captura screenshot live da Box (Kodi/DRM/X11/OBS).
+
+---
+
+## 5. Documentação Técnica Completa
+
+- [`README.md`](../../../README.md) — Visão geral, edições e referência CLI `linuxbox`
+- [`docs/ABOUT.md`](../../ABOUT.md) — Blueprint arquitetural, comunicação ARM e otimização de RAM
+- [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) · [`docs/ROADMAP.md`](../../ROADMAP.md) — Como contribuir e próximos passos
+- [`docs/architecture-ssot.md`](../../architecture-ssot.md) · [`docs/linuxtv-kodi-vpu.md`](../../linuxtv-kodi-vpu.md) · [`docs/hardware-btv-e9.md`](../../hardware-btv-e9.md) · [`docs/flashing-and-pipeline.md`](../../flashing-and-pipeline.md)

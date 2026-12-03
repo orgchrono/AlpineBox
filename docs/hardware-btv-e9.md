@@ -1,6 +1,6 @@
 # Hardware Reference: BTV E9 / R29 (`XT-MX5_V01` — Rockchip RK3229)
 
-> Language: **English** · [Português (Brasil)](i18n/pt-BR/README.md) · [Español](i18n/es/README.md)
+> Language: **English** · [Português (Brasil)](i18n/pt-BR/README.md) · [Español](i18n/es/README.md) · [Blueprint](ABOUT.md)
 
 Hardware reference derived from live inspection of the `XT-MX5_V01` mainboard (`Linux current-rockchip armv7l`), `/boot/dtb/overlay/rk322x-led-conf7.dtbo`, Armbian U-Boot `2026.04` FIT `fdt-1`, and optical camera calibration across all safe GPIOs.
 
@@ -21,16 +21,16 @@ These pins **must never** be driven by LED probing or calibration:
 | `gpiochip3:22` | `GPIO3_C6` | `vcc-otg-regulator` | 5V USB OTG rail |
 | `gpiochip3:25` | `GPIO3_D1` | `reset-key` | Physical Reset / Maskrom button |
 
-Additionally, `btv-led-ctl` blocks all `RK322X_CRITICAL_BUS_PINS` (`gpiochip1:16..31` SDMMC/eMMC, `gpiochip2:7` eMMC, `gpiochip1:10..11` UART2, `gpiochip2:0..6` input-only NAND/eMMC-adjacent pads) and automatically prunes any pin with `mux_owner != (MUX UNCLAIMED)` in `/sys/kernel/debug/pinctrl/pinctrl-rockchip-pinctrl/pinmux-pins`.
+Additionally, `/usr/local/bin/led-ctl` blocks all `RK322X_CRITICAL_BUS_PINS` (`gpiochip1:16..31` SDMMC/eMMC, `gpiochip2:7` eMMC, `gpiochip1:10..11` UART2, `gpiochip2:0..6` input-only 8 mA pads adjacent to eMMC/NAND) and automatically prunes any pin with `mux_owner != (MUX UNCLAIMED)` in `/sys/kernel/debug/pinctrl/pinctrl-rockchip-pinctrl/pinmux-pins`.
 
 ---
 
 ## 2. Tri-State + 100 Hz PWM LED Architecture (`power` / `net` / `all`)
 
 On the **XT-MX5_V01** PCB, exactly **4 GPIO lines** control the dual front acrylic windows:
-- **`gpiochip3:21`** (`GPIO3_C5`): `POWER` green channel (`35%` PWM cap avoids green acrylic bleed into the adjacent `NET`/`IR` windows).
+- **`gpiochip3:21`** (`GPIO3_C5`): `POWER` green channel (`35%` PWM cap prevents green acrylic bleed into `NET`/`IR`).
 - **`gpiochip0:1`** (`GPIO0_A1`, internal pull-up): `POWER` red channel (`low` = off, `hiz` = ~2% leakage, `high@18` = readable standby `red_weak`, `high` = full red).
-- **`gpiochip2:8`** (`GPIO2_B0`, 8 mA drive): `NET` green channel (`25%` PWM matches `POWER` 35% @ 4 mA perceptual brightness).
+- **`gpiochip2:8`** (`GPIO2_B0`, 8 mA drive): `NET` green channel (`25%` PWM matches `POWER` 35% perceptual brightness).
 - **`gpiochip2:14`** (`GPIO2_B6`, 8 mA drive): `NET` red channel (`high` on link down; mixes with `gpiochip2:8` for lime/orange).
 
 Full SSOT truth table ([`boards/btv-e9-xt-mx5.toml`](../boards/btv-e9-xt-mx5.toml)):
@@ -51,40 +51,33 @@ Full SSOT truth table ([`boards/btv-e9-xt-mx5.toml`](../boards/btv-e9-xt-mx5.tom
 | `net` | `net_off` | Net off | - | - | `low` | `low` |
 | `all` | `off` | **All off** | `low` | `low` | `low` | `low` |
 
+All PWM timing uses pure `time.sleep` at 100 Hz (`0%` CPU on static pins) plus gamma 2.0 perceptual scaling (`(pct/100)^2` for `pct < 100`). Because RK3229 `/dev/gpiochip*` close does not revert `SWPORTA_DDR` automatically, `led-ctl` executes `low -> high -> hiz` before `release_pin()`.
+
 ---
 
 ## 3. Solving the Bright Green `NET` LED on Cold Boot (U-Boot FIT + Kernel DTB)
 
 ### Root Cause
-Even when the Linux DTB (`/boot/rk322x-box-btv.dtb`) and OpenRC (`btv-leds-early`) set all LEDs off, the **bright green `NET` LED (`gpiochip2:8` + `gpiochip2:14`) turns on full strength immediately at power-on (~0–5 s)** before Linux mounts or binds drivers.
-
-Hardware inspection of raw eMMC (`/dev/mmcblk2`) revealed why:
-- Armbian's **U-Boot `2026.04` FIT image** at offset `0x40000` (1536-byte FIT header) embeds `fdt-1` at offset `0x184200` (`data-size = 0x8760` = `34656` bytes, unsigned — zero cryptographic hashes).
-- Inside `fdt-1`:
-  - `/pinctrl/gmac/phy-pins` configures `<0x02 0x0e 0x02 0x4b 0x02 0x08 0x02 0x4b>` (`MUX 2` = hardware EPHY LED function driving `gpiochip2:8` and `gpiochip2:14` directly!).
-  - `/ethernet@30200000` uses `pinctrl-0 = <&phy_pins>` (`status = "okay"`).
-  - `/leds/main` (`gpiochip3:21`) has `default-state = "on"`.
+Even when the Linux DTB (`/boot/rk322x-box*.dtb`) and OpenRC set all LEDs off, the **bright green `NET` LED (`gpiochip2:8` + `gpiochip2:14`) turns on full strength immediately at power-on (~0–5 s)** because Armbian's U-Boot `2026.04` FIT image (`0x40000`, 1536-byte header) embeds `fdt-1` at `0x184200` where `/pinctrl/gmac/phy-pins` configures `MUX 2` (hardware EPHY LEDs) with `ethernet@30200000` active and `/leds/main` set to `default-state = "on"`.
 
 ### Safe Surgical Fix (`builder/patch-dtb.py --uboot-fdt`)
-Linux loads its own `/boot/rk322x-box-btv.dtb` via `/extlinux/extlinux.conf`, so disabling `ethernet@30200000` and muxing `phy-pins` in U-Boot's **boot-time `fdt-1` only** silences the EPHY LED on cold boot **without affecting Linux Ethernet (`eth0`)**.
-
-`patch_uboot_fit_leds_dts()` in [`builder/patch-dtb.py`](../builder/patch-dtb.py) applies 4 idempotent changes to `fdt-1`:
-1. Rewrites `/pinctrl/gmac/phy-pins` (`rockchip,pins`): changes `gpiochip2:14` and `gpiochip2:8` mux from `0x02` (`EPHY`) to `0x00` (`GPIO`) with `pcfg-pull-down` phandle.
+Linux loads its own `/boot/rk322x-box*.dtb` via `/extlinux/extlinux.conf`, so patching **U-Boot `fdt-1` only** silences cold-boot EPHY flicker **without affecting Linux `eth0`**:
+1. Rewrites `/pinctrl/gmac/phy-pins` (`gpiochip2:14` and `gpiochip2:8`) from `0x02` (`EPHY`) to `0x00` (`GPIO`) with pull-down.
 2. Sets `ethernet@30200000` `status = "disabled"` inside U-Boot `fdt-1` only.
-3. Attaches `pinctrl-names = "default"; pinctrl-0 = <&phy_pins>;` to `/leds` so U-Boot applies pull-down immediately when probing `gpio-leds`.
+3. Attaches `pinctrl-0 = <&phy_pins>` to `/leds`.
 4. Sets `default-state = "off"` on `/leds/main` and injects `power-standby`, `net-link`, and `net-err` with `default-state = "off"`.
 
 ### Mandatory Backup & Recovery Protocol Before Writing `/dev/mmcblk2`
 1. Back up the first 4 MiB of eMMC on both the box and workstation:
    ```sh
-   sudo mkdir -p /var/backups/btv
-   sudo dd if=/dev/mmcblk2 of=/var/backups/btv/emmc_bootloader_4mb_orig.img bs=1M count=4 status=none
-   sha256sum /var/backups/btv/emmc_bootloader_4mb_orig.img
+   sudo mkdir -p /var/backups/linuxbox
+   sudo dd if=/dev/mmcblk2 of=/var/backups/linuxbox/emmc_bootloader_4mb_orig.img bs=1M count=4 status=none
+   sha256sum /var/backups/linuxbox/emmc_bootloader_4mb_orig.img
    ```
-2. Verify `fdt1_new.dtb` compiles cleanly with `dtc`, stays well within headroom (`<= 65536` bytes), and the updated 1536-byte FIT header matches exact header size (`== 1536` bytes) **before** writing `seek=$((0x40000))` and `seek=$((0x184200))` (`conv=fsync`).
+2. Verify `fdt1_new.dtb` compiles cleanly with `dtc`, stays within `<= 65536` bytes, and the FIT header length equals `1536` bytes **before** writing `0x40000` and `0x184200` (`conv=fsync`).
 3. Restore instantaneously if ever needed:
    ```sh
-   sudo dd if=/var/backups/btv/emmc_bootloader_4mb_orig.img of=/dev/mmcblk2 bs=1M count=4 conv=fsync
+   sudo dd if=/var/backups/linuxbox/emmc_bootloader_4mb_orig.img of=/dev/mmcblk2 bs=1M count=4 conv=fsync
    ```
 
 ---
@@ -94,11 +87,11 @@ Linux loads its own `/boot/rk322x-box-btv.dtb` via `/extlinux/extlinux.conf`, so
 | Window | Role (`[led_semantics]`) | Default State | Meaning |
 | :--- | :--- | :--- | :--- |
 | `power` | `booting` | `blink:green` | Booting (while `NET` stays off) |
-| `power` | `online` | `green` (`lime` in LinuxTV) | Desktop ready (`green`) or LinuxTV Kodi (`lime`) |
+| `power` | `online` | `green` (`lime` in LinuxTV) | PCBox ready (`green`) or LinuxTV Kodi (`lime`) |
 | `power` | `busy` | `lime` | OTA update / critical task |
-| `power` | `warning` | `orange` | Thermal alert (`>= 88°C`, clears `<= 82°C`) or `--warning` |
+| `power` | `warning` | `orange` | Thermal alert (`>= 88°C`, clears `<= 82°C`) |
 | `power` | `standby` | `red_weak` | Soft-standby via IR Power |
-| `power` | `shutdown` | `red_strong` | Shutdown / poweroff sequence |
+| `power` | `shutdown` | `red_strong` | Shutdown / poweroff sequence (`led-ctl --shutdown`) |
 | `all` | `night` | `off` | All windows off |
 | `net` | `net_eth_idle` / `net_eth_txrx` | `net_green` / `blink:net_green` | Ethernet link + IPv4 + default route |
 | `net` | `net_wifi_idle` / `net_wifi_txrx` | `net_lime` / `blink:net_lime` | Wi-Fi link + IPv4 + default route |
@@ -106,16 +99,16 @@ Linux loads its own `/boot/rk322x-box-btv.dtb` via `/extlinux/extlinux.conf`, so
 | `net` | `net_down` | `net_red_strong` | Disconnected (no carrier) |
 | `net` | `net_off` | `net_off` | Net window forced off |
 
-Presets in [`boards/presets/led-behaviors.toml`](../boards/presets/led-behaviors.toml): `standard`, `cinema`, `stealth`, `night_dim`, `diagnostic` (`btv leds preset <name>`).
+Presets in [`boards/presets/led-behaviors.toml`](../boards/presets/led-behaviors.toml): `standard`, `cinema`, `stealth`, `night_dim`, `diagnostic` (`linuxbox leds preset <name>`).
 
 ---
 
 ## 5. Diagnostic & Optical Calibration Commands
 
 ```sh
-btv leds inspect --host <BOX_IP>          # List genuinely free GPIOs after pinmux + bus pruning
-btv leds electrical-probe --host <BOX_IP> # Non-destructive HIGH/LOW -> Hi-Z load scoring
-btv leds calibrate --host <BOX_IP> --apply-board
-btv leds calibrate --host <BOX_IP> --window net --camera http://<PHONE_IP>:8080/shot.jpg --apply-board
-btv leds test-cycle --host <BOX_IP> --delay 1.5 --group all
+linuxbox leds inspect --host <BOX_IP>          # List genuinely free GPIOs after pinmux + bus pruning
+linuxbox leds electrical-probe --host <BOX_IP> # Non-destructive HIGH/LOW -> Hi-Z load scoring
+linuxbox leds calibrate --host <BOX_IP> --apply-board
+linuxbox leds calibrate --host <BOX_IP> --window net --camera http://<CAM_HOST>:8080/shot.jpg --apply-board
+linuxbox leds test-cycle --host <BOX_IP> --delay 1.5 --group all
 ```
