@@ -25,6 +25,134 @@ try:
 except ImportError:
     pwd = None
 
+try:
+    import tomllib
+except ImportError:
+    tomllib = None
+
+
+def _find_repo_root() -> Path | None:
+    here = Path(__file__).resolve()
+    for anc in (here.parent, *here.parents):
+        if (anc / "catalog" / "defaults.toml").is_file() and (anc / "i18n" / "en-US.toml").is_file():
+            return anc
+    return None
+
+
+def load_ssot_constants() -> dict:
+    p = Path("/etc/linuxbox/constants.json")
+    if p.is_file():
+        try:
+            data = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(data, dict):
+                return data
+        except (OSError, ValueError):
+            pass
+    root = _find_repo_root()
+    if root is not None and tomllib is not None:
+        try:
+            return tomllib.loads((root / "catalog" / "defaults.toml").read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
+def load_ssot_i18n() -> dict:
+    p = Path("/etc/linuxbox/i18n.json")
+    if p.is_file():
+        try:
+            data = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(data, dict):
+                return data
+        except (OSError, ValueError):
+            pass
+    root = _find_repo_root()
+    if root is not None and tomllib is not None:
+        msgs: dict[str, dict] = {}
+        kodi_po: dict[str, dict[str, str]] = {}
+        for tag, kcode in (("en-US", "en_gb"), ("pt-BR", "pt_br"), ("es-ES", "es_es")):
+            tf = root / "i18n" / f"{tag}.toml"
+            if tf.is_file():
+                try:
+                    parsed = tomllib.loads(tf.read_text(encoding="utf-8"))
+                    msgs[tag] = parsed
+                    kodi_po[kcode] = {
+                        k[1:]: str(v)
+                        for k, v in parsed.get("kodi", {}).items()
+                        if k.startswith("s") and k[1:].isdigit()
+                    }
+                except Exception:
+                    pass
+        if msgs:
+            return {"default_locale": "en-US", "messages": msgs, "kodi_po": kodi_po}
+    return {"default_locale": "en-US", "messages": {}, "kodi_po": {}}
+
+
+SSOT_CONSTANTS = load_ssot_constants()
+SSOT_I18N = load_ssot_i18n()
+
+
+def _normalize_lang_tag(raw: str) -> str | None:
+    low = (raw or "").strip().split(".")[0].replace("_", "-").lower()
+    if not low:
+        return None
+    if low == "pt" or low.startswith("pt-"):
+        return "pt-BR"
+    if low == "es" or low.startswith("es-"):
+        return "es-ES"
+    if low == "en" or low.startswith("en-") or low in ("c", "posix"):
+        return "en-US"
+    return None
+
+
+def resolve_ssot_lang(runtime_env_path: Path | None = None) -> str:
+    env_lang = os.environ.get("LINUXBOX_LANG", "")
+    tag = _normalize_lang_tag(env_lang)
+    if tag:
+        return tag
+    rt = runtime_env_path or Path(SSOT_CONSTANTS.get("paths", {}).get("runtime_env", "/etc/linuxbox/runtime.env"))
+    if rt.is_file():
+        try:
+            for raw in rt.read_text(encoding="utf-8", errors="ignore").splitlines():
+                ln = raw.split("#", 1)[0].strip()
+                if "=" in ln:
+                    k, v = ln.split("=", 1)
+                    if k.strip() in ("LINUXBOX_LOCALE", "LINUXBOX_LANG"):
+                        tag = _normalize_lang_tag(v.strip().strip('"').strip("'"))
+                        if tag:
+                            return tag
+        except OSError:
+            pass
+    for key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        tag = _normalize_lang_tag(os.environ.get(key, ""))
+        if tag:
+            return tag
+    return _normalize_lang_tag(SSOT_CONSTANTS.get("defaults", {}).get("lang", "")) or "en-US"
+
+
+def i18n_t(section: str, key: str, lang: str | None = None, **kwargs: object) -> str:
+    tag = _normalize_lang_tag(lang or "") or resolve_ssot_lang()
+    msgs = SSOT_I18N.get("messages", {})
+    tmpl = (
+        msgs.get(tag, {}).get(section, {}).get(key)
+        or msgs.get("en-US", {}).get(section, {}).get(key)
+        or key
+    )
+    if kwargs:
+        def _repl(match: re.Match[str]) -> str:
+            name = match.group(1)
+            return str(kwargs[name]) if name in kwargs else match.group(0)
+        return re.sub(r"\{([A-Za-z0-9_]+)\}", _repl, tmpl)
+    return tmpl
+
+
+_NET = SSOT_CONSTANTS.get("network", {})
+_PATHS = SSOT_CONSTANTS.get("paths", {})
+WEB_HUB_PORT = int(_NET.get("web_hub_port", 8080))
+KODI_JSONRPC_HOST = str(_NET.get("kodi_jsonrpc_host", "127.0.0.1"))
+KODI_JSONRPC_PORT = int(_NET.get("kodi_jsonrpc_port", 8085))
+KODI_JSONRPC_URL = f"http://{KODI_JSONRPC_HOST}:{KODI_JSONRPC_PORT}/jsonrpc"
+
 # ISO/IEC 18004 EC Level M parameters for Versions 1..10:
 # version -> (size, data_codewords, ec_per_block, g1_blocks, g1_data, g2_blocks, g2_data, align_coords)
 QR_VERSION_SPECS: dict[int, tuple[int, int, int, int, int, int, int, tuple[int, ...]]] = {
@@ -537,7 +665,7 @@ def extract_device_login(
         or "own api keys" in low
         or ("api key" in low and "youtube" in low)
     ):
-        base_hub = (hub_url or "").split("#", 1)[0].strip() or "http://127.0.0.1:8080/accounts"
+        base_hub = (hub_url or "").split("#", 1)[0].strip() or f"http://{KODI_JSONRPC_HOST}:{WEB_HUB_PORT}/accounts"
         target_url = f"{base_hub}#google"
         return {
             "kind": "api_key_required",
@@ -1446,14 +1574,14 @@ def apply_youtube_api_keys(
     }
 
 
-KODI_IPC_DIR = Path("/tmp/linuxbox-kodi-ipc")
-ACTIVE_QR_FILE = KODI_IPC_DIR / "active-qr.json"
-KODI_ACTION_FILE = KODI_IPC_DIR / "action.json"
-AUTOFILL_FILE = KODI_IPC_DIR / "autofill.json"
-LEGACY_TMP_IPC_FILES = (
-    Path("/tmp/linuxbox-kodi-action.json"),
-    Path("/tmp/linuxbox-active-qr.json"),
-    Path("/tmp/linuxbox-account-autofill.json"),
+KODI_IPC_DIR = Path(_PATHS.get("kodi_ipc_dir", "/tmp/linuxbox-kodi-ipc"))
+ACTIVE_QR_FILE = Path(_PATHS.get("kodi_active_qr_file", str(KODI_IPC_DIR / "active-qr.json")))
+KODI_ACTION_FILE = Path(_PATHS.get("kodi_action_file", str(KODI_IPC_DIR / "action.json")))
+AUTOFILL_FILE = Path(_PATHS.get("kodi_autofill_file", str(KODI_IPC_DIR / "autofill.json")))
+LEGACY_TMP_IPC_GLOBS = (
+    "linuxbox-kodi-action*.json",
+    "linuxbox-active-qr*.json",
+    "linuxbox-account-autofill*.json",
 )
 
 
@@ -1467,8 +1595,9 @@ def ensure_kodi_ipc_dir(home_dir: Path | None = None, ipc_dir: Path | None = Non
     except OSError:
         pass
     _chown_home_owner(target_dir, eff_home)
-    for old_f in LEGACY_TMP_IPC_FILES:
-        if old_f.exists():
+    tmp_root = Path("/tmp")
+    for pat in LEGACY_TMP_IPC_GLOBS:
+        for old_f in tmp_root.glob(pat):
             try:
                 old_f.unlink()
             except OSError:
@@ -1545,7 +1674,7 @@ def queue_kodi_action(
     return payload
 
 
-def kodi_rpc_ping(rpc_url: str = "http://127.0.0.1:8085/jsonrpc", timeout: float = 1.5) -> bool:
+def kodi_rpc_ping(rpc_url: str = KODI_JSONRPC_URL, timeout: float = 1.5) -> bool:
     payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "JSONRPC.Ping"}).encode("utf-8")
     req = urllib.request.Request(rpc_url, data=payload, headers={"Content-Type": "application/json"})
     try:
@@ -1559,7 +1688,7 @@ def kodi_rpc_ping(rpc_url: str = "http://127.0.0.1:8085/jsonrpc", timeout: float
 def send_kodi_keyboard_text(
     text: str,
     done: bool = True,
-    rpc_url: str = "http://127.0.0.1:8085/jsonrpc",
+    rpc_url: str = KODI_JSONRPC_URL,
 ) -> tuple[bool, str]:
     payload = json.dumps(
         {
@@ -1922,7 +2051,7 @@ def main(argv: list[str] | None = None) -> int:
         vault = load_vault(home_dir)
         out = {
             "home": str(home_dir),
-            "hub_url": f"http://{detect_lan_ip()}:8080/accounts",
+            "hub_url": f"http://{detect_lan_ip()}:{WEB_HUB_PORT}/accounts",
             "active_qr": read_active_qr(),
             "services": detect_streaming_services(home_dir),
             "youtube_state": youtube_auth_state(home_dir),

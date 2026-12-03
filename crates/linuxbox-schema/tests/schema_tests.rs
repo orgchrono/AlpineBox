@@ -278,7 +278,7 @@ fn renders_runtime_configs_overlay_ir_and_schemas() {
     let tmp_dir = std::env::temp_dir().join("linuxbox_schema_export_test");
     let _ = fs::remove_dir_all(&tmp_dir);
     let written = export_json_schemas(&tmp_dir).unwrap();
-    assert_eq!(written.len(), 6);
+    assert_eq!(written.len(), 8);
     for p in &written {
         let raw = fs::read_to_string(p).unwrap();
         let val: serde_json::Value = serde_json::from_str(&raw).unwrap();

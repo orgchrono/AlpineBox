@@ -174,6 +174,8 @@ fn build_apply_ota_script(ctx: &AppContext, opts: &OtaOptions) -> String {
     let has_linuxtv = if ctx.config.profiles.iter().any(|p| p == "linuxtv") { 1 } else { 0 };
     let cma_mb = ctx.board.boot.cma_mb;
     let backup_items = BACKUP_SNAPSHOT_ITEMS;
+    let kodi_host = &linuxbox_schema::DEFAULTS.network.kodi_jsonrpc_host;
+    let kodi_port = linuxbox_schema::DEFAULTS.network.kodi_jsonrpc_port;
 
     format!(
         r#"#!/bin/sh
@@ -305,7 +307,7 @@ chown -R root:root /etc/linuxbox /etc/X11 /etc/firefox /etc/chrony /etc/nftables
 chown root:root /etc/asound.conf /etc/sysctl.conf /etc/NetworkManager/conf.d/10-linuxbox-wifi.conf 2>/dev/null || true
 chmod 700 /etc/NetworkManager/system-connections 2>/dev/null || true
 chmod 600 /etc/NetworkManager/system-connections/*.nmconnection 2>/dev/null || true
-chmod 644 /etc/linuxbox/leds.conf /etc/linuxbox/runtime.env /etc/linuxbox/linuxbox-leds-overlay.dts /etc/linuxbox/ir-actions.json /etc/linuxbox/default-mode /etc/linuxbox/manifest.json /etc/linuxbox/profiles.json /etc/linuxbox/sources.json /etc/chrony/chrony.conf /etc/nftables.d/60_linuxbox_appliance.nft /etc/NetworkManager/conf.d/10-linuxbox-wifi.conf /etc/polkit-1/rules.d/*.rules /etc/asound.conf /etc/sysctl.conf /etc/locale.conf /etc/vconsole.conf 2>/dev/null || true
+chmod 644 /etc/linuxbox/leds.conf /etc/linuxbox/runtime.env /etc/linuxbox/constants.json /etc/linuxbox/i18n.json /etc/linuxbox/linuxbox-leds-overlay.dts /etc/linuxbox/ir-actions.json /etc/linuxbox/default-mode /etc/linuxbox/manifest.json /etc/linuxbox/profiles.json /etc/linuxbox/sources.json /etc/chrony/chrony.conf /etc/nftables.d/60_linuxbox_appliance.nft /etc/NetworkManager/conf.d/10-linuxbox-wifi.conf /etc/polkit-1/rules.d/*.rules /etc/asound.conf /etc/sysctl.conf /etc/locale.conf /etc/vconsole.conf 2>/dev/null || true
 chmod 755 /etc/X11 /etc/X11/xorg.conf.d /etc/linuxbox /etc/linuxbox/xinitrc /etc/firefox /etc/firefox/policies \
           /etc/init.d /etc/udev /etc/udev/rules.d /etc/rc_keymaps /etc/modprobe.d \
           /etc/modules-load.d /etc/NetworkManager /etc/NetworkManager/conf.d /etc/polkit-1 /etc/polkit-1/rules.d /etc/chrony /etc/nftables.d /etc/conf.d \
@@ -375,7 +377,7 @@ chmod 440 "/etc/sudoers.d/$LINUXBOX_USER" 2>/dev/null || true
 
 USER_UID=$(id -u "$LINUXBOX_USER" 2>/dev/null || id -u)
 USER_GID=$(id -g "$LINUXBOX_USER" 2>/dev/null || id -g)
-rm -f /tmp/linuxbox-kodi-action.json /tmp/linuxbox-active-qr.json /tmp/linuxbox-account-autofill.json /run/linuxbox_standby_hold 2>/dev/null || true
+rm -f /tmp/linuxbox-kodi-action*.json /tmp/linuxbox-active-qr.json /tmp/linuxbox-account-autofill.json /run/linuxbox_standby_hold 2>/dev/null || true
 mkdir -p /tmp/linuxbox-kodi-ipc 2>/dev/null || true
 chown "${{USER_UID}}:${{USER_GID}}" /tmp/linuxbox-kodi-ipc 2>/dev/null || true
 chmod 755 /tmp/linuxbox-kodi-ipc 2>/dev/null || true
@@ -668,7 +670,7 @@ if [ "$HAS_LINUXTV" -eq 1 ]; then
         if command -v python3 >/dev/null 2>&1; then
             k=0
             while [ "$k" -lt 12 ]; do
-                if python3 -c "import urllib.request; r = urllib.request.Request('http://127.0.0.1:8085/jsonrpc', data=b'{{\"jsonrpc\":\"2.0\",\"method\":\"JSONRPC.Ping\",\"id\":1}}', headers={{'Content-Type':'application/json'}}); urllib.request.urlopen(r, timeout=1.5).read()" >/dev/null 2>&1; then
+                if python3 -c "import urllib.request; r = urllib.request.Request('http://{kodi_host}:{kodi_port}/jsonrpc', data=b'{{\"jsonrpc\":\"2.0\",\"method\":\"JSONRPC.Ping\",\"id\":1}}', headers={{'Content-Type':'application/json'}}); urllib.request.urlopen(r, timeout=1.5).read()" >/dev/null 2>&1; then
                     break
                 fi
                 sleep 1
@@ -889,10 +891,15 @@ pub fn run_ota_with_options(
         fs::write(&out_path, &payload)?;
         if !quiet {
             println!(
-                "[ota-dry-run] Pacote OTA gerado ({} bytes, manifest={}) em '{}'",
-                payload.len(),
-                &manifest.manifest_sha256[..12],
-                out_path.display()
+                "{}",
+                linuxbox_i18n::tf(
+                    linuxbox_i18n::MsgKey::CliOtaDryRun,
+                    &[
+                        ("bytes", &payload.len().to_string()),
+                        ("manifest", &manifest.manifest_sha256[..12]),
+                        ("path", &out_path.display().to_string()),
+                    ],
+                )
             );
         }
         return Ok(OtaRunResult {
@@ -915,10 +922,15 @@ pub fn run_ota_with_options(
 
     if !quiet {
         println!(
-            "[ota] Enviando pacote OTA ({} bytes) para {}@{}...",
-            payload.len(),
-            ctx.config.device.user,
-            target_ip
+            "{}",
+            linuxbox_i18n::tf(
+                linuxbox_i18n::MsgKey::CliOtaSending,
+                &[
+                    ("bytes", &payload.len().to_string()),
+                    ("user", &ctx.config.device.user),
+                    ("host", &target_ip),
+                ],
+            )
         );
     }
 
@@ -956,7 +968,7 @@ pub fn run_ota_with_options(
     ctx.state.last_manifest_sha256 = manifest.manifest_sha256;
     ctx.save_state()?;
     if !quiet {
-        println!("[ota] OTA aplicado e confirmado com sucesso!");
+        println!("{}", linuxbox_i18n::t(linuxbox_i18n::MsgKey::CliOtaConfirmed));
     }
     Ok(OtaRunResult {
         host: target_ip,

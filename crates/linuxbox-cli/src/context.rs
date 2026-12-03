@@ -77,7 +77,7 @@ impl AppContext {
             edition.clone(),
             remote.clone(),
         );
-        let state_path = root.join(".linuxbox").join("state.json");
+        let state_path = root.join(&linuxbox_schema::DEFAULTS.paths.state_relpath);
         let legacy_state = root.join(".btv").join("state.json");
         let state = if state_path.is_file() {
             load_state(&state_path)
@@ -110,7 +110,7 @@ impl AppContext {
     }
 
     pub fn logs_dir(&self) -> PathBuf {
-        self.root.join(".linuxbox").join("logs")
+        self.root.join(&linuxbox_schema::DEFAULTS.paths.logs_relpath)
     }
 }
 
@@ -159,20 +159,32 @@ fn resolve_config_path(root: &Path, config_opt: Option<&Path>) -> Result<PathBuf
             }
         };
         if !joined.is_file() {
-            bail!("Config file not found: '{}'", joined.display());
+            bail!(
+                "{}",
+                linuxbox_i18n::tf(
+                    linuxbox_i18n::MsgKey::ErrorsMissingFile,
+                    &[("path", &joined.display().to_string())],
+                )
+            );
         }
         return Ok(joined);
     }
 
-    let user_cfg = root.join("linuxbox.toml");
+    let user_cfg = root.join(&linuxbox_schema::DEFAULTS.paths.config_filename);
     if user_cfg.is_file() {
         return Ok(user_cfg);
     }
-    let example_cfg = root.join("linuxbox.example.toml");
+    let example_cfg = root.join(&linuxbox_schema::DEFAULTS.paths.example_config_filename);
     if example_cfg.is_file() {
         return Ok(example_cfg);
     }
-    bail!("Neither linuxbox.toml nor linuxbox.example.toml found in '{}'", root.display());
+    bail!(
+        "{}",
+        linuxbox_i18n::tf(
+            linuxbox_i18n::MsgKey::ErrorsMissingFile,
+            &[("path", &user_cfg.display().to_string())],
+        )
+    );
 }
 
 fn load_state(path: &Path) -> RuntimeState {

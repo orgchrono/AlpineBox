@@ -634,7 +634,10 @@ fn linuxbox_init_generates_valid_config_and_respects_force() {
 
     // Refuse overwrite without --force
     let err = run_init(&root, &opts).unwrap_err();
-    assert!(err.to_string().contains("ja existe"));
+    assert!(
+        err.to_string().contains("already exists") || err.to_string().contains("existe"),
+        "unexpected error: {err}"
+    );
 
     // Allow overwrite with --force and empty pubkey fallback to password "1"
     let mut opts_force = opts;

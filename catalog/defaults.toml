@@ -1,0 +1,118 @@
+# LinuxBox — Single Source of Truth (SSOT) Technical Constants & Defaults
+# All crates and target scripts derive defaults from this canonical file
+# (rendered on target devices to /etc/linuxbox/constants.json).
+
+[defaults]
+board = "btv-e9-xt-mx5"
+edition = "fusion"
+remote = "btv-e9-nec"
+user = "box"
+hostname = "box"
+mdns_hostname = "box.local"
+usb_gadget_ip = "172.16.42.1"
+locale = "en_US.UTF-8"
+lang = "en-US"
+profiles = ["base-desktop", "hub-sala", "linuxtv"]
+keymap_console = "us"
+keymap_x11 = "us"
+theme = "Nura-CyberDark"
+browser = "firefox-esr"
+keymap_file_fallback = "linuxbox_remote.toml"
+
+[network]
+web_hub_port = 8080
+kodi_jsonrpc_port = 8085
+obs_websocket_port = 4455
+ssh_port = 22
+kodi_jsonrpc_host = "127.0.0.1"
+ssh_default_password = "1"
+ssh_connect_timeout_sec = 8
+
+[paths]
+etc_dir = "/etc/linuxbox"
+runtime_env = "/etc/linuxbox/runtime.env"
+constants_json = "/etc/linuxbox/constants.json"
+i18n_json = "/etc/linuxbox/i18n.json"
+ir_actions_json = "/etc/linuxbox/ir-actions.json"
+leds_conf = "/etc/linuxbox/leds.conf"
+sources_json = "/etc/linuxbox/sources.json"
+edition_json = "/etc/linuxbox/edition.json"
+remote_json = "/etc/linuxbox/remote.json"
+profiles_json = "/etc/linuxbox/profiles.json"
+manifest_json = "/etc/linuxbox/manifest.json"
+default_mode_file = "/etc/linuxbox/default-mode"
+xinitrc_file = "/etc/linuxbox/xinitrc"
+rc_keymaps_dir = "/etc/rc_keymaps"
+backup_dir = "/var/backups/linuxbox"
+bootloader_backup_name = "emmc_bootloader_4mb_orig.img"
+power_state_file = "/run/linuxbox_power_state"
+session_mode_file = "/run/linuxbox-session-mode"
+standby_hold_file = "/run/linuxbox_standby_hold"
+ir_last_events_file = "/run/linuxbox-ir-last.json"
+kodi_ipc_dir = "/tmp/linuxbox-kodi-ipc"
+kodi_action_file = "/tmp/linuxbox-kodi-ipc/action.json"
+kodi_active_qr_file = "/tmp/linuxbox-kodi-ipc/active-qr.json"
+kodi_autofill_file = "/tmp/linuxbox-kodi-ipc/autofill.json"
+ffmpeg_vpu_dir = "/usr/local/lib/linuxbox-ffmpeg-v4l2request"
+wvcompat_so = "/usr/local/lib/liblinuxbox-wvcompat.so"
+led_ctl_bin = "/usr/local/bin/led-ctl"
+ir_daemon_bin = "/usr/local/bin/ir-mouse-daemon"
+mode_switch_bin = "/usr/local/bin/mode-switch"
+account_hub_bin = "/usr/local/bin/account-hub"
+web_hub_bin = "/usr/local/bin/web-hub"
+settings_gui_bin = "/usr/local/bin/settings-gui"
+app_menu_bin = "/usr/local/bin/app-menu"
+open_url_bin = "/usr/local/bin/open-url"
+state_relpath = ".linuxbox/state.json"
+stage_relpath = ".linuxbox/stage"
+out_relpath = ".linuxbox/out"
+cache_relpath = ".linuxbox/cache"
+logs_relpath = ".linuxbox/logs"
+backups_relpath = ".linuxbox/backups"
+reports_relpath = ".linuxbox/reports"
+config_filename = "linuxbox.toml"
+example_config_filename = "linuxbox.example.toml"
+
+[ir]
+protocol = "nec"
+variant = "nec"
+min_tap_gap_ms = 220
+triple_tap_window_ms = 3000
+action_debounce_ms = 350
+mode_switch_debounce_ms = 2000
+mouse_step_px = 18
+kodi_ipc_poll_ms = 350
+kodi_jsonrpc_timeout_ms = 1500
+capture_default_sec = 25
+
+[leds]
+pwm_hz = 100
+gamma = 2.0
+intensity_default_pct = 100
+intensity_min_pct = 5
+intensity_max_pct = 100
+night_dim_standby_pct = 35
+default_trigger = "none"
+
+[hardware]
+cma_mb = 128
+kodi_cache_mb = 40
+zram_mb = 384
+zram_algo = "lz4"
+swappiness = 35
+audio_sample_rate = 48000
+audio_channels = 2
+alsa_hdmi_device = "ALSA:default|Default (HDMI 100c0000.i2s0-i2s-hifi i2s-hifi-0)"
+kodi_hdmi_profile = "auto"
+legacy_capture_max_pclk_khz = 75000
+boot_timeout_ds = 10
+cpu_governor = "schedutil"
+gpu_governor = "simple_ondemand"
+gpu_polling_ms = 50
+thermal_warn_high_c = 88
+thermal_warn_clear_c = 82
+saradc_threshold = 120
+maskrom_hold_sec = 5
+uboot_fit_header_bytes = 1536
+uboot_fdt_max_bytes = 65536
+emmc_backup_mib = 4

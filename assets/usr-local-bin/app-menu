@@ -9,13 +9,25 @@ import signal
 import subprocess
 import sys
 
+def _ssot_web_hub_port() -> int:
+    try:
+        if os.path.isfile("/etc/linuxbox/constants.json"):
+            with open("/etc/linuxbox/constants.json", "r", encoding="utf-8", errors="ignore") as fh:
+                return int(json.load(fh).get("network", {}).get("web_hub_port", 8080))
+    except Exception:
+        pass
+    return int(os.environ.get("LINUXBOX_WEB_HUB_PORT") or 8080)
+
+
+WEB_HUB_PORT = _ssot_web_hub_port()
+
 MENU_CATEGORIES = [
     (
         "Internet",
         [
             ("Navegador Web", ["/usr/local/bin/open-url", "https://www.google.com.br"]),
             ("Rede e Wi-Fi (NetworkManager)", {"tool": "network"}),
-            ("LinuxBox Web Hub (Painel LAN)", ["/usr/local/bin/open-url", "http://localhost:8080"]),
+            ("LinuxBox Web Hub (Painel LAN)", ["/usr/local/bin/open-url", f"http://localhost:{WEB_HUB_PORT}"]),
         ],
     ),
     (
@@ -38,7 +50,7 @@ MENU_CATEGORIES = [
                 ],
             ),
             ("Photoframe 4K (Slideshow)", ["feh", "-F", "-Z", "-D", "8", "/usr/share/backgrounds"]),
-            ("Relogio Nixie", ["/usr/local/bin/open-url", "http://localhost:8080/clock"]),
+            ("Relogio Nixie", ["/usr/local/bin/open-url", f"http://localhost:{WEB_HUB_PORT}/clock"]),
         ],
     ),
     (

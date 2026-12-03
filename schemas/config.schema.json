@@ -65,7 +65,7 @@
     "power": {
       "default": {
         "button_action": "standby_3tap_poweroff",
-        "triple_tap_window_ms": 2500
+        "triple_tap_window_ms": 3000
       },
       "allOf": [
         {
@@ -452,7 +452,7 @@
         },
         "triple_tap_window_ms": {
           "description": "Window in ms between consecutive Power taps to confirm shutdown on 3 taps.",
-          "default": 2500,
+          "default": 3000,
           "type": "integer",
           "format": "uint32",
           "minimum": 0.0

@@ -61,11 +61,11 @@ impl TabKind {
 
     fn title(self) -> &'static str {
         match self {
-            Self::Pipeline => "1 Pipeline",
-            Self::Tests => "2 Testes SSH",
-            Self::Leds => "3 LEDs & GPIO",
-            Self::Config => "4 Config SSOT",
-            Self::Tools => "5 Ferramentas",
+            Self::Pipeline => linuxbox_i18n::t(linuxbox_i18n::MsgKey::TuiTabPipeline),
+            Self::Tests => linuxbox_i18n::t(linuxbox_i18n::MsgKey::TuiTabTests),
+            Self::Leds => linuxbox_i18n::t(linuxbox_i18n::MsgKey::TuiTabLeds),
+            Self::Config => linuxbox_i18n::t(linuxbox_i18n::MsgKey::TuiTabConfig),
+            Self::Tools => linuxbox_i18n::t(linuxbox_i18n::MsgKey::TuiTabTools),
         }
     }
 }
@@ -757,19 +757,22 @@ fn render_ui(f: &mut Frame, app: &TuiApp) {
         " [IDLE]".into()
     };
 
+    let status_line = linuxbox_i18n::tf(
+        linuxbox_i18n::MsgKey::TuiHeaderStatus,
+        &[
+            ("board", &app.ctx.board.id),
+            ("audio", app.ctx.config.desktop.audio_output.as_str()),
+            ("ip", ip_disp),
+            ("manifest", mf_disp),
+            ("tests", &test_disp),
+        ],
+    );
     let header = Paragraph::new(Line::from(vec![
         Span::styled(
             format!(" LinuxBox v{} ", env!("CARGO_PKG_VERSION")),
             Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD),
         ),
-        Span::raw(format!(
-            " Placa: {} | Audio: {} | IP: {} | Manifest: {} | Tests: {}",
-            app.ctx.board.id,
-            app.ctx.config.desktop.audio_output.as_str(),
-            ip_disp,
-            mf_disp,
-            test_disp
-        )),
+        Span::raw(status_line),
         Span::styled(
             status_badge,
             Style::default().fg(if app.busy { Color::Yellow } else { Color::Green }),
@@ -781,7 +784,11 @@ fn render_ui(f: &mut Frame, app: &TuiApp) {
     let titles: Vec<Line> = TabKind::ALL.iter().map(|t| Line::from(t.title())).collect();
     let tabs = Tabs::new(titles)
         .select(app.tab.index())
-        .block(Block::default().borders(Borders::ALL).title("Abas"))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(linuxbox_i18n::t(linuxbox_i18n::MsgKey::TuiPanelTabs)),
+        )
         .highlight_style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD));
     f.render_widget(tabs, root_chunks[1]);
 
@@ -793,10 +800,8 @@ fn render_ui(f: &mut Frame, app: &TuiApp) {
     render_left_pane(f, body_chunks[0], app);
     render_right_pane(f, body_chunks[1], app);
 
-    let footer = Paragraph::new(
-        " Tab/1-5 Abas | Up/Down Selecionar | Space Opcao | Enter/r Executar | p Plan | PgUp/PgDn Log | q Sair ",
-    )
-    .style(Style::default().fg(Color::DarkGray));
+    let footer = Paragraph::new(linuxbox_i18n::t(linuxbox_i18n::MsgKey::TuiFooterBar))
+        .style(Style::default().fg(Color::DarkGray));
     f.render_widget(footer, root_chunks[3]);
 }
 
@@ -840,10 +845,14 @@ fn render_right_pane(f: &mut Frame, area: Rect, app: &TuiApp) {
                     })
                     .collect()
             } else {
-                vec![Line::from("Pressione Enter para executar a suite SSH selecionada.")]
+                vec![Line::from(linuxbox_i18n::t(linuxbox_i18n::MsgKey::TuiSshHint))]
             };
             Paragraph::new(lines)
-                .block(Block::default().borders(Borders::ALL).title("Resultado dos Checks SSH"))
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .title(linuxbox_i18n::t(linuxbox_i18n::MsgKey::TuiPanelSshResults)),
+                )
                 .wrap(Wrap { trim: true })
         }
         TabKind::Config => {
@@ -852,11 +861,15 @@ fn render_right_pane(f: &mut Frame, area: Rect, app: &TuiApp) {
                 Line::from(format!("Profiles: {}", app.ctx.config.profiles.join(", "))),
                 Line::from(format!("Audio: {} | Xorg: {}", app.ctx.config.desktop.audio_output.as_str(), app.ctx.plan.xorg_driver.as_str())),
                 Line::from(format!("zRAM: {}MB ({}) | Swappiness: {}", app.ctx.plan.zram_mb, app.ctx.plan.zram_algo, app.ctx.plan.swappiness)),
-                Line::from(format!("LEDs: {} mapeados | Estados: {} | Protected: {}", app.ctx.board.leds.len(), app.ctx.board.led_states.len(), app.ctx.board.protected_gpios.len())),
-                Line::from(format!("Maskrom destrutivo por ADC: {}", app.ctx.board.buttons.allow_destructive_maskrom)),
+                Line::from(format!("LEDs: {} | States: {} | Protected: {}", app.ctx.board.leds.len(), app.ctx.board.led_states.len(), app.ctx.board.protected_gpios.len())),
+                Line::from(format!("Maskrom ADC destructive: {}", app.ctx.board.buttons.allow_destructive_maskrom)),
             ];
             Paragraph::new(lines)
-                .block(Block::default().borders(Borders::ALL).title("Resumo SSOT Ativo"))
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .title(linuxbox_i18n::t(linuxbox_i18n::MsgKey::TuiPanelSsot)),
+                )
                 .wrap(Wrap { trim: true })
         }
         _ => {
@@ -888,7 +901,11 @@ fn render_right_pane(f: &mut Frame, area: Rect, app: &TuiApp) {
                 })
                 .collect();
             Paragraph::new(lines)
-                .block(Block::default().borders(Borders::ALL).title("Pipeline Sequencial [1/7 -> 7/7]"))
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .title(linuxbox_i18n::t(linuxbox_i18n::MsgKey::TuiPanelPipeline)),
+                )
                 .wrap(Wrap { trim: true })
         }
     };
@@ -896,7 +913,11 @@ fn render_right_pane(f: &mut Frame, area: Rect, app: &TuiApp) {
 
     let log_lines: Vec<Line> = app.logs.iter().map(|l| Line::from(l.as_str())).collect();
     let logs = Paragraph::new(log_lines)
-        .block(Block::default().borders(Borders::ALL).title("Logs ao Vivo"))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(linuxbox_i18n::t(linuxbox_i18n::MsgKey::TuiPanelLogs)),
+        )
         .wrap(Wrap { trim: false })
         .scroll((app.log_scroll, 0));
     f.render_widget(logs, split[1]);

@@ -1,0 +1,66 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "I18nCatalogSchema",
+  "type": "object",
+  "required": [
+    "default_locale",
+    "kodi_po",
+    "messages",
+    "schema_version",
+    "supported_locales"
+  ],
+  "properties": {
+    "default_locale": {
+      "type": "string"
+    },
+    "kodi_po": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
+    },
+    "messages": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "schema_version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "supported_locales": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/I18nLocaleMeta"
+      }
+    }
+  },
+  "definitions": {
+    "I18nLocaleMeta": {
+      "type": "object",
+      "required": [
+        "kodi_code",
+        "tag"
+      ],
+      "properties": {
+        "kodi_code": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

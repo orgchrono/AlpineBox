@@ -642,6 +642,7 @@ dependencies = [
  "flate2",
  "hex",
  "image",
+ "linuxbox-i18n",
  "linuxbox-schema",
  "ratatui",
  "serde",
@@ -654,9 +655,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "linuxbox-i18n"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "linuxbox-schema"
 version = "0.1.0"
 dependencies = [
+ "linuxbox-i18n",
  "schemars",
  "serde",
  "serde_json",

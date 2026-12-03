@@ -44,7 +44,7 @@ pub struct EditionSpec {
 }
 
 fn default_builder_target() -> String {
-    "fusion".to_string()
+    crate::defaults::DEFAULTS.defaults.edition.clone()
 }
 
 fn default_estimated_ram_mb() -> u32 {

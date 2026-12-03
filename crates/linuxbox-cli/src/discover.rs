@@ -9,7 +9,7 @@ use crate::context::AppContext;
 use crate::ssh::run_ssh_command;
 
 pub fn has_ssh_banner(ip: IpAddr, timeout: Duration) -> bool {
-    let addr = SocketAddr::new(ip, 22);
+    let addr = SocketAddr::new(ip, linuxbox_schema::DEFAULTS.network.ssh_port);
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, timeout) else {
         return false;
     };
@@ -61,7 +61,7 @@ fn resolve_hostname_candidates(ctx: &AppContext) -> Vec<String> {
         if h.trim().is_empty() {
             continue;
         }
-        if let Ok(addrs) = (h.as_str(), 22u16).to_socket_addrs() {
+        if let Ok(addrs) = (h.as_str(), linuxbox_schema::DEFAULTS.network.ssh_port).to_socket_addrs() {
             for sa in addrs {
                 if let IpAddr::V4(v4) = sa.ip()
                     && !v4.is_loopback()

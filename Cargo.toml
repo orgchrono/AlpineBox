@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/linuxbox-schema", "crates/linuxbox-cli"]
+members = ["crates/linuxbox-i18n", "crates/linuxbox-schema", "crates/linuxbox-cli"]
 
 [workspace.package]
 version = "0.1.0"

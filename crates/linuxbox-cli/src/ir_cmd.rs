@@ -13,23 +13,23 @@ use crate::ssh::{resolve_ssh_target, run_interactive_ssh, run_remote_python, run
 
 #[derive(Debug, Subcommand)]
 pub enum IrAction {
-    /// Captura scancodes IR ao vivo (NEC) pressionando teclas no controle fisico
+    /// Capture live IR scancodes on physical remote
     Capture {
         #[arg(long)]
         host: Option<String>,
-        #[arg(long, default_value_t = 25)]
-        duration: u64,
+        #[arg(long)]
+        duration: Option<u64>,
         #[arg(long, default_value = "custom-remote")]
         remote_id: String,
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Exibe mapa dual-mode LinuxTV vs PCBox definido em remotes/<id>.toml
+    /// Show dual-mode LinuxTV vs PCBox remote action table
     Map {
         #[arg(long)]
         remote: Option<String>,
     },
-    /// Audita ir-mouse-daemon, /etc/linuxbox/ir-actions.json, keymaps e receptor /dev/input/event*
+    /// Audit IR daemon, actions JSON, keymaps, and /dev/input/event*
     Test {
         #[arg(long)]
         host: Option<String>,
@@ -50,7 +50,7 @@ struct CaptureJsonPayload {
 }
 
 fn default_proto() -> String {
-    "nec".to_string()
+    linuxbox_schema::DEFAULTS.ir.protocol.clone()
 }
 
 fn pick_host(ctx: &mut AppContext, host_opt: Option<&str>) -> Result<String> {
@@ -82,17 +82,18 @@ pub fn render_ir_map_table(spec: &RemoteSpec) -> String {
     keys.dedup();
 
     let mut out = format!(
-        "Remote: {} ({}) | protocol={} variant={} keymap={}\n\
-         {:<18} {:<24} {:<24}\n\
-         {}\n",
-        spec.id,
-        spec.name,
-        spec.protocol,
-        spec.variant,
-        spec.keymap_file,
-        "LINUX_KEY",
-        "LINUXTV_ACTION",
-        "PCBOX_ACTION",
+        "{}\n{}\n{}\n",
+        linuxbox_i18n::tf(
+            linuxbox_i18n::MsgKey::CliIrTableHeaderMeta,
+            &[
+                ("id", &spec.id),
+                ("name", &spec.name),
+                ("protocol", &spec.protocol),
+                ("variant", &spec.variant),
+                ("keymap", &spec.keymap_file),
+            ],
+        ),
+        linuxbox_i18n::t(linuxbox_i18n::MsgKey::CliIrTableCols),
         "-".repeat(68)
     );
     for k in keys {
@@ -114,6 +115,7 @@ pub fn render_ir_map_table(spec: &RemoteSpec) -> String {
 }
 
 pub fn handle_ir(ctx: &mut AppContext, action: IrAction) -> Result<()> {
+    let paths = &linuxbox_schema::DEFAULTS.paths;
     match action {
         IrAction::Map { remote } => {
             let rem_id = remote
@@ -122,10 +124,18 @@ pub fn handle_ir(ctx: &mut AppContext, action: IrAction) -> Result<()> {
                 .filter(|s| !s.is_empty())
                 .map(String::from)
                 .unwrap_or_else(|| ctx.plan.effective_remote_id());
-            let spec = load_remote(&ctx.root.join("remotes"), &rem_id)
-                .with_context(|| format!("Failed to load remote '{rem_id}'"))?;
-            validate_remote(&spec)
-                .map_err(|e| anyhow::anyhow!("Invalid remote '{rem_id}': {e}"))?;
+            let spec = load_remote(&ctx.root.join("remotes"), &rem_id).with_context(|| {
+                linuxbox_i18n::tf(linuxbox_i18n::MsgKey::ErrorsIrLoadFailed, &[("id", &rem_id)])
+            })?;
+            validate_remote(&spec).map_err(|e| {
+                anyhow::anyhow!(
+                    "{}",
+                    linuxbox_i18n::tf(
+                        linuxbox_i18n::MsgKey::ErrorsIrInvalidSpec,
+                        &[("id", &rem_id), ("err", &e.to_string())],
+                    )
+                )
+            })?;
             print!("{}", render_ir_map_table(&spec));
         }
         IrAction::Capture {
@@ -134,17 +144,23 @@ pub fn handle_ir(ctx: &mut AppContext, action: IrAction) -> Result<()> {
             remote_id,
             out,
         } => {
+            let dur = duration.unwrap_or(linuxbox_schema::DEFAULTS.ir.capture_default_sec);
             let ip = pick_host(ctx, host.as_deref())?;
             println!(
-                "[ir] Pressione as teclas no controle IR em {ip} durante {duration}s..."
+                "{}",
+                linuxbox_i18n::tf(
+                    linuxbox_i18n::MsgKey::CliIrCapturePrompt,
+                    &[("host", &ip), ("sec", &dur.to_string())],
+                )
             );
+            let ir_daemon = paths.ir_daemon_bin.as_str();
             let cap_cmd = if ctx.config.device.user == "root" {
                 format!(
-                    "/usr/bin/python3 -u /usr/local/bin/ir-mouse-daemon --capture-json {duration} > /tmp/linuxbox-ir-capture.raw"
+                    "/usr/bin/python3 -u {ir_daemon} --capture-json {dur} > /tmp/linuxbox-ir-capture.raw"
                 )
             } else {
                 format!(
-                    "sudo /usr/bin/python3 -u /usr/local/bin/ir-mouse-daemon --capture-json {duration} > /tmp/linuxbox-ir-capture.raw"
+                    "sudo /usr/bin/python3 -u {ir_daemon} --capture-json {dur} > /tmp/linuxbox-ir-capture.raw"
                 )
             };
             run_interactive_ssh(&ip, &ctx.config.device, Some(&cap_cmd))?;
@@ -158,16 +174,25 @@ pub fn handle_ir(ctx: &mut AppContext, action: IrAction) -> Result<()> {
             let json_line = raw
                 .lines()
                 .find_map(|l| l.strip_prefix("LINUXBOX_IR_CAPTURE_JSON:"))
-                .ok_or_else(|| anyhow::anyhow!("Missing LINUXBOX_IR_CAPTURE_JSON marker in capture output"))?;
+                .ok_or_else(|| anyhow::anyhow!("{}", linuxbox_i18n::t(linuxbox_i18n::MsgKey::ErrorsIrCaptureMissing)))?;
             let parsed: CaptureJsonPayload = serde_json::from_str(json_line)?;
             if !parsed.ok {
-                bail!("IR capture failed: {}", parsed.error);
+                bail!(
+                    "{}: {}",
+                    linuxbox_i18n::tf(linuxbox_i18n::MsgKey::ErrorsIrCaptureFailed, &[("host", &ip)]),
+                    parsed.error
+                );
             }
             println!(
-                "[ir] Protocolo: {} | Eventos: {} | Scancodes distintos: {}",
-                parsed.protocol,
-                parsed.events.len(),
-                parsed.scancodes.len()
+                "{}",
+                linuxbox_i18n::tf(
+                    linuxbox_i18n::MsgKey::CliIrCaptureStats,
+                    &[
+                        ("protocol", &parsed.protocol),
+                        ("events", &parsed.events.len().to_string()),
+                        ("scancodes", &parsed.scancodes.len().to_string()),
+                    ],
+                )
             );
             let mut sorted: Vec<(&String, &String)> = parsed.scancodes.iter().collect();
             sorted.sort_by(|a, b| a.0.cmp(b.0));
@@ -178,12 +203,18 @@ pub fn handle_ir(ctx: &mut AppContext, action: IrAction) -> Result<()> {
 
             if let Some(out_path) = out {
                 let mut scancodes_map = BTreeMap::new();
+                let mut captured_power = Vec::new();
                 for (sc, key_name) in sorted {
                     let eff_key = if key_name.trim().is_empty() {
                         "KEY_UNKNOWN".to_string()
                     } else {
                         key_name.trim().to_string()
                     };
+                    if eff_key == "KEY_POWER"
+                        && let Some(val) = linuxbox_schema::parse_hex_or_dec_u32(sc)
+                    {
+                        captured_power.push(val);
+                    }
                     scancodes_map.insert(sc.clone(), eff_key);
                 }
                 let rem_spec = RemoteSpec {
@@ -193,7 +224,7 @@ pub fn handle_ir(ctx: &mut AppContext, action: IrAction) -> Result<()> {
                     protocol: parsed.protocol.clone(),
                     variant: parsed.protocol,
                     keymap_file: format!("{remote_id}.toml"),
-                    power_scancodes: vec![0x40404d],
+                    power_scancodes: captured_power,
                     scancodes: scancodes_map,
                     actions: RemoteActionsSpec::default(),
                 };
@@ -202,69 +233,126 @@ pub fn handle_ir(ctx: &mut AppContext, action: IrAction) -> Result<()> {
                 }
                 let toml_txt = toml::to_string_pretty(&rem_spec)?;
                 fs::write(&out_path, toml_txt.replace("\r\n", "\n"))?;
-                println!("[ir] RemoteSpec salvo em '{}'", out_path.display());
+                println!(
+                    "{}",
+                    linuxbox_i18n::tf(
+                        linuxbox_i18n::MsgKey::CliIrCaptureSaved,
+                        &[("path", &out_path.display().to_string())],
+                    )
+                );
             }
         }
         IrAction::Test { host } => {
             let ip = pick_host(ctx, host.as_deref())?;
-            let py = r#"import glob, json, os, subprocess
-out = {
+            let actions_path = paths.ir_actions_json.as_str();
+            let last_events_path = paths.ir_last_events_file.as_str();
+            let keymaps_dir = paths.rc_keymaps_dir.as_str();
+            let py = format!(
+                r#"import glob, json, os, subprocess
+ACTIONS_PATH = {actions_path:?}
+LAST_EVENTS_PATH = {last_events_path:?}
+KEYMAPS_DIR = {keymaps_dir:?}
+out = {{
     "daemon_running": False,
     "init_default": os.path.islink("/etc/runlevels/default/ir-remote"),
-    "ir_actions_exists": os.path.isfile("/etc/linuxbox/ir-actions.json"),
+    "ir_actions_exists": os.path.isfile(ACTIONS_PATH),
     "linuxtv_keys": 0,
     "pcbox_keys": 0,
-    "keymaps": sorted(os.listdir("/etc/rc_keymaps")) if os.path.isdir("/etc/rc_keymaps") else [],
+    "keymaps": sorted(os.listdir(KEYMAPS_DIR)) if os.path.isdir(KEYMAPS_DIR) else [],
     "devices": [],
     "last_events": [],
-}
+}}
 ps = subprocess.run(["pgrep", "-af", "ir-mouse-daemon"], capture_output=True, text=True)
 out["daemon_running"] = (ps.returncode == 0 and bool(ps.stdout.strip()))
 if out["ir_actions_exists"]:
-    data = json.load(open("/etc/linuxbox/ir-actions.json", encoding="utf-8"))
+    data = json.load(open(ACTIONS_PATH, encoding="utf-8"))
     modes = data.get("modes") if isinstance(data.get("modes"), dict) else data
-    out["linuxtv_keys"] = len(modes.get("linuxtv", {}))
-    out["pcbox_keys"] = len(modes.get("pcbox", {}))
-if os.path.isfile("/run/linuxbox-ir-last.json"):
+    out["linuxtv_keys"] = len(modes.get("linuxtv", {{}}))
+    out["pcbox_keys"] = len(modes.get("pcbox", {{}}))
+if os.path.isfile(LAST_EVENTS_PATH):
     try:
-        ev = json.load(open("/run/linuxbox-ir-last.json", encoding="utf-8", errors="ignore"))
+        ev = json.load(open(LAST_EVENTS_PATH, encoding="utf-8", errors="ignore"))
         if isinstance(ev, list):
             out["last_events"] = ev[-5:]
     except Exception:
         pass
 for ev in sorted(glob.glob("/dev/input/event*")):
-    name_f = f"/sys/class/input/{os.path.basename(ev)}/device/name"
-    real = os.path.realpath(f"/sys/class/input/{os.path.basename(ev)}/device").lower()
+    name_f = f"/sys/class/input/{{os.path.basename(ev)}}/device/name"
+    real = os.path.realpath(f"/sys/class/input/{{os.path.basename(ev)}}/device").lower()
     nm = open(name_f, encoding="utf-8", errors="ignore").read().strip() if os.path.isfile(name_f) else ""
     if "/rc/" in real or any(t in nm.lower() for t in ("ir", "rockchip", "gpio-keys", "adc-keys")):
-        out["devices"].append({"event": ev, "name": nm})
+        out["devices"].append({{"event": ev, "name": nm}})
 print("LINUXBOX_IR_TEST_JSON:" + json.dumps(out))
-"#;
-            let res = run_remote_python(&ip, &ctx.config.device, py, true)?;
+"#
+            );
+            let res = run_remote_python(&ip, &ctx.config.device, &py, true)?;
             if !res.status.success() {
-                bail!("IR remote test failed on {ip}: {}", String::from_utf8_lossy(&res.stderr));
+                bail!(
+                    "{}",
+                    linuxbox_i18n::tf(
+                        linuxbox_i18n::MsgKey::ErrorsIrTestFailed,
+                        &[
+                            ("host", &ip),
+                            ("stderr", &String::from_utf8_lossy(&res.stderr)),
+                        ],
+                    )
+                );
             }
             let stdout = String::from_utf8_lossy(&res.stdout);
             let line = stdout
                 .lines()
                 .find_map(|l| l.strip_prefix("LINUXBOX_IR_TEST_JSON:"))
-                .ok_or_else(|| anyhow::anyhow!("Missing LINUXBOX_IR_TEST_JSON output"))?;
+                .ok_or_else(|| anyhow::anyhow!("{}", linuxbox_i18n::t(linuxbox_i18n::MsgKey::ErrorsIrTestMissing)))?;
             let val: serde_json::Value = serde_json::from_str(line)?;
             let daemon_ok = val["daemon_running"].as_bool().unwrap_or(false);
             let actions_ok = val["ir_actions_exists"].as_bool().unwrap_or(false);
             let ltv_k = val["linuxtv_keys"].as_u64().unwrap_or(0);
             let pc_k = val["pcbox_keys"].as_u64().unwrap_or(0);
             println!(
-                "[ir-test] host={ip} | daemon={daemon_ok} | init_default={} | actions={actions_ok} (linuxtv={ltv_k}, pcbox={pc_k})",
-                val["init_default"].as_bool().unwrap_or(false)
+                "{}",
+                linuxbox_i18n::tf(
+                    linuxbox_i18n::MsgKey::CliIrTestSummary,
+                    &[
+                        ("host", &ip),
+                        ("daemon", &daemon_ok.to_string()),
+                        (
+                            "init_default",
+                            &val["init_default"].as_bool().unwrap_or(false).to_string(),
+                        ),
+                        ("actions", &actions_ok.to_string()),
+                        ("linuxtv_keys", &ltv_k.to_string()),
+                        ("pcbox_keys", &pc_k.to_string()),
+                    ],
+                )
             );
-            println!("[ir-test] keymaps={}", val["keymaps"]);
-            println!("[ir-test] devices={}", val["devices"]);
+            println!(
+                "{}",
+                linuxbox_i18n::tf(
+                    linuxbox_i18n::MsgKey::CliIrTestKeymaps,
+                    &[("keymaps", &val["keymaps"].to_string())],
+                )
+            );
+            println!(
+                "{}",
+                linuxbox_i18n::tf(
+                    linuxbox_i18n::MsgKey::CliIrTestDevices,
+                    &[("devices", &val["devices"].to_string())],
+                )
+            );
             if val["last_events"].as_array().is_some_and(|a| !a.is_empty()) {
-                println!("[ir-test] last_events={}", val["last_events"]);
+                println!(
+                    "{}",
+                    linuxbox_i18n::tf(
+                        linuxbox_i18n::MsgKey::CliIrTestLastEvents,
+                        &[("events", &val["last_events"].to_string())],
+                    )
+                );
             }
             if !daemon_ok || !actions_ok || ltv_k == 0 || pc_k == 0 {
-                bail!("IR subsystem audit failed on {ip}");
+                bail!(
+                    "{}",
+                    linuxbox_i18n::tf(linuxbox_i18n::MsgKey::ErrorsIrAuditFailed, &[("host", &ip)])
+                );
             }
         }
     }

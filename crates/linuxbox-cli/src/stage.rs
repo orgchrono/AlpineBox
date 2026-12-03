@@ -198,6 +198,14 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
     fs::write(lb_etc.join("profiles.json"), catalog_json)?;
     let sources_json = serde_json::to_string_pretty(&ctx.sources)? + "\n";
     fs::write(lb_etc.join("sources.json"), sources_json)?;
+    fs::write(
+        lb_etc.join("constants.json"),
+        linuxbox_schema::DEFAULTS.to_constants_json()?,
+    )?;
+    fs::write(
+        lb_etc.join("i18n.json"),
+        linuxbox_i18n::export_i18n_json(&linuxbox_schema::DEFAULTS.defaults.lang)?,
+    )?;
 
     fs::create_dir_all(rootfs.join("etc/modprobe.d"))?;
     fs::write(

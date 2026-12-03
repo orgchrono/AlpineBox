@@ -10,6 +10,7 @@ name = "linuxbox"
 path = "src/main.rs"
 
 [dependencies]
+linuxbox-i18n = { path = "../linuxbox-i18n" }
 linuxbox-schema = { path = "../linuxbox-schema" }
 anyhow = "1"
 chrono = "0.4"

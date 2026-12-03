@@ -156,7 +156,7 @@ impl ResolvedPlan {
             .map(|r| r.id.clone())
             .or_else(|| self.config.remote.clone())
             .or_else(|| self.board.ir.remote.clone())
-            .unwrap_or_else(|| "btv-e9-nec".to_string())
+            .unwrap_or_else(|| crate::defaults::DEFAULTS.defaults.remote.clone())
     }
 
     pub fn effective_keymap_filename(&self) -> String {
@@ -225,7 +225,11 @@ impl ResolvedPlan {
         let doc = serde_json::json!({
             "remote_id": self.effective_remote_id(),
             "protocol": protocol,
-            "keymap": format!("/etc/rc_keymaps/{}", self.effective_keymap_filename()),
+            "keymap": format!(
+                "{}/{}",
+                crate::defaults::DEFAULTS.paths.rc_keymaps_dir,
+                self.effective_keymap_filename()
+            ),
             "power_scancodes": power_hex,
             "linuxtv": linuxtv_map,
             "pcbox": pcbox_map,
@@ -258,7 +262,7 @@ impl ResolvedPlan {
         let keymap_path = if km.is_empty() {
             String::new()
         } else {
-            format!("/etc/rc_keymaps/{km}")
+            format!("{}/{km}", crate::defaults::DEFAULTS.paths.rc_keymaps_dir)
         };
 
         format!(
@@ -298,7 +302,7 @@ LINUXBOX_MASKROM_HOLD_SEC=\"{}\"\n\
 LINUXBOX_ALLOW_DESTRUCTIVE_MASKROM=\"{}\"\n\
 LINUXBOX_REMOTE_ID=\"{}\"\n\
 LINUXBOX_IR_KEYMAP=\"{}\"\n\
-LINUXBOX_IR_ACTIONS_FILE=\"/etc/linuxbox/ir-actions.json\"\n\
+LINUXBOX_IR_ACTIONS_FILE=\"{}\"\n\
 LINUXBOX_POWER_SCANCODES=\"{}\"\n\
 LINUXBOX_IR_POWER_ACTION=\"{}\"\n\
 LINUXBOX_POWER_TRIPLE_TAP_WINDOW_MS=\"{}\"\n",
@@ -341,6 +345,7 @@ LINUXBOX_POWER_TRIPLE_TAP_WINDOW_MS=\"{}\"\n",
             },
             self.effective_remote_id(),
             keymap_path,
+            crate::defaults::DEFAULTS.paths.ir_actions_json,
             power_codes.join(","),
             self.config.power.button_action.as_str(),
             self.config.power.triple_tap_window_ms,
@@ -572,7 +577,15 @@ pub fn export_json_schemas(out_dir: &Path) -> Result<Vec<PathBuf>, SchemaError> 
     let schemas = [
         ("board.schema.json", serde_json::to_string_pretty(&schema_for!(BoardSpec))?),
         ("config.schema.json", serde_json::to_string_pretty(&schema_for!(UserConfig))?),
+        (
+            "defaults.schema.json",
+            serde_json::to_string_pretty(&schema_for!(crate::defaults::DefaultsSpec))?,
+        ),
         ("edition.schema.json", serde_json::to_string_pretty(&schema_for!(EditionSpec))?),
+        (
+            "i18n.schema.json",
+            serde_json::to_string_pretty(&schema_for!(linuxbox_i18n::I18nCatalogSchema))?,
+        ),
         ("profile.schema.json", serde_json::to_string_pretty(&schema_for!(ProfileSpec))?),
         ("remote.schema.json", serde_json::to_string_pretty(&schema_for!(RemoteSpec))?),
         ("sources.schema.json", serde_json::to_string_pretty(&schema_for!(SourcesManifest))?),

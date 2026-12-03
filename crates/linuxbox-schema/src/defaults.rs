@@ -1,0 +1,154 @@
+use std::sync::LazyLock;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::SchemaError;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct DefaultsValuesSpec {
+    pub board: String,
+    pub edition: String,
+    pub remote: String,
+    pub user: String,
+    pub hostname: String,
+    pub mdns_hostname: String,
+    pub usb_gadget_ip: String,
+    pub locale: String,
+    pub lang: String,
+    pub profiles: Vec<String>,
+    pub keymap_console: String,
+    pub keymap_x11: String,
+    pub theme: String,
+    pub browser: String,
+    pub keymap_file_fallback: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct NetworkDefaultsSpec {
+    pub web_hub_port: u16,
+    pub kodi_jsonrpc_port: u16,
+    pub obs_websocket_port: u16,
+    pub ssh_port: u16,
+    pub kodi_jsonrpc_host: String,
+    pub ssh_default_password: String,
+    pub ssh_connect_timeout_sec: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PathsDefaultsSpec {
+    pub etc_dir: String,
+    pub runtime_env: String,
+    pub constants_json: String,
+    pub i18n_json: String,
+    pub ir_actions_json: String,
+    pub leds_conf: String,
+    pub sources_json: String,
+    pub edition_json: String,
+    pub remote_json: String,
+    pub profiles_json: String,
+    pub manifest_json: String,
+    pub default_mode_file: String,
+    pub xinitrc_file: String,
+    pub rc_keymaps_dir: String,
+    pub backup_dir: String,
+    pub bootloader_backup_name: String,
+    pub power_state_file: String,
+    pub session_mode_file: String,
+    pub standby_hold_file: String,
+    pub ir_last_events_file: String,
+    pub kodi_ipc_dir: String,
+    pub kodi_action_file: String,
+    pub kodi_active_qr_file: String,
+    pub kodi_autofill_file: String,
+    pub ffmpeg_vpu_dir: String,
+    pub wvcompat_so: String,
+    pub led_ctl_bin: String,
+    pub ir_daemon_bin: String,
+    pub mode_switch_bin: String,
+    pub account_hub_bin: String,
+    pub web_hub_bin: String,
+    pub settings_gui_bin: String,
+    pub app_menu_bin: String,
+    pub open_url_bin: String,
+    pub state_relpath: String,
+    pub stage_relpath: String,
+    pub out_relpath: String,
+    pub cache_relpath: String,
+    pub logs_relpath: String,
+    pub backups_relpath: String,
+    pub reports_relpath: String,
+    pub config_filename: String,
+    pub example_config_filename: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct IrDefaultsSpec {
+    pub protocol: String,
+    pub variant: String,
+    pub min_tap_gap_ms: u32,
+    pub triple_tap_window_ms: u32,
+    pub action_debounce_ms: u32,
+    pub mode_switch_debounce_ms: u32,
+    pub mouse_step_px: u32,
+    pub kodi_ipc_poll_ms: u32,
+    pub kodi_jsonrpc_timeout_ms: u32,
+    pub capture_default_sec: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct LedsDefaultsSpec {
+    pub pwm_hz: u32,
+    pub gamma: f64,
+    pub intensity_default_pct: u8,
+    pub intensity_min_pct: u8,
+    pub intensity_max_pct: u8,
+    pub night_dim_standby_pct: u8,
+    pub default_trigger: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct HardwareDefaultsSpec {
+    pub cma_mb: u32,
+    pub kodi_cache_mb: u32,
+    pub zram_mb: u32,
+    pub zram_algo: String,
+    pub swappiness: u32,
+    pub audio_sample_rate: u32,
+    pub audio_channels: u8,
+    pub alsa_hdmi_device: String,
+    pub kodi_hdmi_profile: String,
+    pub legacy_capture_max_pclk_khz: u32,
+    pub boot_timeout_ds: u32,
+    pub cpu_governor: String,
+    pub gpu_governor: String,
+    pub gpu_polling_ms: u32,
+    pub thermal_warn_high_c: u32,
+    pub thermal_warn_clear_c: u32,
+    pub saradc_threshold: u32,
+    pub maskrom_hold_sec: u32,
+    pub uboot_fit_header_bytes: usize,
+    pub uboot_fdt_max_bytes: usize,
+    pub emmc_backup_mib: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct DefaultsSpec {
+    pub defaults: DefaultsValuesSpec,
+    pub network: NetworkDefaultsSpec,
+    pub paths: PathsDefaultsSpec,
+    pub ir: IrDefaultsSpec,
+    pub leds: LedsDefaultsSpec,
+    pub hardware: HardwareDefaultsSpec,
+}
+
+impl DefaultsSpec {
+    pub fn to_constants_json(&self) -> Result<String, SchemaError> {
+        Ok(serde_json::to_string_pretty(self)? + "\n")
+    }
+}
+
+pub static DEFAULTS: LazyLock<DefaultsSpec> = LazyLock::new(|| {
+    let raw = include_str!("../../../catalog/defaults.toml");
+    toml::from_str(raw).expect("valid catalog/defaults.toml")
+});

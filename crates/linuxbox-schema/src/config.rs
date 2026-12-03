@@ -24,7 +24,7 @@ pub struct UserConfig {
 }
 
 fn default_edition() -> String {
-    "fusion".to_string()
+    crate::defaults::DEFAULTS.defaults.edition.clone()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -44,11 +44,11 @@ pub struct DeviceConfig {
 }
 
 fn default_ssh_port() -> u16 {
-    22
+    crate::defaults::DEFAULTS.network.ssh_port
 }
 
 fn default_usb_ip() -> String {
-    "172.16.42.1".to_string()
+    crate::defaults::DEFAULTS.defaults.usb_gadget_ip.clone()
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -365,7 +365,7 @@ impl Default for LedUserConfig {
             preset: LedBehaviorPreset::Standard,
             power_mode: PowerLedMode::GreenPure,
             net_mode: NetLedMode::Activity,
-            intensity_pct: 100,
+            intensity_pct: crate::defaults::DEFAULTS.leds.intensity_default_pct,
             standby_intensity_pct: None,
             effect: LedEffect::Solid,
             effect_speed: LedEffectSpeed::Normal,
@@ -375,7 +375,7 @@ impl Default for LedUserConfig {
 }
 
 fn default_intensity() -> u8 {
-    100
+    crate::defaults::DEFAULTS.leds.intensity_default_pct
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -418,7 +418,7 @@ impl Default for PowerUserConfig {
 }
 
 fn default_triple_tap_window_ms() -> u32 {
-    2500
+    crate::defaults::DEFAULTS.ir.triple_tap_window_ms
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -484,27 +484,27 @@ impl Default for DesktopConfig {
 }
 
 fn default_theme() -> String {
-    "Nura-CyberDark".to_string()
+    crate::defaults::DEFAULTS.defaults.theme.clone()
 }
 
 fn default_browser() -> String {
-    "firefox-esr".to_string()
+    crate::defaults::DEFAULTS.defaults.browser.clone()
 }
 
 fn default_web_hub_port() -> u16 {
-    8080
+    crate::defaults::DEFAULTS.network.web_hub_port
 }
 
 fn default_keymap_console() -> String {
-    "us".to_string()
+    crate::defaults::DEFAULTS.defaults.keymap_console.clone()
 }
 
 fn default_keymap_x11() -> String {
-    "us".to_string()
+    crate::defaults::DEFAULTS.defaults.keymap_x11.clone()
 }
 
 fn default_locale() -> String {
-    "en_US.UTF-8".to_string()
+    crate::defaults::DEFAULTS.defaults.locale.clone()
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]

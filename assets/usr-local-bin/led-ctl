@@ -17,9 +17,46 @@ import sys
 import threading
 import time
 
+def _load_ssot_constants():
+    p = "/etc/linuxbox/constants.json"
+    if os.path.isfile(p):
+        try:
+            with open(p, "r", encoding="utf-8", errors="ignore") as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            pass
+    try:
+        import tomllib
+        cur = os.path.dirname(os.path.abspath(__file__))
+        for _ in range(6):
+            cand = os.path.join(cur, "catalog", "defaults.toml")
+            if os.path.isfile(cand):
+                with open(cand, "rb") as fh:
+                    return tomllib.load(fh)
+            parent = os.path.dirname(cur)
+            if parent == cur:
+                break
+            cur = parent
+    except Exception:
+        pass
+    return {}
+
+
+SSOT_CONSTANTS = _load_ssot_constants()
+_SSOT_PATHS = SSOT_CONSTANTS.get("paths", {})
+_SSOT_LEDS = SSOT_CONSTANTS.get("leds", {})
+_SSOT_HW = SSOT_CONSTANTS.get("hardware", {})
+
 VERSION = "0.9.5"
-CONF_FILE = "/etc/linuxbox/leds.conf"
-STATE_FILE = "/run/linuxbox_power_state"
+CONF_FILE = str(_SSOT_PATHS.get("leds_conf", "/etc/linuxbox/leds.conf"))
+STATE_FILE = str(_SSOT_PATHS.get("power_state_file", "/run/linuxbox_power_state"))
+SESSION_MODE_FILE = str(_SSOT_PATHS.get("session_mode_file", "/run/linuxbox-session-mode"))
+RUNTIME_ENV_DEFAULT = str(_SSOT_PATHS.get("runtime_env", "/etc/linuxbox/runtime.env"))
+PWM_HZ = float(_SSOT_LEDS.get("pwm_hz", 100))
+LED_GAMMA = float(_SSOT_LEDS.get("gamma", 2.0))
+INTENSITY_MIN_PCT = int(_SSOT_LEDS.get("intensity_min_pct", 5))
+INTENSITY_MAX_PCT = int(_SSOT_LEDS.get("intensity_max_pct", 100))
+INTENSITY_DEFAULT_PCT = int(_SSOT_LEDS.get("intensity_default_pct", 100))
 PID_FILE = "/run/linuxbox-led-ctl.pid"
 CALIBRATION_OUT = "/tmp/linuxbox-led-calibration.json"
 BOOT_DONE_FILE = "/run/linuxbox_boot_done"
@@ -33,12 +70,14 @@ LEDS_GPIO_DRIVER_DIR = "/sys/bus/platform/drivers/leds-gpio"
 THERMAL_ZONE_GLOB = "/sys/class/thermal/thermal_zone*/temp"
 
 
-def _read_thermal_thresholds_mc(runtime_env_path="/etc/linuxbox/runtime.env"):
+def _read_thermal_thresholds_mc(runtime_env_path=RUNTIME_ENV_DEFAULT):
     """Reads SSOT thermal warning hysteresis thresholds (millidegrees Celsius)."""
-    high_c, clear_c = 88, 82
+    def_high = int(_SSOT_HW.get("thermal_warn_high_c", 88))
+    def_clear = int(_SSOT_HW.get("thermal_warn_clear_c", 82))
+    high_c, clear_c = def_high, def_clear
     vals = {}
     env_candidates = [runtime_env_path]
-    if runtime_env_path == "/etc/linuxbox/runtime.env":
+    if runtime_env_path == RUNTIME_ENV_DEFAULT:
         env_candidates.append("/etc/btv/runtime.env")
     for cand in env_candidates:
         if os.path.exists(cand):
@@ -53,8 +92,8 @@ def _read_thermal_thresholds_mc(runtime_env_path="/etc/linuxbox/runtime.env"):
             except OSError:
                 pass
     for key, env_keys, default_val in (
-        ("high", ("LINUXBOX_THERMAL_WARN_HIGH_C", "BTV_THERMAL_WARN_HIGH_C"), 88),
-        ("clear", ("LINUXBOX_THERMAL_WARN_CLEAR_C", "BTV_THERMAL_WARN_CLEAR_C"), 82),
+        ("high", ("LINUXBOX_THERMAL_WARN_HIGH_C", "BTV_THERMAL_WARN_HIGH_C"), def_high),
+        ("clear", ("LINUXBOX_THERMAL_WARN_CLEAR_C", "BTV_THERMAL_WARN_CLEAR_C"), def_clear),
     ):
         raw = ""
         for env_key in env_keys:
@@ -1173,14 +1212,14 @@ def _resolve_net_state(
     return find_net(t_idle, "net_green")
 
 
-def compute_effective_drive(state, base_duty=None, intensity_pct=100):
+def compute_effective_drive(state, base_duty=None, intensity_pct=INTENSITY_DEFAULT_PCT):
     """Combina estado base, duty por pino (1..99) e dimmer perceptual gamma 2.0 (5..100%)."""
     st = str(state).strip().lower()
-    pct = max(5, min(100, int(intensity_pct)))
+    pct = max(INTENSITY_MIN_PCT, min(INTENSITY_MAX_PCT, int(intensity_pct)))
     if st in ("low", "hiz"):
         return st, None
     base = 100 if base_duty is None else max(1, min(100, int(base_duty)))
-    scale = (pct / 100.0) ** 2.0 if pct < 100 else 1.0
+    scale = (pct / 100.0) ** LED_GAMMA if pct < INTENSITY_MAX_PCT else 1.0
     eff = int(round(base * scale))
     if eff >= 100:
         return "high", None
@@ -1326,7 +1365,7 @@ class PwmController:
     _BUF_LO = bytearray(64)
     _BUF_HI = bytearray([1] + [0] * 63)
 
-    def __init__(self, gpio, freq_hz=100.0):
+    def __init__(self, gpio, freq_hz=PWM_HZ):
         self.gpio = gpio
         self.period = 1.0 / max(20.0, float(freq_hz))
         self._lock = threading.Lock()
@@ -1809,7 +1848,7 @@ def run_daemon():
 
             session_mode = ""
             try:
-                for sm_path in ("/run/linuxbox-session-mode", "/run/btv-session-mode"):
+                for sm_path in (SESSION_MODE_FILE, "/run/btv-session-mode"):
                     if os.path.exists(sm_path):
                         with open(sm_path, "r", encoding="utf-8") as sm_f:
                             session_mode = sm_f.read().strip().lower()

@@ -155,21 +155,90 @@ DEFAULT_IR_ACTIONS = {
 }
 
 
+def _load_ssot_json(json_path, toml_relpath):
+    if os.path.isfile(json_path):
+        try:
+            with open(json_path, "r", encoding="utf-8", errors="ignore") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict):
+                return data
+        except (OSError, ValueError):
+            pass
+    try:
+        import tomllib
+        cur = os.path.dirname(os.path.abspath(__file__))
+        for _ in range(6):
+            cand = os.path.join(cur, toml_relpath)
+            if os.path.isfile(cand):
+                with open(cand, "rb") as fh:
+                    return tomllib.load(fh)
+            parent = os.path.dirname(cur)
+            if parent == cur:
+                break
+            cur = parent
+    except Exception:
+        pass
+    return {}
+
+
+def _load_ssot_i18n():
+    data = _load_ssot_json("/etc/linuxbox/i18n.json", os.path.join("i18n", "en-US.toml"))
+    if "messages" in data:
+        return data
+    msgs = {}
+    try:
+        import tomllib
+        cur = os.path.dirname(os.path.abspath(__file__))
+        for _ in range(6):
+            i18n_dir = os.path.join(cur, "i18n")
+            if os.path.isdir(i18n_dir):
+                for tag in ("en-US", "pt-BR", "es-ES"):
+                    tf = os.path.join(i18n_dir, f"{tag}.toml")
+                    if os.path.isfile(tf):
+                        with open(tf, "rb") as fh:
+                            msgs[tag] = tomllib.load(fh)
+                break
+            parent = os.path.dirname(cur)
+            if parent == cur:
+                break
+            cur = parent
+    except Exception:
+        pass
+    return {"default_locale": "en-US", "messages": msgs}
+
+
+SSOT_CONST = _load_ssot_json(
+    "/etc/linuxbox/constants.json",
+    os.path.join("catalog", "defaults.toml"),
+)
+SSOT_I18N = _load_ssot_i18n()
+_DEF = SSOT_CONST.get("defaults", {})
+_NET = SSOT_CONST.get("network", {})
+_PATHS = SSOT_CONST.get("paths", {})
+_IR = SSOT_CONST.get("ir", {})
+_HW = SSOT_CONST.get("hardware", {})
+
+
 def load_runtime_env():
     env = {
-        "LINUXBOX_USER": "box",
-        "LINUXBOX_SARADC_THRESHOLD": "120",
-        "LINUXBOX_MASKROM_HOLD_SEC": "5",
+        "LINUXBOX_USER": str(_DEF.get("user", "box")),
+        "LINUXBOX_SARADC_THRESHOLD": str(_HW.get("saradc_threshold", 120)),
+        "LINUXBOX_MASKROM_HOLD_SEC": str(_HW.get("maskrom_hold_sec", 5)),
         "LINUXBOX_ALLOW_DESTRUCTIVE_MASKROM": "0",
-        "LINUXBOX_IR_KEYMAP": "/etc/rc_keymaps/btv_e9.toml",
-        "LINUXBOX_IR_ACTIONS_FILE": "/etc/linuxbox/ir-actions.json",
+        "LINUXBOX_IR_KEYMAP": os.path.join(
+            str(_PATHS.get("rc_keymaps_dir", "/etc/rc_keymaps")),
+            str(_DEF.get("keymap_file_fallback", "linuxbox_remote.toml")),
+        ),
+        "LINUXBOX_IR_ACTIONS_FILE": str(_PATHS.get("ir_actions_json", "/etc/linuxbox/ir-actions.json")),
         "LINUXBOX_POWER_SCANCODES": "0x140,0x145,0x40,0x00ff40,0xfe0140,0xfb0408,0x40404d",
         "LINUXBOX_MODE_TOGGLE_SCANCODES": "",
         "LINUXBOX_IR_POWER_ACTION": "standby_3tap_poweroff",
-        "LINUXBOX_POWER_TRIPLE_TAP_WINDOW_MS": "2500",
-        "LINUXBOX_WEB_HUB_PORT": "8080",
+        "LINUXBOX_POWER_TRIPLE_TAP_WINDOW_MS": str(_IR.get("triple_tap_window_ms", 3000)),
+        "LINUXBOX_WEB_HUB_PORT": str(_NET.get("web_hub_port", 8080)),
+        "LINUXBOX_LOCALE": str(_DEF.get("locale", "en_US.UTF-8")),
     }
-    for p in ("/etc/linuxbox/runtime.env", "/etc/btv/runtime.env"):
+    rt_primary = str(_PATHS.get("runtime_env", "/etc/linuxbox/runtime.env"))
+    for p in (rt_primary, "/etc/btv/runtime.env"):
         if os.path.exists(p):
             try:
                 with open(p, "r", encoding="utf-8") as f:
@@ -189,6 +258,39 @@ def load_runtime_env():
     return env
 
 
+def _normalize_ir_lang(raw):
+    low = (raw or "").strip().split(".")[0].replace("_", "-").lower()
+    if low == "pt" or low.startswith("pt-"):
+        return "pt-BR"
+    if low == "es" or low.startswith("es-"):
+        return "es-ES"
+    if low == "en" or low.startswith("en-"):
+        return "en-US"
+    return None
+
+
+def _i18n_ir(key, default_text="", **kwargs):
+    tag = (
+        _normalize_ir_lang(os.environ.get("LINUXBOX_LANG", ""))
+        or _normalize_ir_lang(CFG.get("LINUXBOX_LOCALE", ""))
+        or _normalize_ir_lang(_DEF.get("lang", ""))
+        or "en-US"
+    )
+    msgs = SSOT_I18N.get("messages", {})
+    tmpl = (
+        msgs.get(tag, {}).get("ir", {}).get(key)
+        or msgs.get("en-US", {}).get("ir", {}).get(key)
+        or default_text
+        or key
+    )
+    if kwargs:
+        try:
+            return tmpl.format(**kwargs)
+        except Exception:
+            return tmpl
+    return tmpl
+
+
 CFG = load_runtime_env()
 LINUXBOX_USER = CFG["LINUXBOX_USER"]
 SARADC_THRESHOLD = int(CFG["LINUXBOX_SARADC_THRESHOLD"])
@@ -197,19 +299,34 @@ ALLOW_DESTRUCTIVE_MASKROM = CFG.get("LINUXBOX_ALLOW_DESTRUCTIVE_MASKROM", "0").s
 IR_POWER_ACTION = CFG.get("LINUXBOX_IR_POWER_ACTION", "standby_3tap_poweroff").strip().lower()
 if IR_POWER_ACTION not in ("standby_3tap_poweroff", "standby_toggle", "poweroff"):
     IR_POWER_ACTION = "standby_3tap_poweroff"
+_def_win_ms = int(_IR.get("triple_tap_window_ms", 3000))
 try:
-    TRIPLE_TAP_WINDOW_SEC = max(0.5, min(10.0, int(CFG.get("LINUXBOX_POWER_TRIPLE_TAP_WINDOW_MS", "3000")) / 1000.0))
+    TRIPLE_TAP_WINDOW_SEC = max(0.5, min(10.0, int(CFG.get("LINUXBOX_POWER_TRIPLE_TAP_WINDOW_MS", str(_def_win_ms))) / 1000.0))
 except ValueError:
-    TRIPLE_TAP_WINDOW_SEC = 3.0
-MIN_POWER_TAP_GAP_SEC = 0.22
-WEB_HUB_PORT = int(CFG.get("LINUXBOX_WEB_HUB_PORT", "8080") or 8080)
-IR_KEYMAP_PATH = CFG.get("LINUXBOX_IR_KEYMAP", "/etc/rc_keymaps/btv_e9.toml") or "/etc/rc_keymaps/btv_e9.toml"
-IR_ACTIONS_PATH = CFG.get("LINUXBOX_IR_ACTIONS_FILE", "/etc/linuxbox/ir-actions.json") or "/etc/linuxbox/ir-actions.json"
-POWER_STATE_FILE = "/run/linuxbox_power_state"
-SESSION_MODE_FILE = "/run/linuxbox-session-mode"
-STANDBY_HOLD_FILE = "/run/linuxbox_standby_hold"
-IR_LAST_EVENTS_FILE = "/run/linuxbox-ir-last.json"
-KODI_ACTION_FILE = "/tmp/linuxbox-kodi-ipc/action.json"
+    TRIPLE_TAP_WINDOW_SEC = _def_win_ms / 1000.0
+MIN_POWER_TAP_GAP_SEC = max(0.05, float(_IR.get("min_tap_gap_ms", 220)) / 1000.0)
+ACTION_DEBOUNCE_SEC = max(0.05, float(_IR.get("action_debounce_ms", 350)) / 1000.0)
+MODE_SWITCH_DEBOUNCE_SEC = max(0.2, float(_IR.get("mode_switch_debounce_ms", 2000)) / 1000.0)
+WEB_HUB_PORT = int(CFG.get("LINUXBOX_WEB_HUB_PORT") or _NET.get("web_hub_port", 8080))
+IR_KEYMAP_PATH = CFG.get("LINUXBOX_IR_KEYMAP") or os.path.join(
+    str(_PATHS.get("rc_keymaps_dir", "/etc/rc_keymaps")),
+    str(_DEF.get("keymap_file_fallback", "linuxbox_remote.toml")),
+)
+IR_ACTIONS_PATH = CFG.get("LINUXBOX_IR_ACTIONS_FILE") or str(_PATHS.get("ir_actions_json", "/etc/linuxbox/ir-actions.json"))
+POWER_STATE_FILE = str(_PATHS.get("power_state_file", "/run/linuxbox_power_state"))
+SESSION_MODE_FILE = str(_PATHS.get("session_mode_file", "/run/linuxbox-session-mode"))
+STANDBY_HOLD_FILE = str(_PATHS.get("standby_hold_file", "/run/linuxbox_standby_hold"))
+IR_LAST_EVENTS_FILE = str(_PATHS.get("ir_last_events_file", "/run/linuxbox-ir-last.json"))
+KODI_ACTION_FILE = str(_PATHS.get("kodi_action_file", "/tmp/linuxbox-kodi-ipc/action.json"))
+LED_CTL_BIN = str(_PATHS.get("led_ctl_bin", "/usr/local/bin/led-ctl"))
+MODE_SWITCH_BIN = str(_PATHS.get("mode_switch_bin", "/usr/local/bin/mode-switch"))
+SETTINGS_GUI_BIN = str(_PATHS.get("settings_gui_bin", "/usr/local/bin/settings-gui"))
+APP_MENU_BIN = str(_PATHS.get("app_menu_bin", "/usr/local/bin/app-menu"))
+OPEN_URL_BIN = str(_PATHS.get("open_url_bin", "/usr/local/bin/open-url"))
+KODI_JSONRPC_HOST = str(_NET.get("kodi_jsonrpc_host", "127.0.0.1"))
+KODI_JSONRPC_PORT = int(_NET.get("kodi_jsonrpc_port", 8085))
+KODI_JSONRPC_URL = f"http://{KODI_JSONRPC_HOST}:{KODI_JSONRPC_PORT}/jsonrpc"
+KODI_JSONRPC_TIMEOUT_SEC = max(0.3, float(_IR.get("kodi_jsonrpc_timeout_ms", 1500)) / 1000.0)
 POWER_SCANCODES = set()
 MODE_TOGGLE_SCANCODES = set()
 MAPPED_KEYMAP_SCANCODES = set()
@@ -274,7 +391,7 @@ last_power_ts = 0.0
 last_mode_toggle_ts = 0.0
 last_action_ts = {}
 power_tap_count = 0
-STEP = 18
+STEP = int(_IR.get("mouse_step_px", 18))
 
 
 def parse_rc_keymap_toml(keymap_path=None):
@@ -488,10 +605,7 @@ def monitor_physical_update_button():
         time.sleep(0.25)
 
 
-KODI_JSONRPC_URL = "http://127.0.0.1:8085/jsonrpc"
-
-
-def _kodi_jsonrpc(method: str, params=None, timeout: float = 1.5):
+def _kodi_jsonrpc(method: str, params=None, timeout: float = KODI_JSONRPC_TIMEOUT_SEC):
     """Best-effort JSON-RPC call against local Kodi LinuxTV."""
     payload = {"jsonrpc": "2.0", "method": method, "id": 1}
     if params is not None:
@@ -645,7 +759,7 @@ def set_hdmi_and_leds(wake_up):
             open(fb, "w", encoding="utf-8").write(blank_val)
         except OSError:
             pass
-    subprocess.Popen(["/usr/local/bin/led-ctl", "--wake" if wake_up else "--standby"])
+    subprocess.Popen([LED_CTL_BIN, "--wake" if wake_up else "--standby"])
     if not wake_up and drm_nodes:
         t = threading.Timer(1.2, _enforce_drm_hdmi_standby_if_still_active)
         t.daemon = True
@@ -671,17 +785,21 @@ def handle_power_button():
     if IR_POWER_ACTION == "standby_3tap_poweroff" and power_tap_count == 2 and is_linuxtv_mode():
         _kodi_jsonrpc(
             "GUI.ShowNotification",
-            {"title": "LinuxBox", "message": "Power 2/3 — pressione +1x para desligar", "displaytime": 2000},
+            {
+                "title": _i18n_ir("title", "LinuxBox"),
+                "message": _i18n_ir("power_tap_2_of_3", "Power 2/3 — press 1 more time to shut down"),
+                "displaytime": 2000,
+            },
             timeout=0.4,
         )
     set_hdmi_and_leds(wake_up=_is_standby_active())
 
 
 def handle_mode_switch(target_mode=None):
-    """Switches between PCBox (E16) and LinuxTV (Kodi GBM) with 2.0s debounce."""
+    """Switches between PCBox (E16) and LinuxTV (Kodi GBM) with SSOT debounce."""
     global last_mode_toggle_ts
     now = time.time()
-    if now - last_mode_toggle_ts < 2.0:
+    if now - last_mode_toggle_ts < MODE_SWITCH_DEBOUNCE_SEC:
         return False
     last_mode_toggle_ts = now
     if in_standby or _is_standby_active():
@@ -692,7 +810,7 @@ def handle_mode_switch(target_mode=None):
         target = "linuxtv"
     else:
         target = "pcbox" if is_linuxtv_mode() else "linuxtv"
-    subprocess.Popen(["/usr/local/bin/mode-switch", target])
+    subprocess.Popen([MODE_SWITCH_BIN, target])
     return True
 
 
@@ -705,7 +823,7 @@ def cycle_led_preset():
     cur = "standard"
     try:
         res = subprocess.run(
-            ["/usr/bin/python3", "/usr/local/bin/led-ctl", "--status-json"],
+            ["/usr/bin/python3", LED_CTL_BIN, "--status-json"],
             capture_output=True,
             text=True,
             timeout=2,
@@ -715,7 +833,7 @@ def cycle_led_preset():
     except Exception:
         pass
     nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else order[0]
-    subprocess.Popen(["/usr/bin/python3", "/usr/local/bin/led-ctl", "--preset", nxt])
+    subprocess.Popen(["/usr/bin/python3", LED_CTL_BIN, "--preset", nxt])
     return nxt
 
 
@@ -746,7 +864,7 @@ def dispatch_semantic_action(action: str, in_linuxtv: bool, actions_map=None) ->
         return "ignored_standby"
 
     now = time.time()
-    if now - last_action_ts.get(act, 0.0) < 0.35:
+    if now - last_action_ts.get(act, 0.0) < ACTION_DEBOUNCE_SEC:
         return "debounced"
     last_action_ts[act] = now
 
@@ -761,42 +879,42 @@ def dispatch_semantic_action(action: str, in_linuxtv: bool, actions_map=None) ->
                 "RunScript(service.linuxbox.accounts,status)",
                 "Addons.ExecuteAddon",
                 {"addonid": "service.linuxbox.accounts", "params": ["status"]},
-                label="Contas & QR",
+                label=_i18n_ir("accounts_label", "Accounts & QR"),
             )
         elif op == "free_tv":
             _dispatch_kodi_direct(
                 'ActivateWindow(10025,"plugin://slyguy.pluto.tv.provider/",return)',
                 "GUI.ActivateWindow",
                 {"window": "videos", "parameters": ["plugin://slyguy.pluto.tv.provider/", "return"]},
-                label="TV Ao Vivo Gratuita",
+                label=_i18n_ir("free_tv_label", "Free Live TV"),
             )
         elif op in ("search", "ytfree"):
             _dispatch_kodi_direct(
                 'ActivateWindow(10025,"plugin://plugin.video.linuxbox.ytfree/",return)',
                 "GUI.ActivateWindow",
                 {"window": "videos", "parameters": ["plugin://plugin.video.linuxbox.ytfree/", "return"]},
-                label="YouTube Livre",
+                label=_i18n_ir("ytfree_label", "YouTube Free"),
             )
         elif op == "disney":
             _dispatch_kodi_direct(
                 'ActivateWindow(10025,"plugin://slyguy.disney.plus/",return)',
                 "GUI.ActivateWindow",
                 {"window": "videos", "parameters": ["plugin://slyguy.disney.plus/", "return"]},
-                label="Disney+",
+                label=_i18n_ir("disney_label", "Disney+"),
             )
         elif op == "netflix":
             _dispatch_kodi_direct(
                 "RunScript(service.linuxbox.accounts,open,netflix)",
                 "Addons.ExecuteAddon",
                 {"addonid": "service.linuxbox.accounts", "params": ["open", "netflix"]},
-                label="Netflix",
+                label=_i18n_ir("netflix_label", "Netflix"),
             )
         elif op == "quick_menu":
             _dispatch_kodi_direct(
                 "ActivateWindow(ShutdownMenu)",
                 "GUI.ActivateWindow",
                 {"window": "shutdownmenu"},
-                label="Menu Rapido",
+                label=_i18n_ir("quick_menu_label", "Quick Menu"),
             )
         elif op in ("home", "context_menu"):
             # Handled natively by Kodi linuxbox_remote.xml to avoid double execution
@@ -809,13 +927,13 @@ def dispatch_semantic_action(action: str, in_linuxtv: bool, actions_map=None) ->
             mouse_mode = not mouse_mode
             return f"mouse:{mouse_mode}"
         if op == "settings":
-            run_as_user(["/usr/local/bin/settings-gui"])
+            run_as_user([SETTINGS_GUI_BIN])
         elif op == "app_menu":
-            run_as_user(["/usr/local/bin/app-menu"])
+            run_as_user([APP_MENU_BIN])
         elif op == "web_hub":
-            run_as_user(["/usr/local/bin/open-url", f"http://127.0.0.1:{WEB_HUB_PORT}/"])
+            run_as_user([OPEN_URL_BIN, f"http://{KODI_JSONRPC_HOST}:{WEB_HUB_PORT}/"])
         elif op == "browser":
-            run_as_user(["/usr/local/bin/open-url", "https://www.google.com.br"])
+            run_as_user([OPEN_URL_BIN, "https://www.google.com.br"])
         elif op == "files":
             run_as_user(["pcmanfm"])
         return f"pcbox:{op}"

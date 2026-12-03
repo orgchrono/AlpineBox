@@ -56,9 +56,9 @@ dmesg 2>/dev/null || true
         format!("printf '%s\\n' '{pw}' | sudo -S sh -c '{}'", diag_inner.replace('\'', "'\\''"))
     };
 
-    let msg_collecting = format!(
-        "[logs] Coletando diagnostico de {}@{}...",
-        ctx.config.device.user, target_ip
+    let msg_collecting = linuxbox_i18n::tf(
+        linuxbox_i18n::MsgKey::CliLogsCollecting,
+        &[("user", &ctx.config.device.user), ("host", &target_ip)],
     );
     if !quiet {
         println!("{msg_collecting}");
@@ -78,7 +78,10 @@ dmesg 2>/dev/null || true
     let ts = Local::now().format("%Y%m%d_%H%M%S");
     let out_file = out_dir.join(format!("box_diag_{ts}.log"));
     fs::write(&out_file, &out.stdout)?;
-    let msg_saved = format!("[logs] Relatorio salvo em '{}'", out_file.display());
+    let msg_saved = linuxbox_i18n::tf(
+        linuxbox_i18n::MsgKey::CliLogsSaved,
+        &[("path", &out_file.display().to_string())],
+    );
     if !quiet {
         println!("{msg_saved}");
     }

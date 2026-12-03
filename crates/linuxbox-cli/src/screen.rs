@@ -53,32 +53,82 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>> {
         return Ok(Vec::new());
     }
     if !cleaned.len().is_multiple_of(4) {
-        bail!("Invalid base64 length ({})", cleaned.len());
+        bail!(
+            "{}",
+            linuxbox_i18n::tf(
+                linuxbox_i18n::MsgKey::ErrorsInvalidBase64Len,
+                &[("len", &cleaned.len().to_string())],
+            )
+        );
     }
 
     let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
     let (chunks, _) = cleaned.as_chunks::<4>();
     for (idx, chunk) in chunks.iter().enumerate() {
         let is_last = (idx + 1) * 4 == cleaned.len();
-        let a = val(chunk[0]).ok_or_else(|| anyhow::anyhow!("Invalid base64 char at {idx}:0"))?;
-        let b = val(chunk[1]).ok_or_else(|| anyhow::anyhow!("Invalid base64 char at {idx}:1"))?;
+        let a = val(chunk[0]).ok_or_else(|| {
+            anyhow::anyhow!(
+                "{}",
+                linuxbox_i18n::tf(
+                    linuxbox_i18n::MsgKey::ErrorsInvalidBase64Char,
+                    &[("block", &idx.to_string()), ("pos", "0")],
+                )
+            )
+        })?;
+        let b = val(chunk[1]).ok_or_else(|| {
+            anyhow::anyhow!(
+                "{}",
+                linuxbox_i18n::tf(
+                    linuxbox_i18n::MsgKey::ErrorsInvalidBase64Char,
+                    &[("block", &idx.to_string()), ("pos", "1")],
+                )
+            )
+        })?;
         if chunk[2] == b'=' {
             if chunk[3] != b'=' || !is_last {
-                bail!("Invalid base64 padding at block {idx}");
+                bail!(
+                    "{}",
+                    linuxbox_i18n::tf(
+                        linuxbox_i18n::MsgKey::ErrorsInvalidBase64Pad,
+                        &[("block", &idx.to_string())],
+                    )
+                );
             }
             out.push((a << 2) | (b >> 4));
             continue;
         }
-        let c = val(chunk[2]).ok_or_else(|| anyhow::anyhow!("Invalid base64 char at {idx}:2"))?;
+        let c = val(chunk[2]).ok_or_else(|| {
+            anyhow::anyhow!(
+                "{}",
+                linuxbox_i18n::tf(
+                    linuxbox_i18n::MsgKey::ErrorsInvalidBase64Char,
+                    &[("block", &idx.to_string()), ("pos", "2")],
+                )
+            )
+        })?;
         if chunk[3] == b'=' {
             if !is_last {
-                bail!("Invalid base64 padding at block {idx}");
+                bail!(
+                    "{}",
+                    linuxbox_i18n::tf(
+                        linuxbox_i18n::MsgKey::ErrorsInvalidBase64Pad,
+                        &[("block", &idx.to_string())],
+                    )
+                );
             }
             out.push((a << 2) | (b >> 4));
             out.push((b << 4) | (c >> 2));
             continue;
         }
-        let d = val(chunk[3]).ok_or_else(|| anyhow::anyhow!("Invalid base64 char at {idx}:3"))?;
+        let d = val(chunk[3]).ok_or_else(|| {
+            anyhow::anyhow!(
+                "{}",
+                linuxbox_i18n::tf(
+                    linuxbox_i18n::MsgKey::ErrorsInvalidBase64Char,
+                    &[("block", &idx.to_string()), ("pos", "3")],
+                )
+            )
+        })?;
         out.push((a << 2) | (b >> 4));
         out.push((b << 4) | (c >> 2));
         out.push((c << 6) | d);
@@ -88,11 +138,15 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>> {
 
 fn build_remote_capture_py(mode: ScreenMode, kodi_user: &str) -> String {
     let mode_str = mode.as_str();
+    let ipc_dir = linuxbox_schema::DEFAULTS.paths.kodi_ipc_dir.as_str();
+    let action_path = linuxbox_schema::DEFAULTS.paths.kodi_action_file.as_str();
     format!(
         r#"import base64, json, os, shutil, struct, subprocess, time, zlib
 
 REQ_MODE = {mode_str:?}
 BOX_USER = {kodi_user:?}
+IPC_DIR = {ipc_dir:?}
+ACTION_PATH = {action_path:?}
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 def pids_of(name):
@@ -111,8 +165,8 @@ def detect_mode():
 def capture_kodi():
     import pwd
     shot_path = "/tmp/linuxbox-shot.png"
-    ipc_dir = "/tmp/linuxbox-kodi-ipc"
-    action_path = ipc_dir + "/action.json"
+    ipc_dir = IPC_DIR
+    action_path = ACTION_PATH
     os.makedirs(ipc_dir, exist_ok=True)
     try:
         pw = pwd.getpwnam(BOX_USER)
@@ -124,11 +178,10 @@ def capture_kodi():
         os.chmod(ipc_dir, 0o755)
     except OSError:
         pass
-    for p in (shot_path, "/tmp/linuxbox-kodi-action.json"):
-        try:
-            os.unlink(p)
-        except OSError:
-            pass
+    try:
+        os.unlink(shot_path)
+    except OSError:
+        pass
     payload = {{"builtin": f"TakeScreenshot({{shot_path}})", "label": ""}}
     tmp_act = action_path + ".tmp"
     with open(tmp_act, "w", encoding="utf-8") as fh:
@@ -269,7 +322,7 @@ pub fn run_screen(
 ) -> Result<PathBuf> {
     let out_path = out_opt
         .map(PathBuf::from)
-        .unwrap_or_else(|| ctx.root.join(".linuxbox/screen.png"));
+        .unwrap_or_else(|| ctx.root.join(&linuxbox_schema::DEFAULTS.paths.out_relpath).join("screen.png"));
     if let Some(parent) = out_path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -284,26 +337,50 @@ pub fn run_screen(
                 .status()
                 .context("Failed to execute curl for --obs-url")?;
             if !st.success() {
-                bail!("OBS HTTP snapshot request failed ({st}) for '{trimmed}'");
+                bail!(
+                    "{}",
+                    linuxbox_i18n::tf(
+                        linuxbox_i18n::MsgKey::ErrorsObsHttpFailed,
+                        &[("status", &st.to_string()), ("url", trimmed)],
+                    )
+                );
             }
             let bytes = fs::read(&out_path)?;
             if !bytes.starts_with(PNG_MAGIC) {
-                bail!("Response from '{trimmed}' is not a valid PNG image");
+                bail!(
+                    "{}",
+                    linuxbox_i18n::tf(
+                        linuxbox_i18n::MsgKey::ErrorsObsNotPng,
+                        &[("url", trimmed)],
+                    )
+                );
             }
             println!(
-                "[screen] OBS snapshot salvo em '{}' ({} bytes)",
-                out_path.display(),
-                bytes.len()
+                "{}",
+                linuxbox_i18n::tf(
+                    linuxbox_i18n::MsgKey::CliScreenObsSaved,
+                    &[
+                        ("path", &out_path.display().to_string()),
+                        ("bytes", &bytes.len().to_string()),
+                    ],
+                )
             );
             return Ok(out_path);
         }
+        let obs_port = linuxbox_schema::DEFAULTS.network.obs_websocket_port;
         println!("==================================================================");
-        println!(" OBS STUDIO CAPTURE (HDMI-in / USB3 Video Capture)");
+        println!(" {}", linuxbox_i18n::t(linuxbox_i18n::MsgKey::CliScreenObsHeader));
         println!("==================================================================");
-        println!("  1. Abra OBS Studio no host com WebSocket Server v5 (porta 4455)");
-        println!("  2. Ou forneca um endpoint HTTP de snapshot para baixar PNG:");
-        println!("       linuxbox screen --mode obs --obs-url http://127.0.0.1:4455/snapshot.png");
-        println!("  3. Captura direta na propria Box (sem OBS):");
+        println!(
+            "{}",
+            linuxbox_i18n::tf(
+                linuxbox_i18n::MsgKey::CliScreenObsStep1,
+                &[("port", &obs_port.to_string())],
+            )
+        );
+        println!("{}", linuxbox_i18n::t(linuxbox_i18n::MsgKey::CliScreenObsStep2));
+        println!("       linuxbox screen --mode obs --obs-url http://127.0.0.1:{obs_port}/snapshot.png");
+        println!("{}", linuxbox_i18n::t(linuxbox_i18n::MsgKey::CliScreenObsStep3));
         println!("       linuxbox screen --mode kodi --host <IP>");
         println!("==================================================================");
         return Ok(out_path);
@@ -326,9 +403,15 @@ pub fn run_screen(
     let stderr = String::from_utf8_lossy(&out.stderr);
     if !out.status.success() {
         bail!(
-            "Remote screen capture failed on {ip} ({}): {}",
-            out.status,
-            stderr.trim()
+            "{}",
+            linuxbox_i18n::tf(
+                linuxbox_i18n::MsgKey::ErrorsScreenCaptureFailed,
+                &[
+                    ("host", &ip),
+                    ("status", &out.status.to_string()),
+                    ("stderr", stderr.trim()),
+                ],
+            )
         );
     }
 
@@ -341,17 +424,28 @@ pub fn run_screen(
         .lines()
         .find_map(|l| l.strip_prefix("LINUXBOX_SCREEN_PNG_B64:"))
         .map(str::trim)
-        .ok_or_else(|| anyhow::anyhow!("Missing LINUXBOX_SCREEN_PNG_B64 marker in capture output"))?;
+        .ok_or_else(|| anyhow::anyhow!("{}", linuxbox_i18n::t(linuxbox_i18n::MsgKey::ErrorsScreenMissingMarker)))?;
     let png = decode_base64(b64)?;
     if !png.starts_with(PNG_MAGIC) {
-        bail!("Decoded screen capture is not a valid PNG (len={})", png.len());
+        bail!(
+            "{}",
+            linuxbox_i18n::tf(
+                linuxbox_i18n::MsgKey::ErrorsScreenInvalidPng,
+                &[("len", &png.len().to_string())],
+            )
+        );
     }
     fs::write(&out_path, &png)?;
     println!(
-        "[screen] Captura '{}' salva em '{}' ({} bytes)",
-        eff_mode,
-        out_path.display(),
-        png.len()
+        "{}",
+        linuxbox_i18n::tf(
+            linuxbox_i18n::MsgKey::CliScreenSaved,
+            &[
+                ("mode", eff_mode),
+                ("path", &out_path.display().to_string()),
+                ("bytes", &png.len().to_string()),
+            ],
+        )
     );
     Ok(out_path)
 }

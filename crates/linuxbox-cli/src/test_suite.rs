@@ -57,6 +57,8 @@ struct RemoteTestSpec {
     user: String,
     hostname: String,
     web_hub_port: u16,
+    kodi_jsonrpc_host: String,
+    kodi_jsonrpc_port: u16,
     audio_output: String,
     cma_mb: u32,
     suite: String,
@@ -259,6 +261,8 @@ def check_etc_linuxbox_ownership():
     for p in (
         "/etc/linuxbox/leds.conf",
         "/etc/linuxbox/runtime.env",
+        "/etc/linuxbox/constants.json",
+        "/etc/linuxbox/i18n.json",
         "/etc/linuxbox/ir-actions.json",
         "/etc/linuxbox/profiles.json",
         "/etc/chrony/chrony.conf",
@@ -270,6 +274,12 @@ def check_etc_linuxbox_ownership():
         st = os.stat(p)
         if st.st_uid != 0 or st.st_gid != 0:
             bad.append(f"{{p}}:uid={{st.st_uid}},gid={{st.st_gid}}")
+    for jp in ("/etc/linuxbox/constants.json", "/etc/linuxbox/i18n.json"):
+        if os.path.exists(jp):
+            try:
+                json.load(open(jp, encoding="utf-8"))
+            except Exception as exc:
+                bad.append(f"{{jp}}:invalid_json:{{exc}}")
     return len(bad) == 0, ("root:root ok" if not bad else "; ".join(bad))
 
 
@@ -611,11 +621,22 @@ def check_gpu_mali400_gbm():
 
 
 def check_kodi_jsonrpc_alive():
+    rpc_host = SPEC.get("kodi_jsonrpc_host")
+    rpc_port = SPEC.get("kodi_jsonrpc_port")
+    if (not rpc_host or not rpc_port) and os.path.isfile("/etc/linuxbox/constants.json"):
+        try:
+            c_net = json.load(open("/etc/linuxbox/constants.json", encoding="utf-8")).get("network", {{}})
+            rpc_host = rpc_host or c_net.get("kodi_jsonrpc_host")
+            rpc_port = rpc_port or c_net.get("kodi_jsonrpc_port")
+        except Exception:
+            pass
+    if not rpc_host or not rpc_port:
+        return False, "missing kodi_jsonrpc_host/port in SPEC and constants.json"
     payload = json.dumps({{"jsonrpc": "2.0", "method": "JSONRPC.Ping", "id": 1}})
     last_err = "no attempts"
     for _ in range(5):
         try:
-            conn = http.client.HTTPConnection("127.0.0.1", 8085, timeout=4)
+            conn = http.client.HTTPConnection(str(rpc_host), int(rpc_port), timeout=4)
             conn.request("POST", "/jsonrpc", body=payload, headers={{"Content-Type": "application/json"}})
             resp = conn.getresponse()
             body = resp.read().decode("utf-8", errors="ignore")
@@ -789,6 +810,8 @@ pub fn run_ssh_tests_with_options(
         user: ctx.config.device.user.clone(),
         hostname: ctx.config.device.hostname.clone(),
         web_hub_port: ctx.config.desktop.web_hub_port,
+        kodi_jsonrpc_host: linuxbox_schema::DEFAULTS.network.kodi_jsonrpc_host.clone(),
+        kodi_jsonrpc_port: linuxbox_schema::DEFAULTS.network.kodi_jsonrpc_port,
         audio_output: ctx.config.desktop.audio_output.alsa_card().to_string(),
         cma_mb: ctx.board.boot.cma_mb,
         suite: suite.as_str().to_string(),
@@ -820,10 +843,11 @@ pub fn run_ssh_tests_with_options(
 
     if !json_out && !quiet {
         println!(
-            "[test] Executando suite '{}' em {}@{}...",
+            "[test] {} ({}@{} | {})...",
             suite.as_str(),
             ctx.config.device.user,
-            target_ip
+            target_ip,
+            ctx.board.id
         );
     }
 
@@ -863,7 +887,7 @@ pub fn run_ssh_tests_with_options(
             p.to_path_buf()
         }
         None => {
-            let dir = ctx.root.join(".linuxbox").join("reports");
+            let dir = ctx.root.join(&linuxbox_schema::DEFAULTS.paths.reports_relpath);
             fs::create_dir_all(&dir)?;
             let ts = Local::now().format("%Y%m%d_%H%M%S");
             dir.join(format!("ssh_test_{ts}.json"))
@@ -883,10 +907,15 @@ pub fn run_ssh_tests_with_options(
                 );
             }
             println!(
-                "[test] Resumo: {} passou, {} falhou. Relatorio: '{}'",
-                report.passed,
-                report.failed,
-                report_path.display()
+                "{}",
+                linuxbox_i18n::tf(
+                    linuxbox_i18n::MsgKey::CliTestSummary,
+                    &[
+                        ("passed", &report.passed.to_string()),
+                        ("failed", &report.failed.to_string()),
+                        ("path", &report_path.display().to_string()),
+                    ],
+                )
             );
         }
     }

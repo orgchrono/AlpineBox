@@ -229,14 +229,16 @@ where
 
     // [2/7] Stage & Manifest
     let stage = PipelineStage::Stage;
-    let stage_dir = ctx.root.join(".linuxbox").join("stage");
+    let stage_dir = ctx.root.join(&linuxbox_schema::DEFAULTS.paths.stage_relpath);
     let local_manifest = if should_run(stage, opts) {
         let t0 = Instant::now();
         on_event(PipelineEvent::StageStart(stage));
         render_to_dir(ctx, &stage_dir)?;
         let mf = compute_stage_manifest(ctx, &stage_dir.join("rootfs"))?;
         fs::write(
-            stage_dir.join("rootfs/etc/linuxbox/manifest.json"),
+            stage_dir
+                .join("rootfs")
+                .join(linuxbox_schema::DEFAULTS.paths.manifest_json.trim_start_matches('/')),
             serde_json::to_string_pretty(&mf)? + "\n",
         )?;
         summary.manifest_sha256 = mf.manifest_sha256.clone();
@@ -468,7 +470,7 @@ where
 }
 
 pub fn run_pipeline(ctx: &mut AppContext, opts: &PipelineOptions) -> Result<PipelineSummary> {
-    run_pipeline_with_callback(ctx, opts, |ev| match ev {
+    let summary = run_pipeline_with_callback(ctx, opts, |ev| match ev {
         PipelineEvent::StageStart(s) => {
             println!("[{}/7] {}...", s.index(), s.label());
         }
@@ -484,5 +486,15 @@ pub fn run_pipeline(ctx: &mut AppContext, opts: &PipelineOptions) -> Result<Pipe
         PipelineEvent::StageSkipped(s, reason) => {
             println!("[{}/7] {} [SKIP] ({reason})", s.index(), s.label());
         }
-    })
+    })?;
+    if !opts.plan_only {
+        println!(
+            "{}",
+            linuxbox_i18n::tf(
+                linuxbox_i18n::MsgKey::CliDeployFinished,
+                &[("host", &summary.host)],
+            )
+        );
+    }
+    Ok(summary)
 }

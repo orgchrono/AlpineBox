@@ -1,5 +1,6 @@
 pub mod board;
 pub mod config;
+pub mod defaults;
 pub mod edition;
 pub mod profile;
 pub mod remote;
@@ -22,6 +23,10 @@ pub use config::{
     LedSemanticsOverride, LedUserConfig, MemoryOverride, NetLedMode, NuraSource, PowerLedMode,
     PowerUserConfig, RkbinSource, RootfsLayers, RootfsSource, RuntimeState, SourcesManifest,
     UserConfig,
+};
+pub use defaults::{
+    DefaultsSpec, DefaultsValuesSpec, HardwareDefaultsSpec, IrDefaultsSpec, LedsDefaultsSpec,
+    NetworkDefaultsSpec, PathsDefaultsSpec, DEFAULTS,
 };
 pub use edition::{EditionDefaultMode, EditionSpec};
 pub use profile::{HubLink, OpenRcSpec, PackageList, ProfileSpec};

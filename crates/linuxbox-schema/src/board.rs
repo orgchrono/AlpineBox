@@ -37,15 +37,15 @@ pub struct BoardSpec {
 }
 
 fn default_alsa_hdmi_device() -> String {
-    "ALSA:default|Default (HDMI 100c0000.i2s0-i2s-hifi i2s-hifi-0)".to_string()
+    crate::defaults::DEFAULTS.hardware.alsa_hdmi_device.clone()
 }
 
 fn default_audio_sample_rate() -> u32 {
-    48000
+    crate::defaults::DEFAULTS.hardware.audio_sample_rate
 }
 
 fn default_audio_channels() -> u8 {
-    2
+    crate::defaults::DEFAULTS.hardware.audio_channels
 }
 
 /// Hardware audio sink defaults rendered into Kodi/ALSA runtime configuration.
@@ -70,15 +70,15 @@ impl Default for AudioSpec {
 }
 
 fn default_kodi_hdmi_profile() -> String {
-    "auto".to_string()
+    crate::defaults::DEFAULTS.hardware.kodi_hdmi_profile.clone()
 }
 
 fn default_legacy_capture_max_pclk_khz() -> u32 {
-    75000
+    crate::defaults::DEFAULTS.hardware.legacy_capture_max_pclk_khz
 }
 
 fn default_boot_timeout_ds() -> u32 {
-    10
+    crate::defaults::DEFAULTS.hardware.boot_timeout_ds
 }
 
 /// Display pipeline defaults (EDID profile selection, capture ceiling, bootloader menu timeout).
@@ -106,27 +106,27 @@ impl Default for DisplaySpec {
 }
 
 fn default_cpu_governor() -> String {
-    "schedutil".to_string()
+    crate::defaults::DEFAULTS.hardware.cpu_governor.clone()
 }
 
 fn default_gpu_governor() -> String {
-    "simple_ondemand".to_string()
+    crate::defaults::DEFAULTS.hardware.gpu_governor.clone()
 }
 
 fn default_gpu_polling_ms() -> u32 {
-    50
+    crate::defaults::DEFAULTS.hardware.gpu_polling_ms
 }
 
 fn default_thermal_warn_high_c() -> u32 {
-    88
+    crate::defaults::DEFAULTS.hardware.thermal_warn_high_c
 }
 
 fn default_thermal_warn_clear_c() -> u32 {
-    82
+    crate::defaults::DEFAULTS.hardware.thermal_warn_clear_c
 }
 
 fn default_kodi_cache_mb() -> u32 {
-    40
+    crate::defaults::DEFAULTS.hardware.kodi_cache_mb
 }
 
 /// CPU/GPU governor, thermal hysteresis, and streaming buffer defaults.
@@ -288,7 +288,7 @@ pub struct StorageSpec {
 }
 
 fn default_cma_mb() -> u32 {
-    128
+    crate::defaults::DEFAULTS.hardware.cma_mb
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -456,7 +456,7 @@ impl LedSpec {
 }
 
 fn default_trigger() -> String {
-    "none".to_string()
+    crate::defaults::DEFAULTS.leds.default_trigger.clone()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -86,19 +86,21 @@ pub fn validate_all(
         )));
     }
 
-    if !(5..=100).contains(&config.leds.intensity_pct) {
+    let min_pct = crate::defaults::DEFAULTS.leds.intensity_min_pct;
+    let max_pct = crate::defaults::DEFAULTS.leds.intensity_max_pct;
+    if !(min_pct..=max_pct).contains(&config.leds.intensity_pct) {
         return Err(SchemaError::Validation(format!(
-            "leds.intensity_pct {} must be between 5 and 100",
-            config.leds.intensity_pct
+            "leds.intensity_pct {} must be between {} and {}",
+            config.leds.intensity_pct, min_pct, max_pct
         )));
     }
 
     if let Some(standby_pct) = config.leds.standby_intensity_pct
-        && !(5..=100).contains(&standby_pct)
+        && !(min_pct..=max_pct).contains(&standby_pct)
     {
         return Err(SchemaError::Validation(format!(
-            "leds.standby_intensity_pct {} must be between 5 and 100",
-            standby_pct
+            "leds.standby_intensity_pct {} must be between {} and {}",
+            standby_pct, min_pct, max_pct
         )));
     }
 

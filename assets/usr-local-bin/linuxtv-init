@@ -13,10 +13,10 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
-LINUXBOX_SKIN_REV = "10"
-LINUXBOX_ACCOUNTS_ADDON_REV = "3"
+LINUXBOX_SKIN_REV = "11"
+LINUXBOX_ACCOUNTS_ADDON_REV = "4"
 LINUXBOX_YTFREE_ADDON_REV = "2"
-RUNTIME_ENV_DEFAULT_PATH = Path("/etc/linuxbox/runtime.env")
+RUNTIME_ENV_DEFAULT_PATH = Path(_SSOT_PATHS.get("runtime_env", "/etc/linuxbox/runtime.env")) if "_SSOT_PATHS" in globals() else Path("/etc/linuxbox/runtime.env")
 
 
 def _load_runtime_env(runtime_env_path: Path = RUNTIME_ENV_DEFAULT_PATH) -> dict[str, str]:
@@ -125,205 +125,79 @@ FAVOURITE_ADDONS: tuple[tuple[str, str, str], ...] = (
     ("Plex Live (Free)", "slyguy.plex.live", "plugin://slyguy.plex.live/"),
 )
 
-# (msg_id, en_gb, pt_br, es_es)
-LINUXBOX_SKIN_STRINGS: tuple[tuple[int, str, str, str], ...] = (
-    (32001, "Home", "Início", "Inicio"),
-    (32002, "Files & USB", "Arquivos e USB", "Archivos y USB"),
-    (32003, "Files & USB (/mnt)", "Arquivos e USB (/mnt)", "Archivos y USB (/mnt)"),
-    (32004, "PCBox (Desktop)", "PCBox (Desktop)", "PCBox (Escritorio)"),
-    (32005, "TV • FULL HD", "TV • FULL HD", "TV • FULL HD"),
-    (32006, "Parent folder", "Pasta anterior", "Carpeta anterior"),
-    (32007, "items", "itens", "elementos"),
-    (32008, "WATCHED", "VISTO", "VISTO"),
-    (
-        32009,
-        "OK to open or play  •  Menu for options & subtitles  •  Back to return",
-        "OK para abrir ou reproduzir  •  Menu para opções e legenda  •  Voltar para retornar",
-        "OK para abrir o reproducir  •  Menú para opciones y subtítulos  •  Atrás para volver",
-    ),
-    (32010, "LinuxBox TV • Full HD Cinema", "LinuxBox TV • Cinema Full HD", "LinuxBox TV • Cine Full HD"),
-    (
-        32011,
-        "1080p 60 Hz • Hardware VPU • Widevine L3 • 48 kHz HDMI Audio",
-        "1080p 60 Hz • VPU Hardware • Widevine L3 • Áudio HDMI 48 kHz",
-        "1080p 60 Hz • VPU Hardware • Widevine L3 • Audio HDMI 48 kHz",
-    ),
-    (
-        32012,
-        "Arrows navigate • OK opens • Menu shows options/subtitles • Back returns",
-        "Setas navegam • OK abre • Menu exibe opções/legenda • Voltar retorna",
-        "Flechas navegan • OK abre • Menú muestra opciones/subtítulos • Atrás vuelve",
-    ),
-    (32013, "Streaming Apps", "Apps de Streaming", "Apps de Streaming"),
-    (
-        32014,
-        "Quick Access • Disney+ & Netflix",
-        "Acesso Rápido • Disney+ & Netflix",
-        "Acceso Rápido • Disney+ y Netflix",
-    ),
-    (32015, "Disney+ Continue", "Disney+ Continuar", "Disney+ Continuar"),
-    (32016, "Resume on Disney+", "Retomar no Disney+", "Continuar en Disney+"),
-    (32017, "Disney+ Movies", "Disney+ Filmes", "Disney+ Películas"),
-    (32018, "Disney+ catalog", "Catálogo Disney+", "Catálogo Disney+"),
-    (32019, "Disney+ Series", "Disney+ Séries", "Disney+ Series"),
-    (32020, "Series and seasons", "Séries e temporadas", "Series y temporadas"),
-    (32021, "Disney+ Brands", "Disney+ Marcas", "Disney+ Marcas"),
-    (32022, "Pixar, Marvel, Star Wars", "Pixar, Marvel, Star Wars", "Pixar, Marvel, Star Wars"),
-    (32023, "Netflix Continue", "Netflix Continuar", "Netflix Continuar"),
-    (32024, "Resume on Netflix", "Retomar na Netflix", "Continuar en Netflix"),
-    (32025, "Netflix My List", "Netflix Minha Lista", "Netflix Mi Lista"),
-    (32026, "Netflix favorites", "Favoritos Netflix", "Favoritos Netflix"),
-    (32027, "Netflix Movies", "Netflix Filmes", "Netflix Películas"),
-    (32028, "Netflix catalog", "Catálogo Netflix", "Catálogo Netflix"),
-    (32029, "Netflix Series", "Netflix Séries", "Netflix Series"),
-    (32030, "Series & Originals", "Séries e Originais", "Series y Originales"),
-    (32031, "Disney+ • Catalog & Streaming", "Disney+ • Catálogo & Streaming", "Disney+ • Catálogo y Streaming"),
-    (
-        32032,
-        "1080p • Hardware VPU • Widevine L3 • 48 kHz HDMI Audio",
-        "1080p • VPU Hardware • Widevine L3 • Áudio HDMI 48 kHz",
-        "1080p • VPU Hardware • Widevine L3 • Audio HDMI 48 kHz",
-    ),
-    (
-        32033,
-        "Select a section below or press OK on Full Menu",
-        "Selecione uma seção abaixo ou pressione OK em Menu Completo",
-        "Selecciona una sección abajo o pulsa OK en Menú Completo",
-    ),
-    (32034, "Full Menu", "Menu Completo", "Menú Completo"),
-    (32035, "Disney+ home page", "Página inicial Disney+", "Inicio de Disney+"),
-    (32036, "Continue Watching", "Continuar Assistindo", "Seguir Viendo"),
-    (32037, "Resume playback", "Retomar de onde parou", "Continuar donde lo dejaste"),
-    (32038, "My List", "Minha Lista", "Mi Lista"),
-    (32039, "Saved titles", "Títulos salvos", "Títulos guardados"),
-    (32040, "Brands", "Marcas", "Marcas"),
-    (32041, "Disney, Pixar, Marvel, Star Wars", "Disney, Pixar, Marvel, Star Wars", "Disney, Pixar, Marvel, Star Wars"),
-    (32042, "Movies", "Filmes", "Películas"),
-    (32043, "Full catalog", "Catálogo completo", "Catálogo completo"),
-    (32044, "Series", "Séries", "Series"),
-    (32045, "Seasons and episodes", "Temporadas e episódios", "Temporadas y episodios"),
-    (32046, "Originals", "Originais", "Originales"),
-    (32047, "Disney+ exclusives", "Exclusivos Disney+", "Exclusivos de Disney+"),
-    (32048, "Search", "Buscar", "Buscar"),
-    (32049, "Search Disney+", "Pesquisar no Disney+", "Buscar en Disney+"),
-    (32050, "Netflix • Catalog & Streaming", "Netflix • Catálogo & Streaming", "Netflix • Catálogo y Streaming"),
-    (
-        32051,
-        "1080p • VP9 / HEVC Hardware VPU • Widevine L3 • 48 kHz HDMI Audio",
-        "1080p • VP9 / HEVC VPU Hardware • Widevine L3 • Áudio HDMI 48 kHz",
-        "1080p • VP9 / HEVC VPU Hardware • Widevine L3 • Audio HDMI 48 kHz",
-    ),
-    (
-        32052,
-        "Profiles, Recommendations, Movies and Series in 16:9 Wall mode",
-        "Perfis, Recomendações, Filmes e Séries em modo Wall 16:9",
-        "Perfiles, Recomendaciones, Películas y Series en vista Wall 16:9",
-    ),
-    (32053, "Netflix profiles and home", "Perfis e início Netflix", "Perfiles e inicio Netflix"),
-    (32054, "New Releases", "Novidades", "Novedades"),
-    (32055, "Recent releases", "Lançamentos recentes", "Estrenos recientes"),
-    (32056, "Netflix Originals", "Originais Netflix", "Originales de Netflix"),
-    (32057, "Original productions", "Produções originais", "Producciones originales"),
-    (32058, "Movies by genre", "Filmes por gênero", "Películas por género"),
-    (32059, "Search Netflix", "Pesquisar na Netflix", "Buscar en Netflix"),
-    (32060, "YouTube • Videos & Live", "YouTube • Vídeos & Ao Vivo", "YouTube • Videos y En Vivo"),
-    (
-        32061,
-        "1080p • H.264 / VP9 Hardware VPU • 48 kHz HDMI Audio",
-        "1080p • H.264 / VP9 VPU Hardware • Áudio HDMI 48 kHz",
-        "1080p • H.264 / VP9 VPU Hardware • Audio HDMI 48 kHz",
-    ),
-    (32062, "Open YouTube", "Abrir YouTube", "Abrir YouTube"),
-    (32063, "Home feed and subscriptions", "Menu inicial e inscrições", "Inicio y suscripciones"),
-    (32064, "Search Videos", "Buscar Vídeos", "Buscar Videos"),
-    (32065, "Search YouTube", "Pesquisar no YouTube", "Buscar en YouTube"),
-    (32066, "All installed add-ons", "Todos os add-ons instalados", "Todos los complementos instalados"),
-    (32067, "Video Sources & USB (/mnt)", "Fontes de Vídeo e USB (/mnt)", "Fuentes de Video y USB (/mnt)"),
-    (32068, "Open Files", "Abrir Arquivos", "Abrir Archivos"),
-    (
-        32069,
-        "Switch to LinuxBox PCBox Mode (E16 + Hub)",
-        "Alternar para o modo PCBox (E16 + Hub)",
-        "Cambiar al modo PCBox (E16 + Hub)",
-    ),
-    (
-        32070,
-        "Browser, LinuxBox Web Hub (:8080), AdBlock, Jukebox & Terminal",
-        "Navegador, LinuxBox Web Hub (:8080), AdBlock, Jukebox e Terminal",
-        "Navegador, LinuxBox Web Hub (:8080), AdBlock, Jukebox y Terminal",
-    ),
-    (32071, "Open PCBox (Desktop E16)", "Abrir PCBox (Desktop E16)", "Abrir PCBox (Escritorio E16)"),
-    (32072, "Accounts", "Contas", "Cuentas"),
-    (32073, "Streaming Accounts & QR Login", "Contas de Streaming e Login QR", "Cuentas de Streaming y Login QR"),
-    (
-        32074,
-        "Scan the QR code with your phone to manage saved accounts, fill logins, or activate devices",
-        "Escaneie o QR no celular para salvar contas, preencher logins ou ativar dispositivos",
-        "Escanea el QR con tu móvil para guardar cuentas, completar inicios de sesión o activar dispositivos",
-    ),
-    (32075, "Scan QR with phone", "Escaneie no celular", "Escanea con tu móvil"),
-    (32076, "Code", "Código", "Código"),
-    (32077, "Accounts & Status", "Contas e Status", "Cuentas y Estado"),
-    (
-        32078,
-        "View connected apps and connect with saved account",
-        "Ver apps conectados e entrar com conta salva",
-        "Ver apps conectadas e iniciar con cuenta guardada",
-    ),
-    (32079, "Connect YouTube", "Conectar YouTube", "Conectar YouTube"),
-    (
-        32080,
-        "Device login with automatic QR code",
-        "Login por código com QR automático",
-        "Inicio por código con QR automático",
-    ),
-    (32081, "Connect Disney+", "Conectar Disney+", "Conectar Disney+"),
-    (
-        32082,
-        "Connect with saved account or QR",
-        "Conectar com conta salva ou QR",
-        "Conectar con cuenta guardada o QR",
-    ),
-    (32083, "Connect Netflix", "Conectar Netflix", "Conectar Netflix"),
-    (
-        32084,
-        "Open Netflix login & profiles",
-        "Abrir login e perfis Netflix",
-        "Abrir inicio y perfiles Netflix",
-    ),
-    (32085, "Connect Prime Video", "Conectar Prime Video", "Conectar Prime Video"),
-    (
-        32086,
-        "Autofill saved email & password",
-        "Preencher e-mail e senha salvos",
-        "Autocompletar correo y contraseña",
-    ),
-    (32087, "Connect HBO Max", "Conectar HBO Max", "Conectar HBO Max"),
-    (32088, "Connect Paramount+", "Conectar Paramount+", "Conectar Paramount+"),
-    (32089, "Add Saved Account (TV)", "Salvar Conta (TV)", "Guardar Cuenta (TV)"),
-    (32090, "YouTube Free (No API)", "YouTube Livre (Sem API)", "YouTube Libre (Sin API)"),
-    (
-        32091,
-        "Search & watch without Google key",
-        "Buscar e assistir sem chave Google",
-        "Buscar y ver sin clave Google",
-    ),
-    (32092, "YouTube (Google Account)", "YouTube (Conta Google)", "YouTube (Cuenta Google)"),
-    (32093, "Setup / Connect YouTube", "Configurar / Entrar YouTube", "Configurar / Conectar YouTube"),
-    (32094, "Google API wizard & QR login", "Assistente API Google + QR", "Asistente API Google + QR"),
-    (
-        32095,
-        "Google API setup & free topics",
-        "Configurar API Google e acesso livre",
-        "Configurar API Google y acceso libre",
-    ),
-    (
-        32096,
-        "Browse channels & all add-ons",
-        "Ver canais e todos os add-ons",
-        "Ver canales y todos los add-ons",
-    ),
-)
+def _load_ssot_constants() -> dict:
+    p = Path("/etc/linuxbox/constants.json")
+    if p.is_file():
+        try:
+            import json
+            return json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+        except Exception:
+            pass
+    try:
+        import tomllib
+        here = Path(__file__).resolve()
+        for anc in (here.parent, *here.parents):
+            cand = anc / "catalog" / "defaults.toml"
+            if cand.is_file():
+                return tomllib.loads(cand.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return {}
+
+
+def _load_ssot_skin_strings() -> tuple[tuple[int, str, str, str], ...]:
+    """Load skin.linuxbox 32001..32096 localized strings directly from SSOT i18n."""
+    import json
+    en_map: dict[str, str] = {}
+    pt_map: dict[str, str] = {}
+    es_map: dict[str, str] = {}
+
+    i18n_json = Path("/etc/linuxbox/i18n.json")
+    if i18n_json.is_file():
+        try:
+            doc = json.loads(i18n_json.read_text(encoding="utf-8", errors="ignore"))
+            po = doc.get("kodi_po", {})
+            en_map = {str(k): str(v) for k, v in po.get("en_gb", {}).items()}
+            pt_map = {str(k): str(v) for k, v in po.get("pt_br", {}).items()}
+            es_map = {str(k): str(v) for k, v in po.get("es_es", {}).items()}
+        except Exception:
+            en_map = {}
+
+    if not en_map:
+        try:
+            import tomllib
+            here = Path(__file__).resolve()
+            for anc in (here.parent, *here.parents):
+                i18n_dir = anc / "i18n"
+                if (i18n_dir / "en-US.toml").is_file():
+                    en_k = tomllib.loads((i18n_dir / "en-US.toml").read_text(encoding="utf-8")).get("kodi", {})
+                    pt_k = tomllib.loads((i18n_dir / "pt-BR.toml").read_text(encoding="utf-8")).get("kodi", {})
+                    es_k = tomllib.loads((i18n_dir / "es-ES.toml").read_text(encoding="utf-8")).get("kodi", {})
+                    en_map = {k[1:]: str(v) for k, v in en_k.items() if k.startswith("s") and k[1:].isdigit()}
+                    pt_map = {k[1:]: str(v) for k, v in pt_k.items() if k.startswith("s") and k[1:].isdigit()}
+                    es_map = {k[1:]: str(v) for k, v in es_k.items() if k.startswith("s") and k[1:].isdigit()}
+                    break
+        except Exception:
+            pass
+
+    entries: list[tuple[int, str, str, str]] = []
+    for sid_str in sorted(en_map.keys(), key=lambda x: int(x)):
+        sid = int(sid_str)
+        en = en_map[sid_str]
+        pt = pt_map.get(sid_str, en)
+        es = es_map.get(sid_str, en)
+        entries.append((sid, en, pt, es))
+    return tuple(entries)
+
+
+SSOT_CONST = _load_ssot_constants()
+_SSOT_NET = SSOT_CONST.get("network", {})
+_SSOT_PATHS = SSOT_CONST.get("paths", {})
+_SSOT_IR = SSOT_CONST.get("ir", {})
+_SSOT_HW = SSOT_CONST.get("hardware", {})
+RUNTIME_ENV_DEFAULT_PATH = Path(_SSOT_PATHS.get("runtime_env", "/etc/linuxbox/runtime.env"))
+ADVANCED_SETTINGS_XML = build_advanced_settings_xml(int(_SSOT_HW.get("kodi_cache_mb", 40)))
+LINUXBOX_SKIN_STRINGS: tuple[tuple[int, str, str, str], ...] = _load_ssot_skin_strings()
 
 INPUTSTREAM_ADAPTIVE_SETTINGS_XML = """<settings version="2">
   <setting id="adaptivestream.type" default="false">default</setting>
@@ -3600,7 +3474,7 @@ def main():
         try:
             if now - last_hub_refresh >= 30.0 or not last_hub_url:
                 last_hub_refresh = now
-                hub_url = f"http://{hub.detect_lan_ip()}:8080/accounts"
+                hub_url = f"http://{hub.detect_lan_ip()}:{hub.WEB_HUB_PORT}/accounts"
                 if hub_url != last_hub_url or not home_win.getProperty("LinuxBoxHub.QR"):
                     qr_path = hub.write_qr_png(hub_url, prefix="linuxbox-qr-webhub-", box_size=8)
                     _set_home_prop(home_win, "LinuxBoxHub.Url", hub_url)
@@ -3714,7 +3588,8 @@ def main():
         except Exception as exc:
             xbmc.log(f"[service.linuxbox.accounts] autofill error: {exc}", xbmc.LOGWARNING)
 
-        if monitor.waitForAbort(0.35):
+        poll_sec = max(0.1, float(hub.SSOT_CONSTANTS.get("ir", {}).get("kodi_ipc_poll_ms", 350)) / 1000.0)
+        if monitor.waitForAbort(poll_sec):
             break
 
 
@@ -3772,18 +3647,17 @@ def _netflix_open_qr_or_launch(hub, home_dir, subpath=""):
         xbmc.executebuiltin(f'ActivateWindow(10025,"{target_url}",return)')
         return
 
-    hub_url = f"http://{hub.detect_lan_ip()}:8080/accounts#netflix"
+    hub_url = f"http://{hub.detect_lan_ip()}:{hub.WEB_HUB_PORT}/accounts#netflix"
+    nf_heading = hub.i18n_t("netflix", "qr_heading")
+    nf_hint = hub.i18n_t("netflix", "qr_hint", url=hub_url)
     home_win = xbmcgui.Window(10000)
     try:
         qr_img = hub.write_qr_png(hub_url, prefix="linuxbox-qr-login-", box_size=8)
         home_win.setProperty("LinuxBoxQR.Image", str(qr_img))
         home_win.setProperty("LinuxBoxQR.Url", hub_url)
         home_win.setProperty("LinuxBoxQR.Code", "NFAuthenticationKey.key")
-        home_win.setProperty("LinuxBoxQR.Heading", "Netflix • Web Hub QR")
-        home_win.setProperty(
-            "LinuxBoxQR.Hint",
-            f"Escaneie e envie NFAuthenticationKey.key em {hub_url}",
-        )
+        home_win.setProperty("LinuxBoxQR.Heading", nf_heading)
+        home_win.setProperty("LinuxBoxQR.Hint", nf_hint)
         home_win.setProperty("LinuxBoxQR.Kind", "netflix_qr")
         hub.write_active_qr(
             {
@@ -3792,17 +3666,17 @@ def _netflix_open_qr_or_launch(hub, home_dir, subpath=""):
                 "url": hub_url,
                 "qr_url": hub_url,
                 "code": "NFAuthenticationKey.key",
-                "heading": "Netflix • Web Hub QR",
-                "hint": f"Escaneie e envie NFAuthenticationKey.key em {hub_url}",
+                "heading": nf_heading,
+                "hint": nf_hint,
                 "image_path": str(qr_img),
             }
         )
         choice = xbmcgui.Dialog().select(
-            "Netflix — Autenticacao sem Pasta do Sistema",
+            hub.i18n_t("netflix", "auth_title"),
             [
-                f"1. Enviar NFAuthenticationKey.key pelo Celular (QR {hub_url})",
-                "2. Ja enviei pelo celular — verificar agora",
-                "3. Abrir add-on Netflix manualmente (selecionar .key local)",
+                hub.i18n_t("netflix", "auth_opt_qr", url=hub_url),
+                hub.i18n_t("netflix", "auth_opt_check"),
+                hub.i18n_t("netflix", "auth_opt_manual"),
             ],
         )
     finally:
@@ -3819,10 +3693,10 @@ def _netflix_open_qr_or_launch(hub, home_dir, subpath=""):
 
     if choice == 1:
         if hub.has_netflix_authkey(home_dir):
-            xbmcgui.Dialog().notification("Netflix", "NFAuthenticationKey.key encontrada!", xbmcgui.NOTIFICATION_INFO, 2500)
+            xbmcgui.Dialog().notification("Netflix", hub.i18n_t("netflix", "key_ready_notify"), xbmcgui.NOTIFICATION_INFO, 2500)
             xbmc.executebuiltin(f'ActivateWindow(10025,"{target_url}",return)')
         else:
-            xbmcgui.Dialog().ok("Netflix QR", f"Nenhuma chave encontrada ainda. Envie NFAuthenticationKey.key em:{chr(10)}{hub_url}")
+            xbmcgui.Dialog().ok("Netflix QR", hub.i18n_t("netflix", "no_key_alert", url=hub_url))
     elif choice == 2:
         xbmc.executebuiltin(f'ActivateWindow(10025,"{target_url}",return)')
 
@@ -3862,7 +3736,7 @@ def run_connect(hub, home_dir, service_id):
                 except Exception:
                     pass
         if not yt.get("api_v3_ready"):
-            hub_url = f"http://{hub.detect_lan_ip()}:8080/accounts#google"
+            hub_url = f"http://{hub.detect_lan_ip()}:{hub.WEB_HUB_PORT}/accounts#google"
             choice = xbmcgui.Dialog().select(
                 "YouTube / Conta Google (Kodi Account)",
                 [
@@ -4546,11 +4420,11 @@ def sync_amazon_settings(home_dir: Path) -> str:
     return "kept"
 
 
-ALSA_HDMI_DEFAULT_DEVICE = "ALSA:default|Default (HDMI 100c0000.i2s0-i2s-hifi i2s-hifi-0)"
+ALSA_HDMI_DEFAULT_DEVICE = str(_SSOT_HW.get("alsa_hdmi_device", "ALSA:default|Default (HDMI 100c0000.i2s0-i2s-hifi i2s-hifi-0)"))
 NATIVE_720P_SCREENMODE = "0128000720060.00000pstd"
 NATIVE_1080P30_SCREENMODE = "0192001080030.00000pstd"
 NATIVE_1080P_SCREENMODE = "0192001080060.00000pstd"
-LEGACY_CAPTURE_MAX_DTD_PCLK_KHZ = 75000
+LEGACY_CAPTURE_MAX_DTD_PCLK_KHZ = int(_SSOT_HW.get("legacy_capture_max_pclk_khz", 75000))
 
 
 def _hdmi_supports_1080p(drm_modes_paths: list[Path] | None = None) -> bool:
@@ -4779,7 +4653,7 @@ def patch_guisettings(
         "videoplayer.hqscalers": "20",
         "videoscreen.hwscalingfilter": "true",
         "services.webserver": "true",
-        "services.webserverport": "8085",
+        "services.webserverport": str(_SSOT_NET.get("kodi_jsonrpc_port", 8085)),
         "services.webserverauthentication": "false",
         "services.esenabled": "true",
     }

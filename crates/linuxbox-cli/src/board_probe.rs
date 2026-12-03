@@ -119,6 +119,7 @@ fn format_board_scaffold_toml(rep: &BoardProbeReport) -> String {
     }
     let desc_compat = rep.compatible.join(", ");
     let name_safe = rep.model.replace('"', "'");
+    let d = &linuxbox_schema::DEFAULTS;
     format!(
         "# Starter LinuxBox BoardSpec scaffold probed cleanly via SSH\n\
          # compatible = [{desc_compat}]\n\
@@ -140,35 +141,46 @@ fn format_board_scaffold_toml(rep: &BoardProbeReport) -> String {
          fallback_dtb = \"rk3229-xms6.dtb\"\n\
          boot_mode = \"extlinux\"\n\
          hdmi_mode = \"video=HDMI-A-1:1280x720@60e\"\n\
-         cma_mb = 128\n\
+         cma_mb = {cma_mb}\n\
          xorg_driver = \"fbdev\"\n\
          uart_earlycon = \"uart8250,mmio32,0x11030000\"\n\
          uart_console = \"ttyS2,115200n8\"\n\n\
          [audio]\n\
-         sample_rate = 48000\n\
-         channels = 2\n\n\
+         sample_rate = {audio_sr}\n\
+         channels = {audio_ch}\n\n\
          [wifi]\n\
          chip = \"unknown\"\n\
          blacklist_modules = []\n\
          blacklist_cpufreq = false\n\n\
          [memory]\n\
-         default_zram_mb = 384\n\
-         zram_algo = \"lz4\"\n\
-         swappiness = 35\n\
+         default_zram_mb = {zram_mb}\n\
+         zram_algo = \"{zram_algo}\"\n\
+         swappiness = {swappiness}\n\
          disable_emmc_swap = true\n\n\
          [buttons]\n\
          enabled = false\n\
-         saradc_threshold = 120\n\
+         saradc_threshold = {saradc_thr}\n\
          short_press_action = \"restart_desktop\"\n\
          long_press_action = \"enter_usb_loader\"\n\
-         maskrom_hold_sec = 5\n\
+         maskrom_hold_sec = {maskrom_sec}\n\
          allow_destructive_maskrom = false\n\n\
          [ir]\n\
-         remote = \"btv-e9-nec\"\n\
-         keymap = \"btv_e9.toml\"\n\
-         protocol = \"nec\"\n\n\
+         remote = \"{def_remote}\"\n\
+         keymap = \"{def_keymap}\"\n\
+         protocol = \"{def_proto}\"\n\n\
          {prot_lines}",
-        ram_mb = rep.ram_mb.max(512)
+        ram_mb = rep.ram_mb.max(512),
+        cma_mb = d.hardware.cma_mb,
+        audio_sr = d.hardware.audio_sample_rate,
+        audio_ch = d.hardware.audio_channels,
+        zram_mb = d.hardware.zram_mb,
+        zram_algo = d.hardware.zram_algo,
+        swappiness = d.hardware.swappiness,
+        saradc_thr = d.hardware.saradc_threshold,
+        maskrom_sec = d.hardware.maskrom_hold_sec,
+        def_remote = d.defaults.remote,
+        def_keymap = d.defaults.keymap_file_fallback,
+        def_proto = d.ir.protocol,
     )
 }
 
@@ -176,10 +188,7 @@ pub fn handle_board(ctx: &mut AppContext, action: BoardAction) -> Result<()> {
     match action {
         BoardAction::List => {
             let rows = list_boards_summary(&ctx.root.join("boards"))?;
-            println!(
-                "{:<18} {:<10} {:>6}  {:<18} {:<16} {:>4} {:>5}",
-                "ID", "SOC", "RAM", "STORAGE", "REMOTE", "LEDS", "PROT"
-            );
+            println!("{}", linuxbox_i18n::t(linuxbox_i18n::MsgKey::CliBoardTableHeader));
             println!("{}", "-".repeat(86));
             for r in rows {
                 println!(
@@ -199,7 +208,10 @@ pub fn handle_board(ctx: &mut AppContext, action: BoardAction) -> Result<()> {
                     }
                 }
             };
-            let py = r#"import glob, json, os, re, subprocess
+            let led_ctl_bin = linuxbox_schema::DEFAULTS.paths.led_ctl_bin.as_str();
+            let py = format!(
+                r#"import glob, json, os, re, subprocess
+LED_CTL_BIN = {led_ctl_bin:?}
 def read_str(p):
     try:
         return open(p, "rb").read().replace(b"\x00", b"\n").decode("utf-8", errors="ignore").strip()
@@ -219,8 +231,8 @@ for b in sorted(glob.glob("/sys/block/*")):
     bn = os.path.basename(b)
     if bn.startswith(("loop", "ram", "zram")):
         continue
-    sz = int(open(f"{b}/size").read().strip()) if os.path.exists(f"{b}/size") else 0
-    blocks.append(f"{bn}({round(sz * 512 / (1024**3), 2)}GiB)")
+    sz = int(open(f"{{b}}/size").read().strip()) if os.path.exists(f"{{b}}/size") else 0
+    blocks.append(f"{{bn}}({{round(sz * 512 / (1024**3), 2)}}GiB)")
 alsa = []
 ap = subprocess.run(["aplay", "-l"], capture_output=True, text=True)
 if ap.returncode == 0:
@@ -229,15 +241,15 @@ nets = [os.path.basename(n) for n in sorted(glob.glob("/sys/class/net/*")) if os
 bts = [os.path.basename(b) for b in sorted(glob.glob("/sys/class/bluetooth/hci*"))]
 inputs = []
 for ev in sorted(glob.glob("/dev/input/event*")):
-    nf = f"/sys/class/input/{os.path.basename(ev)}/device/name"
+    nf = f"/sys/class/input/{{os.path.basename(ev)}}/device/name"
     nm = open(nf, encoding="utf-8", errors="ignore").read().strip() if os.path.isfile(nf) else ""
-    inputs.append(f"{os.path.basename(ev)}:{nm}")
+    inputs.append(f"{{os.path.basename(ev)}}:{{nm}}")
 led_insp = None
-if os.path.exists("/usr/local/bin/led-ctl"):
-    lr = subprocess.run(["/usr/bin/python3", "/usr/local/bin/led-ctl", "--inspect-json"], capture_output=True, text=True)
-    if lr.returncode == 0 and lr.stdout.strip().startswith("{"):
+if os.path.exists(LED_CTL_BIN):
+    lr = subprocess.run(["/usr/bin/python3", LED_CTL_BIN, "--inspect-json"], capture_output=True, text=True)
+    if lr.returncode == 0 and lr.stdout.strip().startswith("{{"):
         led_insp = json.loads(lr.stdout)
-rep = {
+rep = {{
     "model": model,
     "compatible": compat,
     "ram_mb": ram_mb,
@@ -247,21 +259,37 @@ rep = {
     "bt_adapters": bts,
     "input_devices": inputs,
     "led_inspect": led_insp,
-}
+}}
 print("LINUXBOX_BOARD_PROBE_JSON:" + json.dumps(rep))
-"#;
-            let res = run_remote_python(&ip, &ctx.config.device, py, true)?;
+"#
+            );
+            let res = run_remote_python(&ip, &ctx.config.device, &py, true)?;
             if !res.status.success() {
-                bail!("Board probe failed on {ip}: {}", String::from_utf8_lossy(&res.stderr));
+                bail!(
+                    "{}",
+                    linuxbox_i18n::tf(
+                        linuxbox_i18n::MsgKey::ErrorsBoardProbeFailed,
+                        &[
+                            ("host", &ip),
+                            ("stderr", &String::from_utf8_lossy(&res.stderr)),
+                        ],
+                    )
+                );
             }
             let stdout = String::from_utf8_lossy(&res.stdout);
             let json_line = stdout
                 .lines()
                 .find_map(|l| l.strip_prefix("LINUXBOX_BOARD_PROBE_JSON:"))
-                .ok_or_else(|| anyhow::anyhow!("Missing LINUXBOX_BOARD_PROBE_JSON marker"))?;
+                .ok_or_else(|| anyhow::anyhow!("{}", linuxbox_i18n::t(linuxbox_i18n::MsgKey::ErrorsBoardProbeMissing)))?;
             let rep: BoardProbeReport = serde_json::from_str(json_line)?;
 
-            println!("=== Hardware Probe ({ip}) ===");
+            println!(
+                "{}",
+                linuxbox_i18n::tf(
+                    linuxbox_i18n::MsgKey::CliBoardProbeHeader,
+                    &[("host", &ip)],
+                )
+            );
             println!("  Model      : {}", rep.model);
             println!("  Compatible : {}", rep.compatible.join(", "));
             println!("  RAM        : {} MiB", rep.ram_mb);
@@ -283,7 +311,13 @@ print("LINUXBOX_BOARD_PROBE_JSON:" + json.dumps(rep))
                 }
                 let scaffold = format_board_scaffold_toml(&rep);
                 fs::write(&out_path, scaffold.replace("\r\n", "\n"))?;
-                println!("[board] Scaffold salvo em '{}'", out_path.display());
+                println!(
+                    "{}",
+                    linuxbox_i18n::tf(
+                        linuxbox_i18n::MsgKey::CliBoardProbeSaved,
+                        &[("path", &out_path.display().to_string())],
+                    )
+                );
             }
         }
     }

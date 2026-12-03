@@ -23,20 +23,25 @@ use linuxbox_cli::stage::render_to_dir;
 use linuxbox_cli::test_suite::{run_ssh_tests, TestSuiteKind};
 use linuxbox_cli::tui::run_tui;
 use linuxbox_cli::uart::run_uart_monitor;
-use linuxbox_schema::export_json_schemas;
+use linuxbox_i18n::{detect_locale, set_locale, tf, MsgKey};
+use linuxbox_schema::{export_json_schemas, DEFAULTS};
 
 #[derive(Debug, Parser)]
-#[command(name = "linuxbox", version, about = "LinuxBox — CLI multiplataforma SSOT para TV Box RK322x")]
+#[command(name = "linuxbox", version, about = "LinuxBox — Multi-platform SSOT CLI for RK322x TV Box")]
 pub struct Cli {
-    /// Diretorio raiz do repositorio (boards/, profiles/, editions/, remotes/, assets/)
+    /// Repository root directory (boards/, profiles/, editions/, remotes/, assets/)
     #[arg(long, global = true)]
     pub root: Option<PathBuf>,
 
-    /// Caminho para o arquivo de configuracao do usuario (padrao: linuxbox.toml ou linuxbox.example.toml)
+    /// Path to user config file (default: linuxbox.toml or linuxbox.example.toml)
     #[arg(long, global = true)]
     pub config: Option<PathBuf>,
 
-    /// Uso interno para SSH_ASKPASS multiplataforma
+    /// CLI/TUI language override (en-US, pt-BR, es-ES)
+    #[arg(long, global = true)]
+    pub lang: Option<String>,
+
+    /// Internal multiplatform SSH_ASKPASS mode
     #[arg(long, hide = true)]
     pub internal_askpass: bool,
 
@@ -46,56 +51,56 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
-    /// Abre dashboard TUI interativo (ratatui)
+    /// Open interactive TUI dashboard (ratatui)
     Tui,
-    /// Gera um linuxbox.toml inicial validado detectando chave SSH local
+    /// Generate validated initial config TOML detecting local SSH key
     Init {
-        #[arg(long, default_value = "fusion")]
-        edition: String,
-        #[arg(long, default_value = "btv-e9-xt-mx5")]
-        board: String,
+        #[arg(long)]
+        edition: Option<String>,
+        #[arg(long)]
+        board: Option<String>,
         #[arg(long)]
         remote: Option<String>,
-        #[arg(long, value_delimiter = ',', default_values_t = ["base-desktop".to_string(), "hub-sala".to_string(), "linuxtv".to_string()])]
-        profiles: Vec<String>,
-        #[arg(long, default_value = "box")]
-        user: String,
-        #[arg(long, default_value = "box")]
-        hostname: String,
+        #[arg(long, value_delimiter = ',')]
+        profiles: Option<Vec<String>>,
+        #[arg(long)]
+        user: Option<String>,
+        #[arg(long)]
+        hostname: Option<String>,
         #[arg(long)]
         ssh_pubkey: Option<String>,
         #[arg(long)]
         ssh_password: Option<String>,
-        #[arg(long, default_value = "standard")]
-        led_preset: String,
-        #[arg(long, default_value = "linuxbox.toml")]
-        out: PathBuf,
+        #[arg(long)]
+        led_preset: Option<String>,
+        #[arg(long)]
+        out: Option<PathBuf>,
         #[arg(long)]
         force: bool,
     },
-    /// Valida linuxbox.toml, edicao, placa, controle IR, perfis OpenRC e manifesto de fontes
+    /// Validate user config, edition, board, IR remote, OpenRC profiles, and sources
     Validate,
-    /// Lista, testa conectividade ou baixa fontes upstream configuradas em sources.toml
+    /// List, probe connectivity, or download upstream sources declared in sources.toml
     Sources {
         #[command(subcommand)]
         action: Option<SourcesAction>,
     },
-    /// Operacoes sobre JSON Schemas SSOT
+    /// Export SSOT JSON Schemas
     Schema {
         #[command(subcommand)]
         action: SchemaAction,
     },
-    /// Materializa assets/, configs SSOT (runtime.env, leds.conf, ir-actions.json, overlay DTS) e build-plan.json
+    /// Materialize assets/, SSOT configs (runtime.env, leds.conf, ir-actions.json, overlay DTS) and build-plan.json
     Render {
-        #[arg(long, default_value = ".linuxbox/stage")]
-        out: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
-    /// Localiza a TV Box na rede local via DNS/mDNS e varredura paralela porta 22
+    /// Discover LinuxBox on LAN via mDNS/hostname and parallel SSH port probe
     Discover {
         #[arg(long)]
         subnet: Option<String>,
     },
-    /// Executa pipeline sequencial deterministica (Preflight -> Stage -> Plan -> Snapshot -> Apply -> Verify -> Commit)
+    /// Run sequential deterministic deployment pipeline
     #[command(visible_alias = "pipeline")]
     Deploy {
         #[arg(long)]
@@ -117,7 +122,7 @@ pub enum Commands {
         #[arg(long, value_enum, default_value_t = PipelineStage::Commit)]
         to: PipelineStage,
     },
-    /// Envia e aplica atualizacao OTA completa via SSH em conexao unica
+    /// Stream and apply OTA update via single SSH connection
     Ota {
         #[arg(long)]
         host: Option<String>,
@@ -126,19 +131,19 @@ pub enum Commands {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Abre sessao SSH interativa com a TV Box
+    /// Open interactive SSH shell on device
     Ssh {
         #[arg(long)]
         host: Option<String>,
     },
-    /// Captura logs completos da Box (dmesg, OpenRC, DRM, /tmp/linuxbox-browser.log, LEDs)
+    /// Capture full diagnostic logs from device
     Logs {
         #[arg(long)]
         host: Option<String>,
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Executa bateria automatizada de testes E2E via SSH na TV Box
+    /// Run automated E2E QA suite over SSH
     Test {
         #[arg(long)]
         host: Option<String>,
@@ -149,27 +154,27 @@ pub enum Commands {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Controle, calibracao Tri-State, poda pinmux e Device Tree Overlay de LEDs
+    /// LED control, Tri-State calibration, pinmux pruning, and Device Tree Overlay
     Leds {
         #[command(subcommand)]
         action: LedsAction,
     },
-    /// Monitor serial UART multiplataforma (COMx / /dev/ttyUSBx)
+    /// Cross-platform UART serial monitor
     Uart {
         #[arg(long)]
         port: Option<String>,
         #[arg(long, default_value_t = 115200)]
         baud: u32,
     },
-    /// Extrai DTBs (0xd00dfeed) e hardware map de imagens Android/eMMC nativamente
+    /// Extract DTBs (0xd00dfeed) and hardware map from raw images
     ExtractDtb {
         image: PathBuf,
-        #[arg(long, default_value = ".linuxbox/extracted_dtb")]
-        out: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
         #[arg(long, default_value_t = 16)]
         max: usize,
     },
-    /// Monta imagem de boot usando builder Linux (nativo, WSL2 ou Docker)
+    /// Build bootable firmware image (native, WSL2, or Docker)
     Build {
         #[arg(long, value_enum, default_value_t = BuildTarget::Fusion)]
         target: BuildTarget,
@@ -184,12 +189,12 @@ pub enum Commands {
         #[arg(long)]
         compress: bool,
     },
-    /// Grava imagem na eMMC via rkdeveloptool (Linux nativo ou WSL2/usbipd no Windows)
+    /// Flash image onto eMMC via rkdeveloptool
     Flash {
         #[arg(long)]
         image: Option<PathBuf>,
     },
-    /// Captura screenshot atual da Box (Kodi GBM, DRM framebuffer, X11 ou OBS)
+    /// Capture live screenshot from device (Kodi GBM, DRM framebuffer, X11, or OBS)
     Screen {
         #[arg(long)]
         host: Option<String>,
@@ -200,12 +205,12 @@ pub enum Commands {
         #[arg(long)]
         obs_url: Option<String>,
     },
-    /// Captura, lista e audita mapeamentos dual-mode IR (LinuxTV vs PCBox)
+    /// Capture, inspect, and audit dual-mode IR mappings
     Ir {
         #[command(subcommand)]
         action: IrAction,
     },
-    /// Lista placas SSOT ou coleta hardware scaffold via SSH para nova placa
+    /// List SSOT boards or probe hardware scaffold via SSH
     Board {
         #[command(subcommand)]
         action: BoardAction,
@@ -214,7 +219,7 @@ pub enum Commands {
 
 #[derive(Debug, Subcommand)]
 pub enum SchemaAction {
-    /// Exporta os JSON Schemas para autocomplete/validacao no editor
+    /// Export JSON Schemas for editor validation/autocomplete
     Export {
         #[arg(long, default_value = "schemas")]
         out: PathBuf,
@@ -222,16 +227,37 @@ pub enum SchemaAction {
 }
 
 #[inline(never)]
-fn with_ctx<F>(root_opt: Option<&Path>, cfg_opt: Option<&Path>, f: F) -> Result<()>
+fn with_ctx<F>(
+    root_opt: Option<&Path>,
+    cfg_opt: Option<&Path>,
+    cli_lang: Option<&str>,
+    f: F,
+) -> Result<()>
 where
     F: FnOnce(&mut AppContext) -> Result<()>,
 {
     let mut ctx = AppContext::load(root_opt, cfg_opt)?;
+    let has_explicit_lang = cli_lang.is_some()
+        || env::var("LINUXBOX_LANG")
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
+    if !has_explicit_lang {
+        set_locale(detect_locale(
+            None,
+            Some(&ctx.config.desktop.locale),
+            &DEFAULTS.defaults.lang,
+        ));
+    }
     f(&mut ctx)
 }
 
 #[inline(never)]
-fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> Result<()> {
+fn dispatch(
+    cmd: Commands,
+    root_opt: Option<&Path>,
+    cfg_opt: Option<&Path>,
+    cli_lang: Option<&str>,
+) -> Result<()> {
     match cmd {
         Commands::Tui => {
             if !std::io::stdout().is_terminal() {
@@ -239,6 +265,10 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
                 println!();
                 return Ok(());
             }
+            with_ctx(root_opt, cfg_opt, cli_lang, |ctx| {
+                let _ = ctx;
+                Ok(())
+            })?;
             run_tui(root_opt, cfg_opt)?;
         }
         Commands::Init {
@@ -255,39 +285,47 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
             force,
         } => {
             let root = linuxbox_cli::context::resolve_repo_root(root_opt)?;
+            let defaults = InitOptions::default();
             let opts = InitOptions {
-                edition,
-                board,
+                edition: edition.unwrap_or(defaults.edition),
+                board: board.unwrap_or(defaults.board),
                 remote,
-                profiles,
-                user,
-                hostname,
+                profiles: profiles.unwrap_or(defaults.profiles),
+                user: user.unwrap_or(defaults.user),
+                hostname: hostname.unwrap_or(defaults.hostname),
                 ssh_pubkey,
                 ssh_password,
-                led_preset,
-                out,
+                led_preset: led_preset.unwrap_or(defaults.led_preset),
+                out: out.unwrap_or(defaults.out),
                 force,
             };
             let _ = run_init(&root, &opts)?;
         }
-        Commands::Validate => with_ctx(root_opt, cfg_opt, |ctx| {
+        Commands::Validate => with_ctx(root_opt, cfg_opt, cli_lang, |ctx| {
+            let profiles_str = ctx
+                .profiles
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
             println!(
-                "[OK] Config '{}' | Edicao '{}' | Placa '{}' ({}, {}MB RAM) | Perfis: {} | LEDs: {}",
-                ctx.config_path.display(),
-                ctx.plan.effective_edition_id(),
-                ctx.board.id,
-                ctx.board.soc,
-                ctx.board.ram_mb,
-                ctx.profiles
-                    .iter()
-                    .map(|p| p.id.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                ctx.board.leds.len()
+                "{}",
+                tf(
+                    MsgKey::CliValidateOk,
+                    &[
+                        ("path", &ctx.config_path.display().to_string()),
+                        ("edition", ctx.plan.effective_edition_id()),
+                        ("board", &ctx.board.id),
+                        ("soc", &ctx.board.soc),
+                        ("ram_mb", &ctx.board.ram_mb.to_string()),
+                        ("profiles", &profiles_str),
+                        ("led_count", &ctx.board.leds.len().to_string()),
+                    ],
+                )
             );
             Ok(())
         })?,
-        Commands::Sources { action } => with_ctx(root_opt, cfg_opt, |ctx| {
+        Commands::Sources { action } => with_ctx(root_opt, cfg_opt, cli_lang, |ctx| {
             run_sources(ctx, action)
         })?,
         Commands::Schema { action } => match action {
@@ -296,17 +334,34 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
                 let target = if out.is_absolute() { out } else { root.join(out) };
                 let files = export_json_schemas(&target)?;
                 for f in files {
-                    println!("[schema] {}", f.display());
+                    println!(
+                        "{}",
+                        tf(
+                            MsgKey::CliSchemaWritten,
+                            &[("path", &f.display().to_string())],
+                        )
+                    );
                 }
             }
         },
-        Commands::Render { out } => with_ctx(root_opt, cfg_opt, |ctx| {
-            let target = if out.is_absolute() { out } else { ctx.root.join(&out) };
+        Commands::Render { out } => with_ctx(root_opt, cfg_opt, cli_lang, |ctx| {
+            let out_rel = out.unwrap_or_else(|| PathBuf::from(&DEFAULTS.paths.stage_relpath));
+            let target = if out_rel.is_absolute() {
+                out_rel
+            } else {
+                ctx.root.join(&out_rel)
+            };
             render_to_dir(ctx, &target)?;
-            println!("[render] SSOT e assets materializados em '{}'", target.display());
+            println!(
+                "{}",
+                tf(
+                    MsgKey::CliRenderDone,
+                    &[("path", &target.display().to_string())],
+                )
+            );
             Ok(())
         })?,
-        Commands::Discover { subnet } => with_ctx(root_opt, cfg_opt, |ctx| {
+        Commands::Discover { subnet } => with_ctx(root_opt, cfg_opt, cli_lang, |ctx| {
             let _ = discover_box(ctx, subnet.as_deref())?;
             Ok(())
         })?,
@@ -320,7 +375,7 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
             suite,
             from,
             to,
-        } => with_ctx(root_opt, cfg_opt, |ctx| {
+        } => with_ctx(root_opt, cfg_opt, cli_lang, |ctx| {
             let opts = PipelineOptions {
                 host,
                 plan_only: plan,
@@ -335,14 +390,14 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
             let _ = run_pipeline(ctx, &opts)?;
             Ok(())
         })?,
-        Commands::Ota { host, dry_run, out } => with_ctx(root_opt, cfg_opt, |ctx| {
+        Commands::Ota { host, dry_run, out } => with_ctx(root_opt, cfg_opt, cli_lang, |ctx| {
             run_ota(ctx, host.as_deref(), dry_run, out.as_deref())
         })?,
-        Commands::Ssh { host } => with_ctx(root_opt, cfg_opt, |ctx| {
+        Commands::Ssh { host } => with_ctx(root_opt, cfg_opt, cli_lang, |ctx| {
             let ip = resolve_ssh_target(host.as_deref(), &ctx.config.device, &ctx.state.last_discovered_ip);
             run_interactive_ssh(&ip, &ctx.config.device, None)
         })?,
-        Commands::Logs { host, out } => with_ctx(root_opt, cfg_opt, |ctx| {
+        Commands::Logs { host, out } => with_ctx(root_opt, cfg_opt, cli_lang, |ctx| {
             let _ = capture_logs(ctx, host.as_deref(), out.as_deref())?;
             Ok(())
         })?,
@@ -351,25 +406,35 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
             suite,
             json,
             out,
-        } => with_ctx(root_opt, cfg_opt, |ctx| {
+        } => with_ctx(root_opt, cfg_opt, cli_lang, |ctx| {
             let _ = run_ssh_tests(ctx, host.as_deref(), suite, json, out.as_deref())?;
             Ok(())
         })?,
-        Commands::Leds { action } => with_ctx(root_opt, cfg_opt, |ctx| {
+        Commands::Leds { action } => with_ctx(root_opt, cfg_opt, cli_lang, |ctx| {
             handle_leds(ctx, action)
         })?,
-        Commands::Uart { port, baud } => with_ctx(root_opt, cfg_opt, |ctx| {
+        Commands::Uart { port, baud } => with_ctx(root_opt, cfg_opt, cli_lang, |ctx| {
             run_uart_monitor(ctx, port.as_deref(), baud)
         })?,
         Commands::ExtractDtb { image, out, max } => {
             let root = linuxbox_cli::context::resolve_repo_root(root_opt)?;
-            let target = if out.is_absolute() { out } else { root.join(out) };
+            let out_rel = out.unwrap_or_else(|| PathBuf::from(&DEFAULTS.paths.out_relpath).join("extracted_dtb"));
+            let target = if out_rel.is_absolute() {
+                out_rel
+            } else {
+                root.join(out_rel)
+            };
             let (dtbs, rep) = extract_dtbs_from_image(&image, &target, max)?;
             println!(
-                "[extract-dtb] {} DTB(s) extraido(s) em '{}'. Relatorio: '{}'",
-                dtbs.len(),
-                target.display(),
-                rep.display()
+                "{}",
+                tf(
+                    MsgKey::CliExtractDtbDone,
+                    &[
+                        ("count", &dtbs.len().to_string()),
+                        ("out", &target.display().to_string()),
+                        ("report", &rep.display().to_string()),
+                    ],
+                )
             );
         }
         Commands::Build {
@@ -379,7 +444,7 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
             rootfs_cache,
             uboot_fdt,
             compress,
-        } => with_ctx(root_opt, cfg_opt, |ctx| {
+        } => with_ctx(root_opt, cfg_opt, cli_lang, |ctx| {
             let opts = BuildOptions {
                 rootfs_cache,
                 uboot_fdt,
@@ -387,7 +452,7 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
             };
             run_build_with_options(ctx, target, runner, base_image.as_deref(), &opts)
         })?,
-        Commands::Flash { image } => with_ctx(root_opt, cfg_opt, |ctx| {
+        Commands::Flash { image } => with_ctx(root_opt, cfg_opt, cli_lang, |ctx| {
             run_flash(ctx, image.as_deref())
         })?,
         Commands::Screen {
@@ -395,7 +460,7 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
             mode,
             out,
             obs_url,
-        } => with_ctx(root_opt, cfg_opt, |ctx| {
+        } => with_ctx(root_opt, cfg_opt, cli_lang, |ctx| {
             run_screen(
                 ctx,
                 host.as_deref(),
@@ -406,10 +471,10 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
             Ok(())
         })?,
         Commands::Ir { action } => {
-            with_ctx(root_opt, cfg_opt, |ctx| handle_ir(ctx, action))?
+            with_ctx(root_opt, cfg_opt, cli_lang, |ctx| handle_ir(ctx, action))?
         }
         Commands::Board { action } => {
-            with_ctx(root_opt, cfg_opt, |ctx| handle_board(ctx, action))?
+            with_ctx(root_opt, cfg_opt, cli_lang, |ctx| handle_board(ctx, action))?
         }
     }
     Ok(())
@@ -434,8 +499,15 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    set_locale(detect_locale(
+        cli.lang.as_deref(),
+        None,
+        &DEFAULTS.defaults.lang,
+    ));
+
     let root_opt = cli.root.as_deref();
     let cfg_opt = cli.config.as_deref();
+    let cli_lang = cli.lang.as_deref();
 
     let Some(cmd) = cli.command else {
         if !std::io::stdout().is_terminal() {
@@ -443,10 +515,11 @@ fn main() -> Result<()> {
             println!();
             return Ok(());
         }
+        with_ctx(root_opt, cfg_opt, cli_lang, |_ctx| Ok(()))?;
         return run_tui(root_opt, cfg_opt);
     };
 
-    dispatch(cmd, root_opt, cfg_opt)
+    dispatch(cmd, root_opt, cfg_opt, cli_lang)
 }
 
 #[cfg(test)]

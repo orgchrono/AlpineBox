@@ -4,6 +4,8 @@ use std::fmt::Write as _;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::defaults::DEFAULTS;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct RemoteActionsSpec {
     #[serde(default)]
@@ -33,15 +35,15 @@ pub struct RemoteSpec {
 }
 
 fn default_protocol() -> String {
-    "nec".to_string()
+    DEFAULTS.ir.protocol.clone()
 }
 
 fn default_variant() -> String {
-    "nec".to_string()
+    DEFAULTS.ir.variant.clone()
 }
 
 fn default_keymap_file() -> String {
-    "linuxbox_remote.toml".to_string()
+    DEFAULTS.defaults.keymap_file_fallback.clone()
 }
 
 impl RemoteSpec {
