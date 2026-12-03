@@ -1,10 +1,10 @@
 #!/bin/sh
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-[ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
+[ -f /etc/linuxbox/runtime.env ] && . /etc/linuxbox/runtime.env
 
-BTV_USER="${BTV_USER:-box}"
-export HOME="${HOME:-/home/$BTV_USER}"
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/btv-runtime-$(id -u)}"
+LINUXBOX_USER="${LINUXBOX_USER:-box}"
+export HOME="${HOME:-/home/$LINUXBOX_USER}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/linuxbox-runtime-$(id -u)}"
 mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 
@@ -12,9 +12,9 @@ set_session_mode() {
     mode="$1"
     if [ "$(id -u)" -eq 0 ]; then
         mkdir -p /run 2>/dev/null || true
-        printf '%s\n' "$mode" > /run/btv-session-mode 2>/dev/null || true
+        printf '%s\n' "$mode" > /run/linuxbox-session-mode 2>/dev/null || true
     else
-        sudo -n sh -c "mkdir -p /run && printf '%s\n' '$mode' > /run/btv-session-mode" 2>/dev/null || true
+        sudo -n sh -c "mkdir -p /run && printf '%s\n' '$mode' > /run/linuxbox-session-mode" 2>/dev/null || true
     fi
 }
 
@@ -24,12 +24,12 @@ unset WAYLAND_DISPLAY
 unset XAUTHORITY
 unset KODI_HOME
 
-LOG_FILE="/tmp/btv-linuxtv.log"
+LOG_FILE="/tmp/linuxbox-linuxtv.log"
 
 tune_linuxtv_hw() {
-    _cpu_gov="${BTV_CPU_GOVERNOR:-schedutil}"
-    _gpu_gov="${BTV_GPU_GOVERNOR:-simple_ondemand}"
-    _gpu_poll="${BTV_GPU_POLLING_MS:-50}"
+    _cpu_gov="${LINUXBOX_CPU_GOVERNOR:-schedutil}"
+    _gpu_gov="${LINUXBOX_GPU_GOVERNOR:-simple_ondemand}"
+    _gpu_poll="${LINUXBOX_GPU_POLLING_MS:-50}"
     _hw_cmd='
 modprobe cpufreq-dt 2>/dev/null || true
 for gov in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do
@@ -55,8 +55,8 @@ fi
     fi
 }
 
-restore_desktop_hw() {
-    _gpu_poll="${BTV_GPU_POLLING_MS:-50}"
+restore_pcbox_hw() {
+    _gpu_poll="${LINUXBOX_GPU_POLLING_MS:-50}"
     _rst_cmd='
 for gpu_gov in /sys/class/devfreq/*gpu*/governor; do
     [ -w "$gpu_gov" ] && echo "simple_ondemand" > "$gpu_gov" 2>/dev/null || true
@@ -75,18 +75,18 @@ fi
 }
 
 if [ "$(id -u)" -eq 0 ]; then
-    /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
+    /usr/local/bin/hdmi-init >/dev/null 2>&1 || true
 else
-    sudo -n /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
+    sudo -n /usr/local/bin/hdmi-init >/dev/null 2>&1 || true
 fi
 tune_linuxtv_hw
 
-IR_KEYMAP="${BTV_IR_KEYMAP:-/etc/rc_keymaps/btv_e9.toml}"
-if [ -n "$IR_KEYMAP" ] && [ -f "$IR_KEYMAP" ] && [ -x /usr/bin/python3 ] && [ -f /usr/local/bin/btv-ir-mouse-daemon ]; then
+IR_KEYMAP="${LINUXBOX_IR_KEYMAP:-/etc/rc_keymaps/btv_e9.toml}"
+if [ -n "$IR_KEYMAP" ] && [ -f "$IR_KEYMAP" ] && [ -x /usr/bin/python3 ] && [ -f /usr/local/bin/ir-mouse-daemon ]; then
     if [ "$(id -u)" -eq 0 ]; then
-        /usr/bin/python3 /usr/local/bin/btv-ir-mouse-daemon --load-keymap "$IR_KEYMAP" >/dev/null 2>&1 || true
+        /usr/bin/python3 /usr/local/bin/ir-mouse-daemon --load-keymap "$IR_KEYMAP" >/dev/null 2>&1 || true
     else
-        sudo -n /usr/bin/python3 /usr/local/bin/btv-ir-mouse-daemon --load-keymap "$IR_KEYMAP" >/dev/null 2>&1 || true
+        sudo -n /usr/bin/python3 /usr/local/bin/ir-mouse-daemon --load-keymap "$IR_KEYMAP" >/dev/null 2>&1 || true
     fi
 fi
 
@@ -105,7 +105,7 @@ if command -v pulseaudio >/dev/null 2>&1; then
 fi
 pkill -x pulseaudio >/dev/null 2>&1 || true
 
-/usr/local/bin/btv-linuxtv-init --home "$HOME" >"$LOG_FILE" 2>&1 || true
+/usr/local/bin/linuxtv-init --home "$HOME" >"$LOG_FILE" 2>&1 || true
 
 KODI_BIN=""
 KODI_EXTRA=""
@@ -121,10 +121,10 @@ elif [ -x /usr/bin/kodi ]; then
 fi
 
 if [ -z "$KODI_BIN" ]; then
-    printf '%s\n' "ERR: kodi-gbm nao encontrado; retornando ao modo desktop" >>"$LOG_FILE"
-    set_session_mode "desktop"
+    printf '%s\n' "ERR: kodi-gbm nao encontrado; retornando ao modo pcbox" >>"$LOG_FILE"
+    set_session_mode "pcbox"
     sleep 2
-    exec /usr/local/bin/btv-start-desktop
+    exec /usr/local/bin/start-desktop
 fi
 
 LIBGCC_SO=""
@@ -133,11 +133,20 @@ if [ -r /lib/libgcc_s.so.1 ]; then
 elif [ -r /usr/lib/libgcc_s.so.1 ]; then
     LIBGCC_SO="/usr/lib/libgcc_s.so.1"
 fi
-if [ -r /lib/libgcompat.so.0 ] && [ -n "$LIBGCC_SO" ] && [ -r /usr/local/lib/libbtv-wvcompat.so ]; then
-    export LD_PRELOAD="/lib/libgcompat.so.0:$LIBGCC_SO:/usr/local/lib/libbtv-wvcompat.so"
-    printf '%s\n' "INFO: Widevine compat LD_PRELOAD ativo ($LIBGCC_SO)" >>"$LOG_FILE"
+WV_SHIM=""
+if [ -r /usr/local/lib/liblinuxbox-wvcompat.so ]; then
+    WV_SHIM="/usr/local/lib/liblinuxbox-wvcompat.so"
+elif [ -r /usr/local/lib/libbtv-wvcompat.so ]; then
+    WV_SHIM="/usr/local/lib/libbtv-wvcompat.so"
 fi
-if [ -r /usr/local/lib/btv-ffmpeg-v4l2request/libavcodec.so.60 ]; then
+if [ -r /lib/libgcompat.so.0 ] && [ -n "$LIBGCC_SO" ] && [ -n "$WV_SHIM" ]; then
+    export LD_PRELOAD="/lib/libgcompat.so.0:$LIBGCC_SO:$WV_SHIM"
+    printf '%s\n' "INFO: Widevine compat LD_PRELOAD ativo ($WV_SHIM)" >>"$LOG_FILE"
+fi
+if [ -r /usr/local/lib/linuxbox-ffmpeg-v4l2request/libavcodec.so.60 ]; then
+    export LD_LIBRARY_PATH="/usr/local/lib/linuxbox-ffmpeg-v4l2request${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    printf '%s\n' "INFO: FFmpeg V4L2-Request VPU ativo (/usr/local/lib/linuxbox-ffmpeg-v4l2request)" >>"$LOG_FILE"
+elif [ -r /usr/local/lib/btv-ffmpeg-v4l2request/libavcodec.so.60 ]; then
     export LD_LIBRARY_PATH="/usr/local/lib/btv-ffmpeg-v4l2request${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     printf '%s\n' "INFO: FFmpeg V4L2-Request VPU ativo (/usr/local/lib/btv-ffmpeg-v4l2request)" >>"$LOG_FILE"
 fi
@@ -158,15 +167,20 @@ else
 fi
 RC=$?
 
-# Nunca vazar LD_PRELOAD do Widevine ou LD_LIBRARY_PATH da VPU para o Desktop E16 / Firefox
+# Never leak Widevine LD_PRELOAD or VPU LD_LIBRARY_PATH into PCBox X11/Firefox
 unset LD_PRELOAD
 unset LD_LIBRARY_PATH
-restore_desktop_hw
+restore_pcbox_hw
 
-# Ao encerrar o Kodi (ex.: Quit -> Voltar ao Desktop), restaura modo desktop e inicia E16 diretamente na tty1
-set_session_mode "desktop"
-printf '%s\n' "INFO: LinuxTV encerrado (rc=$RC); retornando ao modo desktop" >>"$LOG_FILE"
-if [ "$RC" -ne 0 ] && [ "$RC" -ne 143 ]; then
-    sleep 1
+if command -v startx >/dev/null 2>&1 || [ -x /usr/libexec/Xorg ] || [ -x /usr/bin/Xorg ]; then
+    set_session_mode "pcbox"
+    printf '%s\n' "INFO: LinuxTV encerrado (rc=$RC); alternando para PCBox (Desktop E16)" >>"$LOG_FILE"
+    if [ "$RC" -ne 0 ] && [ "$RC" -ne 143 ]; then
+        sleep 1
+    fi
+    exec /usr/local/bin/start-desktop
 fi
-exec /usr/local/bin/btv-start-desktop
+
+printf '%s\n' "INFO: LinuxTV encerrado (rc=$RC) em edicao standalone; reiniciando Kodi..." >>"$LOG_FILE"
+sleep 1
+exec /usr/local/bin/start-linuxtv

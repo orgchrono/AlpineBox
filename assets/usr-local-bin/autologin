@@ -1,15 +1,15 @@
 #!/bin/sh
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-[ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
+[ -f /etc/linuxbox/runtime.env ] && . /etc/linuxbox/runtime.env
 
-BTV_USER="${BTV_USER:-box}"
-USER_UID=$(id -u "$BTV_USER" 2>/dev/null || echo 1000)
-USER_GID=$(id -g "$BTV_USER" 2>/dev/null || echo 1000)
-USER_HOME=$(awk -F: -v u="$BTV_USER" '$1==u {print $6; exit}' /etc/passwd 2>/dev/null)
-[ -z "$USER_HOME" ] && USER_HOME="/home/$BTV_USER"
+LINUXBOX_USER="${LINUXBOX_USER:-box}"
+USER_UID=$(id -u "$LINUXBOX_USER" 2>/dev/null || echo 1000)
+USER_GID=$(id -g "$LINUXBOX_USER" 2>/dev/null || echo 1000)
+USER_HOME=$(awk -F: -v u="$LINUXBOX_USER" '$1==u {print $6; exit}' /etc/passwd 2>/dev/null)
+[ -z "$USER_HOME" ] && USER_HOME="/home/$LINUXBOX_USER"
 
-export USER="$BTV_USER"
-export LOGNAME="$BTV_USER"
+export USER="$LINUXBOX_USER"
+export LOGNAME="$LINUXBOX_USER"
 export HOME="$USER_HOME"
 export XDG_RUNTIME_DIR="/run/user/$USER_UID"
 
@@ -27,15 +27,15 @@ cd "$USER_HOME" 2>/dev/null || cd /
 
 if [ -z "${DISPLAY:-}" ] && [ "$(tty 2>/dev/null)" = "/dev/tty1" ]; then
     if command -v su-exec >/dev/null 2>&1; then
-        su-exec "$BTV_USER" /usr/local/bin/btv-start-desktop || true
+        su-exec "$LINUXBOX_USER" /usr/local/bin/start-desktop || true
     elif [ "$(id -u)" -eq 0 ]; then
-        su -s /bin/sh "$BTV_USER" -c "USER='$BTV_USER' HOME='$USER_HOME' XDG_RUNTIME_DIR='$XDG_RUNTIME_DIR' /usr/local/bin/btv-start-desktop" || true
+        su -s /bin/sh "$LINUXBOX_USER" -c "USER='$LINUXBOX_USER' HOME='$USER_HOME' XDG_RUNTIME_DIR='$XDG_RUNTIME_DIR' /usr/local/bin/start-desktop" || true
     else
-        /usr/local/bin/btv-start-desktop || true
+        /usr/local/bin/start-desktop || true
     fi
 fi
 
 if [ "$(id -u)" -eq 0 ] && command -v su-exec >/dev/null 2>&1; then
-    exec su-exec "$BTV_USER" "$SHELL" -l
+    exec su-exec "$LINUXBOX_USER" "$SHELL" -l
 fi
 exec "$SHELL" -l

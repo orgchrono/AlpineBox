@@ -28,12 +28,12 @@ pub fn verify_box_signature(ctx: &AppContext, ip: &str) -> bool {
     if !has_ssh_banner(parsed_ip, Duration::from_millis(500)) {
         return false;
     }
-    let check_cmd = "echo BTV_SIG_OK:$(cat /etc/hostname 2>/dev/null):$(uname -m 2>/dev/null)";
+    let check_cmd = "echo LINUXBOX_SIG_OK:$(cat /etc/hostname 2>/dev/null):$(uname -m 2>/dev/null)";
     if let Ok(out) = run_ssh_command(ip, &ctx.config.device, check_cmd)
         && out.status.success()
     {
         let stdout = String::from_utf8_lossy(&out.stdout);
-        return stdout.contains("BTV_SIG_OK:");
+        return stdout.contains("LINUXBOX_SIG_OK:");
     }
     false
 }

@@ -7,21 +7,21 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-APPLIANCE_CTL = REPO_ROOT / "assets" / "usr-local-bin" / "btv-appliance-ctl"
+APPLIANCE_CTL = REPO_ROOT / "assets" / "usr-local-bin" / "appliance-ctl"
 PROFILES_DIR = REPO_ROOT / "profiles"
 
 
-class TestBtvApplianceCtl(unittest.TestCase):
+class TestApplianceCtl(unittest.TestCase):
     def setUp(self):
         self.raw_bytes = APPLIANCE_CTL.read_bytes()
         self.text = self.raw_bytes.decode("utf-8")
 
     def test_lf_line_endings_and_shebang(self):
-        self.assertNotIn(b"\r\n", self.raw_bytes, "btv-appliance-ctl must use Unix LF line endings")
+        self.assertNotIn(b"\r\n", self.raw_bytes, "appliance-ctl must use Unix LF line endings")
         self.assertTrue(self.text.startswith("#!/bin/sh\n"))
 
     def test_ssot_profiles_catalog_and_aliases(self):
-        self.assertIn("/etc/btv/profiles.json", self.text)
+        self.assertIn("/etc/linuxbox/profiles.json", self.text)
         self.assertNotIn("apk add --no-cache \"$pkg\"", self.text)
         for alias in ("hub_sala", "cloud_seedbox", "produtividade_kiosk", "iot_print_cam"):
             self.assertIn(alias, self.text)

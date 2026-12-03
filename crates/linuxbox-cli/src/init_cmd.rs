@@ -2,11 +2,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use btv_schema::{load_board, load_profiles, validate_all, UserConfig};
+use linuxbox_schema::{
+    load_board, load_edition, load_profiles, load_remote, validate_all, validate_edition,
+    validate_remote, UserConfig,
+};
 
 #[derive(Debug, Clone)]
 pub struct InitOptions {
+    pub edition: String,
     pub board: String,
+    pub remote: Option<String>,
     pub profiles: Vec<String>,
     pub user: String,
     pub hostname: String,
@@ -20,7 +25,9 @@ pub struct InitOptions {
 impl Default for InitOptions {
     fn default() -> Self {
         Self {
+            edition: "fusion".to_string(),
             board: "btv-e9-xt-mx5".to_string(),
+            remote: None,
             profiles: vec![
                 "base-desktop".to_string(),
                 "hub-sala".to_string(),
@@ -31,7 +38,7 @@ impl Default for InitOptions {
             ssh_pubkey: None,
             ssh_password: None,
             led_preset: "standard".to_string(),
-            out: PathBuf::from("btv.toml"),
+            out: PathBuf::from("linuxbox.toml"),
             force: false,
         }
     }
@@ -60,14 +67,22 @@ pub fn render_init_toml(opts: &InitOptions, pubkey_path: &str, password: &str) -
         .map(|p| format!("\"{}\"", toml_escape(p.trim())))
         .collect::<Vec<_>>()
         .join(", ");
+    let remote_line = opts
+        .remote
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|r| format!("remote = \"{}\"\n", toml_escape(r)))
+        .unwrap_or_default();
 
     format!(
         "# ==============================================================================\n\
-# AlpineBox — Configuracao gerada via 'btv init'\n\
+# LinuxBox — Configuracao gerada via 'linuxbox init'\n\
 # ==============================================================================\n\
 \n\
+edition = \"{edition}\"\n\
 board = \"{board}\"\n\
-profiles = [{profiles_arr}]\n\
+{remote_line}profiles = [{profiles_arr}]\n\
 \n\
 [device]\n\
 hostname = \"{hostname}\"\n\
@@ -104,7 +119,9 @@ locale = \"en_US.UTF-8\"\n\
 zram_mb = 384\n\
 zram_algo = \"lz4\"\n\
 swappiness = 35\n",
+        edition = toml_escape(&opts.edition),
         board = toml_escape(&opts.board),
+        remote_line = remote_line,
         profiles_arr = profiles_arr,
         hostname = toml_escape(&opts.hostname),
         user = toml_escape(&opts.user),
@@ -132,6 +149,25 @@ pub fn run_init(root: &Path, opts: &InitOptions) -> Result<PathBuf> {
         .with_context(|| format!("Placa '{}' invalida", opts.board))?;
     let profiles = load_profiles(&root.join("profiles"), &opts.profiles)
         .with_context(|| format!("Perfis invalidos: {}", opts.profiles.join(", ")))?;
+    if root.join("editions").is_dir() {
+        let ed = load_edition(&root.join("editions"), &opts.edition)
+            .with_context(|| format!("Edicao '{}' invalida", opts.edition))?;
+        validate_edition(&ed)
+            .with_context(|| format!("Edicao '{}' falhou na validacao SSOT", opts.edition))?;
+    }
+    let remote_id = opts
+        .remote
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(board.ir.remote.as_deref())
+        .unwrap_or("");
+    if root.join("remotes").is_dir() && !remote_id.is_empty() {
+        let rem = load_remote(&root.join("remotes"), remote_id)
+            .with_context(|| format!("Controle IR '{remote_id}' invalido"))?;
+        validate_remote(&rem)
+            .with_context(|| format!("Controle IR '{remote_id}' falhou na validacao SSOT"))?;
+    }
 
     let pubkey_path = match &opts.ssh_pubkey {
         Some(p) => p.trim().to_string(),
@@ -158,8 +194,9 @@ pub fn run_init(root: &Path, opts: &InitOptions) -> Result<PathBuf> {
         .with_context(|| format!("Falha ao gravar '{}'", out_path.display()))?;
 
     println!(
-        "[init] Configuracao gravada em '{}' | Placa: {} | Perfis: {} | LED preset: {}",
+        "[init] Configuracao gravada em '{}' | Edicao: {} | Placa: {} | Perfis: {} | LED preset: {}",
         out_path.display(),
+        opts.edition,
         board.id,
         opts.profiles.join(", "),
         opts.led_preset
@@ -175,7 +212,7 @@ Altere a senha na Box ('passwd {}') ou informe --ssh-pubkey antes de deixar em p
         );
     }
     println!("[init] Proximos passos:");
-    println!("  1. Box ja com Alpine:  btv discover  ->  btv deploy --host <IP>");
-    println!("  2. Imagem nova do zero: btv build --target fusion --base-image <armbian.img.xz> --compress  ->  btv flash");
+    println!("  1. Box ja com Linux:  linuxbox discover  ->  linuxbox deploy --host <IP>");
+    println!("  2. Imagem nova do zero: linuxbox build --target fusion --base-image <armbian.img.xz> --compress  ->  linuxbox flash");
     Ok(out_path)
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline QR code encoder, streaming auth detector, and account vault for AlpineBox."""
+"""Offline QR code encoder, streaming auth detector, and account vault for LinuxBox."""
 
 from __future__ import annotations
 
@@ -447,7 +447,7 @@ def render_qr_png(data: str, box_size: int = 8, border: int = 4) -> bytes:
 def write_qr_png(
     data: str,
     out_dir: Path = Path("/tmp"),
-    prefix: str = "btv-qr-",
+    prefix: str = "linuxbox-qr-",
     box_size: int = 8,
 ) -> Path:
     """Write a deterministic content-hashed QR PNG and prune stale files sharing `prefix`."""
@@ -604,11 +604,11 @@ STREAMING_SERVICES: tuple[dict[str, str], ...] = (
     {
         "id": "ytfree",
         "name": "YouTube Livre (Sem API)",
-        "addon_id": "plugin.video.alpinebox.ytfree",
+        "addon_id": "plugin.video.linuxbox.ytfree",
         "auth_kind": "free",
         "category": "free",
-        "login_builtin": 'ActivateWindow(10025,"plugin://plugin.video.alpinebox.ytfree/",return)',
-        "open_builtin": 'ActivateWindow(10025,"plugin://plugin.video.alpinebox.ytfree/",return)',
+        "login_builtin": 'ActivateWindow(10025,"plugin://plugin.video.linuxbox.ytfree/",return)',
+        "open_builtin": 'ActivateWindow(10025,"plugin://plugin.video.linuxbox.ytfree/",return)',
     },
     {
         "id": "disney",
@@ -908,7 +908,7 @@ def validate_youtube_api_key(
         "https://www.googleapis.com/youtube/v3/i18nRegions?"
         + urllib.parse.urlencode({"part": "snippet", "hl": "pt_BR", "key": clean_key})
     )
-    req = urllib.request.Request(url, headers={"User-Agent": "AlpineBox/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "LinuxBox/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             if resp.status == 200:
@@ -1123,9 +1123,9 @@ def save_netflix_authkey(home_dir: Path, raw_bytes: bytes) -> Path:
 
 
 def resolve_default_home() -> Path:
-    btv_user = os.environ.get("BTV_USER", "").strip()
-    if btv_user:
-        return Path("/home") / btv_user
+    lb_user = (os.environ.get("LINUXBOX_USER", "") or os.environ.get("BTV_USER", "")).strip()
+    if lb_user:
+        return Path("/home") / lb_user
     env_home = os.environ.get("HOME", "").strip()
     if env_home:
         return Path(env_home)
@@ -1150,7 +1150,11 @@ def _chown_home_owner(path: Path, home_dir: Path) -> None:
 
 
 def _vault_path(home_dir: Path) -> Path:
-    return Path(home_dir) / ".config" / "btv" / "accounts.json"
+    path = Path(home_dir) / ".config" / "linuxbox" / "accounts.json"
+    legacy = Path(home_dir) / ".config" / "btv" / "accounts.json"
+    if not path.exists() and legacy.exists():
+        return legacy
+    return path
 
 
 def _atomic_write_json(target: Path, payload: dict, mode: int, home_dir: Path | None = None) -> None:
@@ -1170,7 +1174,7 @@ def _atomic_write_json(target: Path, payload: dict, mode: int, home_dir: Path | 
 
 
 def load_vault(home_dir: Path) -> dict:
-    """Load saved streaming account profiles from ~/.config/btv/accounts.json."""
+    """Load saved streaming account profiles from ~/.config/linuxbox/accounts.json."""
     path = _vault_path(home_dir)
     default_vault = {"version": 1, "default_profile": "", "profiles": []}
     if not path.is_file():
@@ -1442,9 +1446,9 @@ def apply_youtube_api_keys(
     }
 
 
-ACTIVE_QR_FILE = Path("/tmp/btv-active-qr.json")
-KODI_ACTION_FILE = Path("/tmp/btv-kodi-action.json")
-AUTOFILL_FILE = Path("/tmp/btv-account-autofill.json")
+ACTIVE_QR_FILE = Path("/tmp/linuxbox-active-qr.json")
+KODI_ACTION_FILE = Path("/tmp/linuxbox-kodi-action.json")
+AUTOFILL_FILE = Path("/tmp/linuxbox-account-autofill.json")
 
 
 def write_active_qr(data: dict | None, path: Path | None = None) -> None:
@@ -1655,7 +1659,7 @@ def _invidious_api_hosts(timeout: float = 3.0) -> list[str]:
     try:
         req = urllib.request.Request(
             "https://api.invidious.io/instances.json?sort_by=health",
-            headers={"User-Agent": "AlpineBox/1.0"},
+            headers={"User-Agent": "LinuxBox/1.0"},
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore"))
@@ -1690,7 +1694,7 @@ def _format_duration_sec(sec: object) -> str:
 def _invidious_fetch_list(path_and_query: str, max_results: int = 30, timeout: float = 3.5) -> list[dict[str, str]]:
     for base in _invidious_api_hosts(timeout=min(3.0, timeout)):
         try:
-            req = urllib.request.Request(f"{base}{path_and_query}", headers={"User-Agent": "AlpineBox/1.0"})
+            req = urllib.request.Request(f"{base}{path_and_query}", headers={"User-Agent": "LinuxBox/1.0"})
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 rows = json.loads(resp.read().decode("utf-8", errors="ignore"))
             if not isinstance(rows, list):
@@ -1776,7 +1780,11 @@ def ytfree_browse_feed(feed_id: str, max_results: int = 30, timeout: float = 8.0
 
 
 def _ytfree_state_path(home_dir: Path) -> Path:
-    return Path(home_dir) / ".config" / "btv" / "ytfree.json"
+    path = Path(home_dir) / ".config" / "linuxbox" / "ytfree.json"
+    legacy = Path(home_dir) / ".config" / "btv" / "ytfree.json"
+    if not path.exists() and legacy.exists():
+        return legacy
+    return path
 
 
 def ytfree_load_state(home_dir: Path) -> dict[str, list]:
@@ -1858,7 +1866,7 @@ def detect_lan_ip() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="AlpineBox Streaming Accounts & QR Helper")
+    parser = argparse.ArgumentParser(description="LinuxBox Streaming Accounts & QR Helper")
     parser.add_argument("--home", type=Path, default=None, help="User HOME directory")
     parser.add_argument("--status-json", action="store_true", help="Print streaming status + masked vault JSON")
     parser.add_argument("--qr-png", default=None, help="Generate QR PNG for the given text/URL")

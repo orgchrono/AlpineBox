@@ -5,31 +5,31 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use clap::{CommandFactory, Parser, Subcommand};
 
-use btv_cli::builder_cmd::{run_build, run_flash, BuildTarget, RunnerKind};
-use btv_cli::context::AppContext;
-use btv_cli::discover::discover_box;
-use btv_cli::dtb::extract_dtbs_from_image;
-use btv_cli::init_cmd::{run_init, InitOptions};
-use btv_cli::leds::{handle_leds, LedsAction};
-use btv_cli::logs::capture_logs;
-use btv_cli::ota::run_ota;
-use btv_cli::pipeline::{run_pipeline, PipelineOptions, PipelineStage};
-use btv_cli::sources_cmd::{run_sources, SourcesAction};
-use btv_cli::ssh::{resolve_ssh_target, run_interactive_ssh};
-use btv_cli::stage::render_to_dir;
-use btv_cli::test_suite::{run_ssh_tests, TestSuiteKind};
-use btv_cli::tui::run_tui;
-use btv_cli::uart::run_uart_monitor;
-use btv_schema::export_json_schemas;
+use linuxbox_cli::builder_cmd::{run_build_with_options, run_flash, BuildOptions, BuildTarget, RunnerKind};
+use linuxbox_cli::context::AppContext;
+use linuxbox_cli::discover::discover_box;
+use linuxbox_cli::dtb::extract_dtbs_from_image;
+use linuxbox_cli::init_cmd::{run_init, InitOptions};
+use linuxbox_cli::leds::{handle_leds, LedsAction};
+use linuxbox_cli::logs::capture_logs;
+use linuxbox_cli::ota::run_ota;
+use linuxbox_cli::pipeline::{run_pipeline, PipelineOptions, PipelineStage};
+use linuxbox_cli::sources_cmd::{run_sources, SourcesAction};
+use linuxbox_cli::ssh::{resolve_ssh_target, run_interactive_ssh};
+use linuxbox_cli::stage::render_to_dir;
+use linuxbox_cli::test_suite::{run_ssh_tests, TestSuiteKind};
+use linuxbox_cli::tui::run_tui;
+use linuxbox_cli::uart::run_uart_monitor;
+use linuxbox_schema::export_json_schemas;
 
 #[derive(Debug, Parser)]
-#[command(name = "btv", version, about = "AlpineBox — CLI multiplataforma SSOT para TV Box RK322x / BTV E9")]
+#[command(name = "linuxbox", version, about = "LinuxBox — CLI multiplataforma SSOT para TV Box RK322x")]
 pub struct Cli {
-    /// Diretorio raiz do repositorio (boards/, profiles/, assets/)
+    /// Diretorio raiz do repositorio (boards/, profiles/, editions/, remotes/, assets/)
     #[arg(long, global = true)]
     pub root: Option<PathBuf>,
 
-    /// Caminho para o arquivo de configuracao do usuario (padrao: btv.toml ou btv.example.toml)
+    /// Caminho para o arquivo de configuracao do usuario (padrao: linuxbox.toml ou linuxbox.example.toml)
     #[arg(long, global = true)]
     pub config: Option<PathBuf>,
 
@@ -45,10 +45,14 @@ pub struct Cli {
 pub enum Commands {
     /// Abre dashboard TUI interativo (ratatui)
     Tui,
-    /// Gera um btv.toml inicial validado detectando chave SSH local
+    /// Gera um linuxbox.toml inicial validado detectando chave SSH local
     Init {
+        #[arg(long, default_value = "fusion")]
+        edition: String,
         #[arg(long, default_value = "btv-e9-xt-mx5")]
         board: String,
+        #[arg(long)]
+        remote: Option<String>,
         #[arg(long, value_delimiter = ',', default_values_t = ["base-desktop".to_string(), "hub-sala".to_string(), "linuxtv".to_string()])]
         profiles: Vec<String>,
         #[arg(long, default_value = "box")]
@@ -61,12 +65,12 @@ pub enum Commands {
         ssh_password: Option<String>,
         #[arg(long, default_value = "standard")]
         led_preset: String,
-        #[arg(long, default_value = "btv.toml")]
+        #[arg(long, default_value = "linuxbox.toml")]
         out: PathBuf,
         #[arg(long)]
         force: bool,
     },
-    /// Valida btv.toml, placa, perfis OpenRC e manifesto de fontes
+    /// Valida linuxbox.toml, edicao, placa, controle IR, perfis OpenRC e manifesto de fontes
     Validate,
     /// Lista, testa conectividade ou baixa fontes upstream configuradas em sources.toml
     Sources {
@@ -78,9 +82,9 @@ pub enum Commands {
         #[command(subcommand)]
         action: SchemaAction,
     },
-    /// Materializa assets/, configs SSOT (runtime.env, leds.conf, overlay DTS) e build-plan.json
+    /// Materializa assets/, configs SSOT (runtime.env, leds.conf, ir-actions.json, overlay DTS) e build-plan.json
     Render {
-        #[arg(long, default_value = ".btv/stage")]
+        #[arg(long, default_value = ".linuxbox/stage")]
         out: PathBuf,
     },
     /// Localiza a TV Box na rede local via DNS/mDNS e varredura paralela porta 22
@@ -124,7 +128,7 @@ pub enum Commands {
         #[arg(long)]
         host: Option<String>,
     },
-    /// Captura logs completos da Box (dmesg, OpenRC, DRM, /tmp/btv-browser.log, LEDs)
+    /// Captura logs completos da Box (dmesg, OpenRC, DRM, /tmp/linuxbox-browser.log, LEDs)
     Logs {
         #[arg(long)]
         host: Option<String>,
@@ -157,7 +161,7 @@ pub enum Commands {
     /// Extrai DTBs (0xd00dfeed) e hardware map de imagens Android/eMMC nativamente
     ExtractDtb {
         image: PathBuf,
-        #[arg(long, default_value = ".btv/extracted_dtb")]
+        #[arg(long, default_value = ".linuxbox/extracted_dtb")]
         out: PathBuf,
         #[arg(long, default_value_t = 16)]
         max: usize,
@@ -170,6 +174,10 @@ pub enum Commands {
         runner: RunnerKind,
         #[arg(long)]
         base_image: Option<PathBuf>,
+        #[arg(long)]
+        rootfs_cache: Option<PathBuf>,
+        #[arg(long)]
+        uboot_fdt: bool,
         #[arg(long)]
         compress: bool,
     },
@@ -210,7 +218,9 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
             run_tui(root_opt, cfg_opt)?;
         }
         Commands::Init {
+            edition,
             board,
+            remote,
             profiles,
             user,
             hostname,
@@ -220,9 +230,11 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
             out,
             force,
         } => {
-            let root = btv_cli::context::resolve_repo_root(root_opt)?;
+            let root = linuxbox_cli::context::resolve_repo_root(root_opt)?;
             let opts = InitOptions {
+                edition,
                 board,
+                remote,
                 profiles,
                 user,
                 hostname,
@@ -236,8 +248,9 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
         }
         Commands::Validate => with_ctx(root_opt, cfg_opt, |ctx| {
             println!(
-                "[OK] Config '{}' | Placa '{}' ({}, {}MB RAM) | Perfis: {} | LEDs: {}",
+                "[OK] Config '{}' | Edicao '{}' | Placa '{}' ({}, {}MB RAM) | Perfis: {} | LEDs: {}",
                 ctx.config_path.display(),
+                ctx.plan.effective_edition_id(),
                 ctx.board.id,
                 ctx.board.soc,
                 ctx.board.ram_mb,
@@ -255,7 +268,7 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
         })?,
         Commands::Schema { action } => match action {
             SchemaAction::Export { out } => {
-                let root = btv_cli::context::resolve_repo_root(root_opt)?;
+                let root = linuxbox_cli::context::resolve_repo_root(root_opt)?;
                 let target = if out.is_absolute() { out } else { root.join(out) };
                 let files = export_json_schemas(&target)?;
                 for f in files {
@@ -325,7 +338,7 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
             run_uart_monitor(ctx, port.as_deref(), baud)
         })?,
         Commands::ExtractDtb { image, out, max } => {
-            let root = btv_cli::context::resolve_repo_root(root_opt)?;
+            let root = linuxbox_cli::context::resolve_repo_root(root_opt)?;
             let target = if out.is_absolute() { out } else { root.join(out) };
             let (dtbs, rep) = extract_dtbs_from_image(&image, &target, max)?;
             println!(
@@ -339,9 +352,16 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
             target,
             runner,
             base_image,
+            rootfs_cache,
+            uboot_fdt,
             compress,
         } => with_ctx(root_opt, cfg_opt, |ctx| {
-            run_build(ctx, target, runner, base_image.as_deref(), compress)
+            let opts = BuildOptions {
+                rootfs_cache,
+                uboot_fdt,
+                compress,
+            };
+            run_build_with_options(ctx, target, runner, base_image.as_deref(), &opts)
         })?,
         Commands::Flash { image } => with_ctx(root_opt, cfg_opt, |ctx| {
             run_flash(ctx, image.as_deref())
@@ -351,8 +371,10 @@ fn dispatch(cmd: Commands, root_opt: Option<&Path>, cfg_opt: Option<&Path>) -> R
 }
 
 fn main() -> Result<()> {
-    if env::var("BTV_ASKPASS_ACTIVE").as_deref() == Ok("1") {
-        if let Ok(secret) = env::var("BTV_ASKPASS_SECRET") {
+    if env::var("LINUXBOX_ASKPASS_ACTIVE").as_deref() == Ok("1")
+        || env::var("BTV_ASKPASS_ACTIVE").as_deref() == Ok("1")
+    {
+        if let Ok(secret) = env::var("LINUXBOX_ASKPASS_SECRET").or_else(|_| env::var("BTV_ASKPASS_SECRET")) {
             println!("{secret}");
         }
         return Ok(());
@@ -361,7 +383,7 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
 
     if cli.internal_askpass {
-        if let Ok(secret) = env::var("BTV_ASKPASS_SECRET") {
+        if let Ok(secret) = env::var("LINUXBOX_ASKPASS_SECRET").or_else(|_| env::var("BTV_ASKPASS_SECRET")) {
             println!("{secret}");
         }
         return Ok(());

@@ -1,5 +1,5 @@
 #-------------------------------------
-# BTV E9 NURA TASKBAR (TINT2 CYBERDARK)
+# LINUXBOX PCBOX TASKBAR (TINT2 CYBERDARK)
 #-------------------------------------
 rounded = 6
 border_width = 1
@@ -29,7 +29,7 @@ autohide = 0
 # Push Buttons
 button = new
 button_text = Menu
-button_lclick_command = /usr/local/bin/btv-app-menu
+button_lclick_command = /usr/local/bin/app-menu
 button_font = DejaVu Sans Bold 9
 button_font_color = #38bdf8 100
 button_padding = 10 2
@@ -37,7 +37,7 @@ button_background_id = 2
 
 button = new
 button_text = Navegador
-button_lclick_command = /usr/local/bin/btv-open-url https://www.google.com.br
+button_lclick_command = /usr/local/bin/open-url https://www.google.com.br
 button_font = DejaVu Sans Bold 9
 button_font_color = #f8fafc 100
 button_padding = 8 2
@@ -45,7 +45,7 @@ button_background_id = 0
 
 button = new
 button_text = Arquivos
-button_lclick_command = sh -c 'd="/tmp/btv-fm-$(id -u)"; mkdir -p "$d" && chmod 700 "$d"; exec env XDG_RUNTIME_DIR="$d" pcmanfm'
+button_lclick_command = sh -c 'd="/tmp/linuxbox-fm-$(id -u)"; mkdir -p "$d" && chmod 700 "$d"; exec env XDG_RUNTIME_DIR="$d" pcmanfm'
 button_font = DejaVu Sans 9
 button_font_color = #f8fafc 100
 button_padding = 8 2
@@ -53,7 +53,7 @@ button_background_id = 0
 
 button = new
 button_text = Ajustes
-button_lclick_command = /usr/local/bin/btv-settings-gui
+button_lclick_command = /usr/local/bin/settings-gui
 button_font = DejaVu Sans Bold 9
 button_font_color = #34d399 100
 button_padding = 8 2
@@ -82,4 +82,4 @@ time1_format = %H:%M  %d/%m
 time1_font = DejaVu Sans Bold 10
 clock_font_color = #22c55e 100
 clock_padding = 8 2
-clock_lclick_command = /usr/local/bin/btv-open-url http://localhost:8080/clock
+clock_lclick_command = /usr/local/bin/open-url http://localhost:8080/clock

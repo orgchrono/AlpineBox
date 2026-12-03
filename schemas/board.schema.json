@@ -346,6 +346,13 @@
         },
         "protocol": {
           "type": "string"
+        },
+        "remote": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },

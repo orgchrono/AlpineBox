@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use btv_schema::{load_toml, ProfileSpec};
+use linuxbox_schema::{load_toml, ProfileSpec};
 use walkdir::WalkDir;
 
 use crate::context::AppContext;
@@ -101,7 +101,7 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
     }
     copy_file_ensure_dir(
         &desk.join("xinitrc"),
-        &rootfs.join("etc/btv/xinitrc"),
+        &rootfs.join("etc/linuxbox/xinitrc"),
     )?;
     copy_file_ensure_dir(
         &desk.join("gtk3-settings.ini"),
@@ -117,7 +117,7 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
     )?;
     copy_file_ensure_dir(
         &desk.join("firefox-user.js"),
-        &user_home.join(".mozilla/firefox/nura.default/user.js"),
+        &user_home.join(".mozilla/firefox/linuxbox.default/user.js"),
     )?;
 
     // 4. Icones SVG e atalhos .desktop
@@ -142,14 +142,37 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
     }
 
     // 6. Arquivos renderizados do SSOT (unico ponto de verdade)
-    let btv_etc = rootfs.join("etc/btv");
-    fs::create_dir_all(&btv_etc)?;
-    fs::write(btv_etc.join("runtime.env"), ctx.plan.render_runtime_env())?;
-    fs::write(btv_etc.join("leds.conf"), ctx.plan.render_leds_conf())?;
+    let lb_etc = rootfs.join("etc/linuxbox");
+    fs::create_dir_all(&lb_etc)?;
+    fs::write(lb_etc.join("runtime.env"), ctx.plan.render_runtime_env())?;
+    fs::write(lb_etc.join("leds.conf"), ctx.plan.render_leds_conf())?;
     fs::write(
-        btv_etc.join("btv-leds-overlay.dts"),
+        lb_etc.join("linuxbox-leds-overlay.dts"),
         ctx.plan.render_leds_dts_overlay(),
     )?;
+    fs::write(lb_etc.join("ir-actions.json"), ctx.plan.render_ir_actions_json())?;
+    fs::write(
+        lb_etc.join("default-mode"),
+        format!("{}\n", ctx.plan.effective_default_mode()),
+    )?;
+
+    if let Some(rem) = &ctx.remote {
+        if !rem.scancodes.is_empty() {
+            let keymap_path = rootfs
+                .join("etc/rc_keymaps")
+                .join(ctx.plan.effective_keymap_filename());
+            if let Some(parent) = keymap_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(keymap_path, rem.render_rc_keymap_toml())?;
+        }
+        let remote_json = serde_json::to_string_pretty(rem)? + "\n";
+        fs::write(lb_etc.join("remote.json"), remote_json)?;
+    }
+    if let Some(ed) = &ctx.edition {
+        let edition_json = serde_json::to_string_pretty(ed)? + "\n";
+        fs::write(lb_etc.join("edition.json"), edition_json)?;
+    }
 
     let mut profiles_catalog: BTreeMap<String, ProfileSpec> = BTreeMap::new();
     let profiles_dir = ctx.root.join("profiles");
@@ -172,13 +195,13 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
         }
     }
     let catalog_json = serde_json::to_string_pretty(&profiles_catalog)? + "\n";
-    fs::write(btv_etc.join("profiles.json"), catalog_json)?;
+    fs::write(lb_etc.join("profiles.json"), catalog_json)?;
     let sources_json = serde_json::to_string_pretty(&ctx.sources)? + "\n";
-    fs::write(btv_etc.join("sources.json"), sources_json)?;
+    fs::write(lb_etc.join("sources.json"), sources_json)?;
 
     fs::create_dir_all(rootfs.join("etc/modprobe.d"))?;
     fs::write(
-        rootfs.join("etc/modprobe.d/btv-rk3229.conf"),
+        rootfs.join("etc/modprobe.d/linuxbox-rk3229.conf"),
         ctx.plan.render_modprobe_blacklist(),
     )?;
     fs::write(rootfs.join("etc/sysctl.conf"), ctx.plan.render_sysctl_conf())?;

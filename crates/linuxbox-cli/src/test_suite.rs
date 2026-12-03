@@ -187,24 +187,24 @@ def check_kernel_memory():
 
 
 def check_openrc_clean():
-    boot_ok = os.path.exists("/etc/runlevels/boot/btv-performance")
-    early_ok = os.path.exists("/etc/runlevels/sysinit/btv-leds-early")
-    ready_ok = os.path.exists("/etc/runlevels/default/btv-boot-ready")
-    default_conflict = os.path.exists("/etc/runlevels/default/btv-performance")
+    boot_ok = os.path.exists("/etc/runlevels/boot/box-performance")
+    early_ok = os.path.exists("/etc/runlevels/sysinit/leds-early")
+    ready_ok = os.path.exists("/etc/runlevels/default/boot-ready")
+    default_conflict = os.path.exists("/etc/runlevels/default/box-performance")
     deptree_live = read_text("/run/openrc/deptree")
     deptree_cache = read_text("/var/cache/rc/deptree")
     required_svcs = [
         svc
-        for svc in ("btv-leds-early", "btv-boot-ready")
+        for svc in ("leds-early", "boot-ready")
         if os.path.exists(f"/etc/init.d/{{svc}}")
     ]
     deptree_ok = all(
         (svc in deptree_live) and ((not deptree_cache) or (svc in deptree_cache))
         for svc in required_svcs
     )
-    st = run_cmd(["rc-service", "btv-performance", "status"])
+    st = run_cmd(["rc-service", "box-performance", "status"])
     started = st.returncode == 0 and "started" in (st.stdout + st.stderr)
-    power_state = read_text("/run/btv_power_state").strip()
+    power_state = read_text("/run/linuxbox_power_state").strip()
     not_stuck_booting = power_state != "booting"
     ok = (
         boot_ok
@@ -220,6 +220,22 @@ def check_openrc_clean():
         f"default_conflict={{default_conflict}} deptree_ok={{deptree_ok}} "
         f"status_rc={{st.returncode}} power_state={{power_state}}"
     )
+
+
+def check_no_bloat_daemons():
+    expected = set(SPEC.get("expected_default_services", []))
+    disallowed = ("sleep-inhibitor", "haveged", "mpd", "shairport-sync", "mosquitto")
+    ps_rows = get_ps_lines()
+    active = []
+    for name in disallowed:
+        if name in expected:
+            continue
+        if any(
+            (args.split() and os.path.basename(args.split()[0]) == name) or (f"/{{name}}" in args)
+            for _, _, args in ps_rows
+        ):
+            active.append(name)
+    return len(active) == 0, ("none" if not active else "running=" + ",".join(active))
 
 
 def check_clock_valid():
@@ -238,14 +254,15 @@ def check_asound_default():
     return ok, f"asound={{card}} found={{ok}}"
 
 
-def check_etc_btv_ownership():
+def check_etc_linuxbox_ownership():
     bad = []
     for p in (
-        "/etc/btv/leds.conf",
-        "/etc/btv/runtime.env",
-        "/etc/btv/profiles.json",
+        "/etc/linuxbox/leds.conf",
+        "/etc/linuxbox/runtime.env",
+        "/etc/linuxbox/ir-actions.json",
+        "/etc/linuxbox/profiles.json",
         "/etc/chrony/chrony.conf",
-        "/usr/local/bin/btv-led-ctl",
+        "/usr/local/bin/led-ctl",
     ):
         if not os.path.exists(p):
             bad.append(f"{{p}}:missing")
@@ -257,7 +274,7 @@ def check_etc_btv_ownership():
 
 
 def check_ota_tmp_clean():
-    leftovers = [p for p in ("/tmp/btv_ota", "/run/btv-ota.lock") if os.path.exists(p)]
+    leftovers = [p for p in ("/tmp/linuxbox_ota", "/run/linuxbox-ota.lock", "/tmp/btv_ota", "/run/btv-ota.lock") if os.path.exists(p)]
     return len(leftovers) == 0, ("clean" if not leftovers else "leftover=" + ",".join(leftovers))
 
 
@@ -343,7 +360,7 @@ def check_browser_launch():
     user = SPEC["user"]
     pw = pwd.getpwnam(user)
     port = SPEC["web_hub_port"]
-    log_path = "/tmp/btv-browser.log"
+    log_path = "/tmp/linuxbox-browser.log"
     pre_len = os.path.getsize(log_path) if os.path.exists(log_path) else 0
     pre_pids = find_browser_pids()
 
@@ -351,9 +368,9 @@ def check_browser_launch():
         "su-exec", user, "env",
         "DISPLAY=:0",
         f"XAUTHORITY={{pw.pw_dir}}/.Xauthority",
-        f"XDG_RUNTIME_DIR=/tmp/btv-runtime-{{pw.pw_uid}}",
+        f"XDG_RUNTIME_DIR=/tmp/linuxbox-runtime-{{pw.pw_uid}}",
         f"HOME={{pw.pw_dir}}",
-        "/usr/local/bin/btv-open-url",
+        "/usr/local/bin/open-url",
         f"http://127.0.0.1:{{port}}/clock",
     ]
     res = run_cmd(env_cmd, timeout=25)
@@ -419,10 +436,25 @@ def check_web_hub_csrf():
 
 def check_ir_daemon():
     ps_rows = get_ps_lines()
-    has_proc = any("btv-ir-mouse-daemon" in args for _, _, args in ps_rows)
-    st = run_cmd(["rc-service", "btv-ir-remote", "status"])
+    has_proc = any("ir-mouse-daemon" in args for _, _, args in ps_rows)
+    st = run_cmd(["rc-service", "ir-remote", "status"])
     ok = has_proc and st.returncode == 0
     return ok, f"proc={{has_proc}} rc_status={{st.returncode}}"
+
+
+def check_ir_actions_loaded():
+    path = "/etc/linuxbox/ir-actions.json"
+    if not os.path.exists(path):
+        return False, "missing /etc/linuxbox/ir-actions.json"
+    try:
+        data = json.loads(read_text(path))
+    except Exception as exc:
+        return False, f"invalid json: {{exc}}"
+    has_modes = isinstance(data.get("linuxtv"), dict) and isinstance(data.get("pcbox"), dict)
+    ps_rows = get_ps_lines()
+    has_proc = any("ir-mouse-daemon" in args for _, _, args in ps_rows)
+    ok = has_modes and has_proc
+    return ok, f"modes_ok={{has_modes}} ir_proc={{has_proc}}"
 
 
 def check_hdmi_connected():
@@ -471,15 +503,15 @@ def check_default_services_healthy():
 
 def check_led_daemon():
     ps_rows = get_ps_lines()
-    has_proc = any("btv-led-ctl --daemon" in args for _, _, args in ps_rows)
+    has_proc = any("led-ctl --daemon" in args for _, _, args in ps_rows)
     pid_ok = False
-    if os.path.exists("/run/btv-led-ctl.pid"):
-        pid_txt = read_text("/run/btv-led-ctl.pid").strip()
+    if os.path.exists("/run/linuxbox-led-ctl.pid"):
+        pid_txt = read_text("/run/linuxbox-led-ctl.pid").strip()
         pid_ok = pid_txt.isdigit() and os.path.exists(f"/proc/{{pid_txt}}")
-    has_btv_overlay = os.path.isdir("/sys/class/leds") and any(
-        n.startswith("btv:") for n in os.listdir("/sys/class/leds")
+    has_lb_overlay = os.path.isdir("/sys/class/leds") and any(
+        n.startswith(("linuxbox:", "btv:")) for n in os.listdir("/sys/class/leds")
     )
-    kernel_working_unbound = has_btv_overlay or (not os.path.exists("/sys/bus/platform/drivers/leds-gpio/gpio-leds"))
+    kernel_working_unbound = has_lb_overlay or (not os.path.exists("/sys/bus/platform/drivers/leds-gpio/gpio-leds"))
     ok = has_proc and pid_ok and kernel_working_unbound
     return ok, f"proc={{has_proc}} pidfile_alive={{pid_ok}} kernel_working_unbound={{kernel_working_unbound}}"
 
@@ -498,13 +530,13 @@ def check_protected_gpios():
         if cur_chip and lm:
             pin_key = f"{{cur_chip}}:{{int(lm.group(1))}}"
             cons = lm.group(2).strip()
-            if pin_key in protected and cons == "btv-led":
+            if pin_key in protected and cons in ("linuxbox-led", "btv-led"):
                 violations.append(pin_key)
     return len(violations) == 0, ("protected untouched" if not violations else "violations: " + ", ".join(violations))
 
 
 def check_pinmux_pruning():
-    res = run_cmd(["/usr/bin/python3", "/usr/local/bin/btv-led-ctl", "--inspect-json"])
+    res = run_cmd(["/usr/bin/python3", "/usr/local/bin/led-ctl", "--inspect-json"])
     if res.returncode != 0:
         return False, f"rc={{res.returncode}} {{res.stderr.strip()}}"
     data = json.loads(res.stdout)
@@ -521,7 +553,7 @@ def check_pinmux_pruning():
 
 
 def check_electrical_readback():
-    res = run_cmd(["/usr/bin/python3", "/usr/local/bin/btv-led-ctl", "--verify-electrical"], timeout=30)
+    res = run_cmd(["/usr/bin/python3", "/usr/local/bin/led-ctl", "--verify-electrical"], timeout=30)
     data = json.loads(res.stdout.strip()) if res.stdout.strip() else {{}}
     checked_names = {{s["state"] for s in data.get("states_checked", [])}}
     missing = [n for n in SPEC["expected_led_states"] if n not in checked_names]
@@ -536,7 +568,7 @@ def check_electrical_readback():
 
 def check_session_mode_linuxtv():
     user = SPEC["user"]
-    mode = read_text("/run/btv-session-mode").strip().lower() if os.path.exists("/run/btv-session-mode") else ""
+    mode = read_text("/run/linuxbox-session-mode").strip().lower() if os.path.exists("/run/linuxbox-session-mode") else ""
     ps_rows = get_ps_lines()
     kodi_users = [
         u
@@ -599,7 +631,7 @@ def check_kodi_jsonrpc_alive():
 
 def check_widevine_cdm_valid():
     pw = pwd.getpwnam(SPEC["user"])
-    cmd = ["/usr/bin/python3", "/usr/local/bin/btv-linuxtv-setup", "--check-only", "--home", pw.pw_dir]
+    cmd = ["/usr/bin/python3", "/usr/local/bin/linuxtv-setup", "--check-only", "--home", pw.pw_dir]
     if os.geteuid() == 0 and shutil.which("su-exec"):
         cmd = ["su-exec", SPEC["user"], *cmd]
     res = run_cmd(cmd, timeout=25)
@@ -613,14 +645,17 @@ def check_streaming_addons_ready():
     issues = []
     if not (os.path.islink("/usr/bin/addons") and os.path.realpath("/usr/bin/addons") == "/usr/lib/kodi/addons"):
         issues.append("/usr/bin/addons symlink invalid")
-    if not os.path.exists("/etc/btv/sources.json"):
-        issues.append("/etc/btv/sources.json missing")
+    if not os.path.exists("/etc/linuxbox/sources.json"):
+        issues.append("/etc/linuxbox/sources.json missing")
     else:
-        st = os.stat("/etc/btv/sources.json")
+        st = os.stat("/etc/linuxbox/sources.json")
         if st.st_uid != 0 or st.st_gid != 0:
-            issues.append(f"/etc/btv/sources.json owner={{st.st_uid}}:{{st.st_gid}}")
+            issues.append(f"/etc/linuxbox/sources.json owner={{st.st_uid}}:{{st.st_gid}}")
     addons_root = os.path.join(pw.pw_dir, ".kodi", "addons")
     required_addons = (
+        "skin.linuxbox",
+        "service.linuxbox.accounts",
+        "plugin.video.linuxbox.ytfree",
         "resource.language.pt_br",
         "slyguy.disney.plus",
         "plugin.video.netflix",
@@ -636,18 +671,18 @@ def check_streaming_addons_ready():
     if missing:
         issues.append("missing_addons=" + ",".join(missing))
     ok = len(issues) == 0
-    return ok, ("addons_symlink=ok, sources.json=root:root, 10/10 streaming addons present" if ok else "; ".join(issues))
+    return ok, ("addons_symlink=ok, sources.json=root:root, 13/13 addons present" if ok else "; ".join(issues))
 
 
 def check_remote_keymap_and_ir():
     pw = pwd.getpwnam(SPEC["user"])
-    km_path = os.path.join(pw.pw_dir, ".kodi", "userdata", "keymaps", "btv_remote.xml")
+    km_path = os.path.join(pw.pw_dir, ".kodi", "userdata", "keymaps", "linuxbox_remote.xml")
     has_noop = os.path.exists(km_path) and ("<power>noop</power>" in read_text(km_path))
     user_groups = {{g.gr_name for g in grp.getgrall() if (SPEC["user"] in g.gr_mem) or (g.gr_gid == pw.pw_gid)}}
     missing_groups = [g for g in ("video", "audio", "input") if g not in user_groups]
     ps_rows = get_ps_lines()
-    has_ir = any("btv-ir-mouse-daemon" in args for _, _, args in ps_rows)
-    st = run_cmd(["rc-service", "btv-ir-remote", "status"])
+    has_ir = any("ir-mouse-daemon" in args for _, _, args in ps_rows)
+    st = run_cmd(["rc-service", "ir-remote", "status"])
     ok = has_noop and (not missing_groups) and has_ir and (st.returncode == 0)
     return ok, f"keymap_noop={{has_noop}} missing_groups={{missing_groups}} ir_proc={{has_ir}} rc={{st.returncode}}"
 
@@ -658,11 +693,11 @@ def check_extlinux_boot_menu():
         return False, f"missing {{path}}"
     raw = read_text(path)
     req_cma = f"cma={{int(SPEC.get('cma_mb', 128))}}M"
-    has_desk = "LABEL AlpineBox_Desktop" in raw
+    has_desk = "LABEL PCBox_Desktop" in raw
     has_ltv = "LABEL LinuxTV_Kodi" in raw
     has_cma = req_cma in raw
     ok = has_desk and has_ltv and has_cma
-    return ok, f"desktop_label={{has_desk}} linuxtv_label={{has_ltv}} {{req_cma}}={{has_cma}}"
+    return ok, f"pcbox_label={{has_desk}} linuxtv_label={{has_ltv}} {{req_cma}}={{has_cma}}"
 
 
 SUITES = {{
@@ -673,9 +708,10 @@ SUITES = {{
         ("home_ownership", check_home_ownership),
         ("kernel_memory", check_kernel_memory),
         ("openrc_clean", check_openrc_clean),
+        ("no_bloat_daemons", check_no_bloat_daemons),
         ("clock_valid", check_clock_valid),
         ("asound_default", check_asound_default),
-        ("etc_btv_ownership", check_etc_btv_ownership),
+        ("etc_linuxbox_ownership", check_etc_linuxbox_ownership),
         ("ota_tmp_clean", check_ota_tmp_clean),
         ("eth0_no_apipa_conflict", check_eth0_no_apipa_conflict),
     ],
@@ -689,6 +725,7 @@ SUITES = {{
         ("web_hub_head_get", check_web_hub_head_get),
         ("web_hub_csrf", check_web_hub_csrf),
         ("ir_daemon_running", check_ir_daemon),
+        ("ir_actions_loaded", check_ir_actions_loaded),
         ("hdmi_connected", check_hdmi_connected),
         ("chronyd_running", check_chronyd_running),
         ("default_services_healthy", check_default_services_healthy),
@@ -707,6 +744,7 @@ SUITES = {{
         ("widevine_cdm_valid", check_widevine_cdm_valid),
         ("streaming_addons_ready", check_streaming_addons_ready),
         ("remote_keymap_and_ir", check_remote_keymap_and_ir),
+        ("ir_actions_loaded", check_ir_actions_loaded),
         ("extlinux_boot_menu", check_extlinux_boot_menu),
     ],
 }}
@@ -717,7 +755,7 @@ for sname in order:
     for cname, fn in SUITES[sname]:
         record(sname, cname, fn)
 
-print("BTV_TEST_REPORT_JSON:" + json.dumps(RESULTS))
+print("LINUXBOX_TEST_REPORT_JSON:" + json.dumps(RESULTS))
 "#
     )
 }
@@ -772,11 +810,11 @@ pub fn run_ssh_tests_with_options(
     let runner = build_test_runner_script(&spec_json).replace("\r\n", "\n");
 
     let remote_exec = if ctx.config.device.user == "root" {
-        "cat > /tmp/btv_test_runner.py && python3 /tmp/btv_test_runner.py; rc=$?; rm -f /tmp/btv_test_runner.py; exit $rc".to_string()
+        "cat > /tmp/linuxbox_test_runner.py && python3 /tmp/linuxbox_test_runner.py; rc=$?; rm -f /tmp/linuxbox_test_runner.py; exit $rc".to_string()
     } else {
         let pw = ctx.config.device.ssh_password.replace('\'', "'\\''");
         format!(
-            "cat > /tmp/btv_test_runner.py && printf '%s\\n' '{pw}' | sudo -S python3 /tmp/btv_test_runner.py; rc=$?; rm -f /tmp/btv_test_runner.py; exit $rc"
+            "cat > /tmp/linuxbox_test_runner.py && printf '%s\\n' '{pw}' | sudo -S python3 /tmp/linuxbox_test_runner.py; rc=$?; rm -f /tmp/linuxbox_test_runner.py; exit $rc"
         )
     };
 
@@ -795,16 +833,16 @@ pub fn run_ssh_tests_with_options(
 
     let json_line = stdout
         .lines()
-        .find_map(|l| l.strip_prefix("BTV_TEST_REPORT_JSON:"))
+        .find_map(|l| l.strip_prefix("LINUXBOX_TEST_REPORT_JSON:"))
         .with_context(|| {
             format!(
-                "Test runner did not emit BTV_TEST_REPORT_JSON (status={}):\nstdout={stdout}\nstderr={stderr}",
+                "Test runner did not emit LINUXBOX_TEST_REPORT_JSON (status={}):\nstdout={stdout}\nstderr={stderr}",
                 output.status
             )
         })?;
 
     let checks: Vec<TestCheckResult> = serde_json::from_str(json_line)
-        .context("Failed to parse remote BTV_TEST_REPORT_JSON")?;
+        .context("Failed to parse remote LINUXBOX_TEST_REPORT_JSON")?;
     let passed = checks.iter().filter(|c| c.passed).count();
     let failed = checks.len().saturating_sub(passed);
 
@@ -825,7 +863,7 @@ pub fn run_ssh_tests_with_options(
             p.to_path_buf()
         }
         None => {
-            let dir = ctx.root.join(".btv").join("reports");
+            let dir = ctx.root.join(".linuxbox").join("reports");
             fs::create_dir_all(&dir)?;
             let ts = Local::now().format("%Y%m%d_%H%M%S");
             dir.join(format!("ssh_test_{ts}.json"))

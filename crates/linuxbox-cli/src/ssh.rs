@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use anyhow::{bail, Context, Result};
-use btv_schema::DeviceConfig;
+use linuxbox_schema::DeviceConfig;
 
 pub fn resolve_ssh_target<'a>(host_opt: Option<&'a str>, cfg: &'a DeviceConfig, state_ip: &'a str) -> String {
     if let Some(h) = host_opt
@@ -67,8 +67,8 @@ fn base_ssh_command(host: &str, cfg: &DeviceConfig, interactive: bool) -> Result
             cmd.env("SSH_ASKPASS", exe)
                 .env("SSH_ASKPASS_REQUIRE", "force")
                 .env("DISPLAY", "none:0")
-                .env("BTV_ASKPASS_ACTIVE", "1")
-                .env("BTV_ASKPASS_SECRET", &cfg.ssh_password);
+                .env("LINUXBOX_ASKPASS_ACTIVE", "1")
+                .env("LINUXBOX_ASKPASS_SECRET", &cfg.ssh_password);
         }
     } else if !interactive {
         cmd.arg("-o").arg("BatchMode=yes");

@@ -5,7 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use btv_schema::{export_json_schemas, validate_all};
+use linuxbox_schema::{export_json_schemas, validate_all};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -124,7 +124,7 @@ where
     if let Err(ref e) = res {
         eprintln!("\n[erro] {e}");
     }
-    print!("\nPressione Enter para retornar a TUI AlpineBox...");
+    print!("\nPressione Enter para retornar a TUI LinuxBox...");
     let _ = io::stdout().flush();
     let mut line = String::new();
     let _ = io::stdin().read_line(&mut line);
@@ -164,8 +164,9 @@ impl TuiApp {
             })
             .collect();
         let mut logs = vec![format!(
-            "AlpineBox TUI v{} pronta | Placa={} | Audio={} | IP={}",
+            "LinuxBox TUI v{} pronta | Edicao={} | Placa={} | Audio={} | IP={}",
             env!("CARGO_PKG_VERSION"),
+            ctx.plan.effective_edition_id(),
             ctx.board.id,
             ctx.config.desktop.audio_output.as_str(),
             if ctx.state.last_discovered_ip.is_empty() {
@@ -218,7 +219,7 @@ impl TuiApp {
                     if self.skip_packages { "x" } else { " " }
                 ),
                 format!(
-                    "[{}] Verify Gate (btv test apos apply)",
+                    "[{}] Verify Gate (linuxbox test apos apply)",
                     if self.verify_gate { "x" } else { " " }
                 ),
                 format!(
@@ -263,16 +264,16 @@ impl TuiApp {
                 items
             }
             TabKind::Config => vec![
-                "Validar SSOT completo (btv validate)".into(),
+                "Validar SSOT completo (linuxbox validate)".into(),
                 "Exportar JSON Schemas (schemas/)".into(),
-                "Materializar Stage (.btv/stage)".into(),
+                "Materializar Stage (.linuxbox/stage)".into(),
             ],
             TabKind::Tools => vec![
                 "Descobrir Box na rede (Discover SSH)".into(),
-                "Capturar Diagnostico Completo (btv logs)".into(),
+                "Capturar Diagnostico Completo (linuxbox logs)".into(),
                 "Abrir Terminal SSH Interativo".into(),
                 "Abrir Monitor Serial UART (115200)".into(),
-                "Montar Imagem Linux (btv build fusion)".into(),
+                "Montar Imagem Linux (linuxbox build --target fusion)".into(),
                 "Gravar Imagem USB / Instrucoes Flash".into(),
             ],
         }
@@ -334,7 +335,7 @@ impl TuiApp {
             return;
         }
         self.busy = true;
-        self.busy_label = format!("btv test ({})", suite.as_str());
+        self.busy_label = format!("linuxbox test ({})", suite.as_str());
         let mut ctx_clone = self.ctx.clone();
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
@@ -537,7 +538,7 @@ impl TuiApp {
                         });
                     } else {
                         match tail_idx - SEMANTIC_ROLES.len() {
-                            0 => self.start_bg_task("btv leds inspect", |ctx| {
+                            0 => self.start_bg_task("linuxbox leds inspect", |ctx| {
                                 let out = handle_leds_capture(
                                     ctx,
                                     LedsAction::Inspect { host: None, json: false },
@@ -545,7 +546,7 @@ impl TuiApp {
                                 )?;
                                 Ok(capture_or_fallback(out, "[OK] Inspecao pinmux finalizada"))
                             }),
-                            1 => self.start_bg_task("btv leds electrical-probe", |ctx| {
+                            1 => self.start_bg_task("linuxbox leds electrical-probe", |ctx| {
                                 let out = handle_leds_capture(
                                     ctx,
                                     LedsAction::ElectricalProbe {
@@ -557,7 +558,7 @@ impl TuiApp {
                                 )?;
                                 Ok(capture_or_fallback(out, "[OK] Pre-triagem eletrica concluida"))
                             }),
-                            2 => self.start_bg_task("btv leds test-cycle", |ctx| {
+                            2 => self.start_bg_task("linuxbox leds test-cycle", |ctx| {
                                 let out = handle_leds_capture(
                                     ctx,
                                     LedsAction::TestCycle {
@@ -625,7 +626,7 @@ impl TuiApp {
                                 }
                                 self.push_log("[OK] Calibracao concluida e SSOT atualizado.");
                             }
-                            _ => self.start_bg_task("btv leds status", |ctx| {
+                            _ => self.start_bg_task("linuxbox leds status", |ctx| {
                                 let out = handle_leds_capture(
                                     ctx,
                                     LedsAction::Status { host: None },
@@ -658,7 +659,7 @@ impl TuiApp {
                     }
                 }
                 _ => {
-                    let out = self.ctx.root.join(".btv/stage");
+                    let out = self.ctx.root.join(".linuxbox/stage");
                     match render_to_dir(&self.ctx, &out) {
                         Ok(()) => self.push_log(format!("[OK] Stage atualizado em {}", out.display())),
                         Err(e) => self.push_log(format!("[ERRO] Stage: {e}")),
@@ -758,7 +759,7 @@ fn render_ui(f: &mut Frame, app: &TuiApp) {
 
     let header = Paragraph::new(Line::from(vec![
         Span::styled(
-            format!(" AlpineBox v{} ", env!("CARGO_PKG_VERSION")),
+            format!(" LinuxBox v{} ", env!("CARGO_PKG_VERSION")),
             Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD),
         ),
         Span::raw(format!(

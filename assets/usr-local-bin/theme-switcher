@@ -1,10 +1,10 @@
 #!/bin/sh
-[ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
+[ -f /etc/linuxbox/runtime.env ] && . /etc/linuxbox/runtime.env
 
 export DISPLAY="${DISPLAY:-:0}"
-BTV_USER="${BTV_USER:-box}"
-USER_HOME=$(awk -F: -v u="$BTV_USER" '$1==u {print $6; exit}' /etc/passwd 2>/dev/null)
-[ -z "$USER_HOME" ] && USER_HOME="/home/$BTV_USER"
+LINUXBOX_USER="${LINUXBOX_USER:-box}"
+USER_HOME=$(awk -F: -v u="$LINUXBOX_USER" '$1==u {print $6; exit}' /etc/passwd 2>/dev/null)
+[ -z "$USER_HOME" ] && USER_HOME="/home/$LINUXBOX_USER"
 
 THEMES_DIR="/usr/share/e16/themes"
 STATE_TH="$USER_HOME/.e16_active_theme"
@@ -29,7 +29,7 @@ if [ "$CHOICE" = "--ensure-only" ]; then
     exit 0
 fi
 if [ "$CHOICE" = "--next" ]; then
-    CUR=$(cat "$STATE_TH" 2>/dev/null || echo "${BTV_THEME:-Nura-CyberDark}")
+    CUR=$(cat "$STATE_TH" 2>/dev/null || echo "${LINUXBOX_THEME:-Nura-CyberDark}")
     case "$CUR" in
         Nura-CyberDark) CHOICE="Nura-Nordic-Blue" ;;
         Nura-Nordic-Blue) CHOICE="Nura-MacOS-Glass" ;;
@@ -38,7 +38,7 @@ if [ "$CHOICE" = "--next" ]; then
     esac
 fi
 
-[ -z "$CHOICE" ] && CHOICE="${BTV_THEME:-Nura-CyberDark}"
+[ -z "$CHOICE" ] && CHOICE="${LINUXBOX_THEME:-Nura-CyberDark}"
 echo "$CHOICE" > "$STATE_TH" 2>/dev/null || true
 
 if command -v eesh >/dev/null 2>&1; then

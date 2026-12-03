@@ -2,10 +2,10 @@
 
 table inet filter {
 	chain input {
-		# Allow AlpineBox appliance services from private/link-local LAN subnets only
-		ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } tcp dport { 53, 445, 631, 1883, 5000, 6600, 7000, 8080, 8384, 9091 } accept comment "BTV appliance TCP services (LAN)"
-		ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } udp dport { 53, 631, 5353, 6000-6010, 21027 } accept comment "BTV appliance UDP services (LAN)"
-		ip6 saddr { fe80::/10, fc00::/7 } tcp dport { 53, 445, 631, 1883, 5000, 6600, 7000, 8080, 8384, 9091 } accept comment "BTV appliance TCP services (LAN IPv6)"
-		ip6 saddr { fe80::/10, fc00::/7 } udp dport { 53, 631, 5353, 6000-6010, 21027 } accept comment "BTV appliance UDP services (LAN IPv6)"
+		# Allow LinuxBox appliance services from private/link-local LAN subnets only
+		ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } tcp dport { 53, 445, 631, 1883, 5000, 6600, 7000, 8080, 8384, 9091 } accept comment "LinuxBox appliance TCP services (LAN)"
+		ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } udp dport { 53, 631, 5353, 6000-6010, 21027 } accept comment "LinuxBox appliance UDP services (LAN)"
+		ip6 saddr { fe80::/10, fc00::/7 } tcp dport { 53, 445, 631, 1883, 5000, 6600, 7000, 8080, 8384, 9091 } accept comment "LinuxBox appliance TCP services (LAN IPv6)"
+		ip6 saddr { fe80::/10, fc00::/7 } udp dport { 53, 631, 5353, 6000-6010, 21027 } accept comment "LinuxBox appliance UDP services (LAN IPv6)"
 	}
 }

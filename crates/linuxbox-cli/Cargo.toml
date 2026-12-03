@@ -1,15 +1,15 @@
 [package]
-name = "btv-cli"
+name = "linuxbox-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "btv"
+name = "linuxbox"
 path = "src/main.rs"
 
 [dependencies]
-btv-schema = { path = "../btv-schema" }
+linuxbox-schema = { path = "../linuxbox-schema" }
 anyhow = "1"
 chrono = "0.4"
 clap = { version = "4", features = ["derive"] }

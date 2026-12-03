@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Central Nativa GTK3 de Configuracoes do Sistema e LEDs BTV E9 (sem webview/browser)."""
+"""Central Nativa GTK3 de Configuracoes do Sistema e LEDs LinuxBox."""
 
 import argparse
 import json
@@ -9,9 +9,9 @@ import subprocess
 import sys
 
 PYTHON_BIN = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else sys.executable
-WEB_HUB_PATH = "/usr/local/bin/btv-web-hub"
-LED_CTL_PATH = "/usr/local/bin/btv-led-ctl"
-THEME_SWITCHER_PATH = "/usr/local/bin/btv-theme-switcher"
+WEB_HUB_PATH = "/usr/local/bin/web-hub"
+LED_CTL_PATH = "/usr/local/bin/led-ctl"
+THEME_SWITCHER_PATH = "/usr/local/bin/theme-switcher"
 
 TAB_CHOICES = ("sistema", "geral", "som", "audio", "idioma", "locale", "leds")
 TAB_INDEX_MAP = {
@@ -216,11 +216,11 @@ def launch_fallback_xterm():
     script = (
         "while true; do "
         "clear; "
-        "echo '=== Configuracoes BTV E9 (Modo Terminal) ==='; "
+        "echo '=== Configuracoes LinuxBox PCBox (Modo Terminal) ==='; "
         "echo '1) Controle de Volume (alsamixer)'; "
         "echo '2) Rede e Wi-Fi (nmtui)'; "
         "echo '3) Bluetooth (bluetoothctl)'; "
-        "echo '4) Status dos LEDs (btv-led-ctl --status)'; "
+        "echo '4) Status dos LEDs (led-ctl --status)'; "
         "echo '5) Alternar Tema E16'; "
         "echo '0) Sair'; "
         "printf 'Escolha: '; read -r opt; "
@@ -228,14 +228,14 @@ def launch_fallback_xterm():
         "1) alsamixer ;; "
         "2) nmtui ;; "
         "3) bluetoothctl ;; "
-        "4) sudo btv-led-ctl --status; echo ''; read -p 'Enter...' _ ;; "
-        "5) /usr/local/bin/btv-theme-switcher --next ;; "
+        "4) sudo /usr/local/bin/led-ctl --status; echo ''; read -p 'Enter...' _ ;; "
+        "5) /usr/local/bin/theme-switcher --next ;; "
         "0|q|'') exit 0 ;; "
         "esac; "
         "done"
     )
     if shutil.which("xterm"):
-        subprocess.Popen(["xterm", "-fa", "DejaVu Sans Mono", "-fs", "11", "-title", "Configuracoes BTV E9", "-e", "sh", "-c", script])
+        subprocess.Popen(["xterm", "-fa", "DejaVu Sans Mono", "-fs", "11", "-title", "Configuracoes LinuxBox", "-e", "sh", "-c", script])
         return 0
     sys.stderr.write("GTK3 (python3-gi / py3-gobject3) e xterm indisponiveis.\n")
     return 1
@@ -265,10 +265,10 @@ def run_gtk_app(initial_tab="sistema"):
     button, combobox button.combo { background-image: none; background-color: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 5px; }
     button:hover { background-color: #334155; }
     button label, combobox cellview { color: #f8fafc; }
-    button:checked, button.btv-accent { background-image: none; background-color: #0284c7; color: #ffffff; border-color: #38bdf8; font-weight: bold; }
-    button.btv-ok { background-image: none; background-color: #059669; color: #ffffff; border-color: #34d399; font-weight: bold; }
-    button:checked label, button.btv-accent label, button.btv-ok label { color: #ffffff; }
-    .btv-muted { color: #94a3b8; }
+    button:checked, button.lb-accent { background-image: none; background-color: #0284c7; color: #ffffff; border-color: #38bdf8; font-weight: bold; }
+    button.lb-ok { background-image: none; background-color: #059669; color: #ffffff; border-color: #34d399; font-weight: bold; }
+    button:checked label, button.lb-accent label, button.lb-ok label { color: #ffffff; }
+    .lb-muted { color: #94a3b8; }
     """
     prov = Gtk.CssProvider()
     try:
@@ -281,7 +281,7 @@ def run_gtk_app(initial_tab="sistema"):
 
     class SettingsWindow(Gtk.Window):
         def __init__(self, start_tab):
-            super().__init__(title="Configuracoes do Sistema — BTV E9")
+            super().__init__(title="Configuracoes do Sistema — LinuxBox")
             self.set_default_size(740, 520)
             self.set_position(Gtk.WindowPosition.CENTER)
             self.connect("destroy", Gtk.main_quit)
@@ -382,7 +382,7 @@ def run_gtk_app(initial_tab="sistema"):
             vbox.pack_start(frm_apps, False, False, 0)
 
             self.lbl_remote_note = Gtk.Label(xalign=0)
-            self.lbl_remote_note.get_style_context().add_class("btv-muted")
+            self.lbl_remote_note.get_style_context().add_class("lb-muted")
             vbox.pack_end(self.lbl_remote_note, False, False, 0)
 
             self.notebook.append_page(vbox, Gtk.Label(label="Sistema e Apps"))
@@ -391,7 +391,7 @@ def run_gtk_app(initial_tab="sistema"):
             vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
             vbox.set_border_width(10)
 
-            frm_out = Gtk.Frame(label=" Saida de Audio Padrao (btv_softvol) ")
+            frm_out = Gtk.Frame(label=" Saida de Audio Padrao (linuxbox_softvol) ")
             hbox_out = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             hbox_out.set_border_width(10)
             for out_id, label in (("hdmi", "HDMI (TV)"), ("analog", "Analogico (P2)"), ("spdif", "SPDIF (Optico)")):
@@ -432,10 +432,10 @@ def run_gtk_app(initial_tab="sistema"):
 
             act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             btn_apply_vol = Gtk.Button(label="Aplicar Volume")
-            btn_apply_vol.get_style_context().add_class("btv-accent")
+            btn_apply_vol.get_style_context().add_class("lb-accent")
             btn_apply_vol.connect("clicked", lambda _w: self._apply_audio_patch({"volume_pct": int(self.scale_vol.get_value())}, "Volume aplicado"))
             btn_beep = Gtk.Button(label="Testar Som (Beep)")
-            btn_beep.get_style_context().add_class("btv-ok")
+            btn_beep.get_style_context().add_class("lb-ok")
             btn_beep.connect("clicked", lambda _w: self._apply_audio_patch({"test_beep": True}, "Beep de teste reproduzido"))
             btn_alsa = Gtk.Button(label="Abrir Alsamixer")
             btn_alsa.connect("clicked", lambda _w: self._spawn_tool("mixer", "Alsamixer"))
@@ -471,7 +471,7 @@ def run_gtk_app(initial_tab="sistema"):
             grid.attach(self.cmb_tz, 1, 2, 1, 1)
 
             btn_apply_loc = Gtk.Button(label="Aplicar Idioma e Teclado")
-            btn_apply_loc.get_style_context().add_class("btv-accent")
+            btn_apply_loc.get_style_context().add_class("lb-accent")
             btn_apply_loc.set_size_request(-1, 38)
             btn_apply_loc.connect("clicked", self._on_apply_locale)
             grid.attach(btn_apply_loc, 0, 3, 2, 1)
@@ -480,10 +480,10 @@ def run_gtk_app(initial_tab="sistema"):
             vbox.pack_start(frm, False, False, 0)
 
             note = Gtk.Label(
-                label="Persiste em /etc/btv/runtime.env, /etc/locale.conf, /etc/vconsole.conf e X11 (setxkbmap).",
+                label="Persiste em /etc/linuxbox/runtime.env, /etc/locale.conf, /etc/vconsole.conf e X11 (setxkbmap).",
                 xalign=0,
             )
-            note.get_style_context().add_class("btv-muted")
+            note.get_style_context().add_class("lb-muted")
             vbox.pack_start(note, False, False, 0)
 
             self.notebook.append_page(vbox, Gtk.Label(label="Idioma e Teclado"))
@@ -503,13 +503,13 @@ def run_gtk_app(initial_tab="sistema"):
             self.cmb_led_preset.connect("changed", self._on_preset_combo_changed)
             prow.pack_start(self.cmb_led_preset, True, True, 0)
             btn_preset = Gtk.Button(label="Aplicar Preset")
-            btn_preset.get_style_context().add_class("btv-accent")
+            btn_preset.get_style_context().add_class("lb-accent")
             btn_preset.connect("clicked", self._on_apply_preset)
             prow.pack_end(btn_preset, False, False, 0)
             pbox.pack_start(prow, False, False, 0)
             self.lbl_preset_desc = Gtk.Label(xalign=0)
             self.lbl_preset_desc.set_line_wrap(True)
-            self.lbl_preset_desc.get_style_context().add_class("btv-muted")
+            self.lbl_preset_desc.get_style_context().add_class("lb-muted")
             pbox.pack_start(self.lbl_preset_desc, False, False, 0)
             frm_preset.add(pbox)
             vbox.pack_start(frm_preset, False, False, 0)
@@ -566,13 +566,13 @@ def run_gtk_app(initial_tab="sistema"):
             vbox.pack_start(frm_sem, False, False, 0)
 
             btn_apply_leds = Gtk.Button(label="Aplicar Configuracoes de LEDs")
-            btn_apply_leds.get_style_context().add_class("btv-ok")
+            btn_apply_leds.get_style_context().add_class("lb-ok")
             btn_apply_leds.set_size_request(-1, 38)
             btn_apply_leds.connect("clicked", self._on_apply_leds)
             vbox.pack_start(btn_apply_leds, False, False, 0)
 
             scroll.add(vbox)
-            self.notebook.append_page(scroll, Gtk.Label(label="LEDs BTV E9"))
+            self.notebook.append_page(scroll, Gtk.Label(label="LEDs"))
 
         def populate_all(self):
             self._updating_ui = True
@@ -771,7 +771,7 @@ def run_gtk_app(initial_tab="sistema"):
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description="Central nativa GTK3 BTV E9")
+    parser = argparse.ArgumentParser(description="Central nativa GTK3 LinuxBox PCBox")
     parser.add_argument("--tab", choices=TAB_CHOICES, default="sistema")
     parser.add_argument("--print-state", action="store_true", help="Imprime JSON de estado e encerra sem abrir X11/GTK")
     return parser.parse_args(argv)

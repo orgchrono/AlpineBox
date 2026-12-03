@@ -18,11 +18,11 @@ import threading
 import time
 
 VERSION = "0.9.5"
-CONF_FILE = "/etc/btv/leds.conf"
-STATE_FILE = "/run/btv_power_state"
-PID_FILE = "/run/btv-led-ctl.pid"
-CALIBRATION_OUT = "/tmp/btv-led-calibration.json"
-BOOT_DONE_FILE = "/run/btv_boot_done"
+CONF_FILE = "/etc/linuxbox/leds.conf"
+STATE_FILE = "/run/linuxbox_power_state"
+PID_FILE = "/run/linuxbox-led-ctl.pid"
+CALIBRATION_OUT = "/tmp/linuxbox-led-calibration.json"
+BOOT_DONE_FILE = "/run/linuxbox_boot_done"
 OPENRC_LOCAL_STARTED = "/run/openrc/started/local"
 BOOTING_FAILSAFE_SEC = 40.0
 
@@ -33,25 +33,34 @@ LEDS_GPIO_DRIVER_DIR = "/sys/bus/platform/drivers/leds-gpio"
 THERMAL_ZONE_GLOB = "/sys/class/thermal/thermal_zone*/temp"
 
 
-def _read_thermal_thresholds_mc(runtime_env_path="/etc/btv/runtime.env"):
+def _read_thermal_thresholds_mc(runtime_env_path="/etc/linuxbox/runtime.env"):
     """Reads SSOT thermal warning hysteresis thresholds (millidegrees Celsius)."""
     high_c, clear_c = 88, 82
     vals = {}
-    if os.path.exists(runtime_env_path):
-        try:
-            with open(runtime_env_path, "r", encoding="utf-8", errors="ignore") as fh:
-                for raw in fh:
-                    ln = raw.split("#", 1)[0].strip()
-                    if "=" in ln:
-                        k, v = ln.split("=", 1)
-                        vals[k.strip()] = v.strip().strip('"').strip("'")
-        except OSError:
-            pass
-    for key, env_key, default_val in (
-        ("high", "BTV_THERMAL_WARN_HIGH_C", 88),
-        ("clear", "BTV_THERMAL_WARN_CLEAR_C", 82),
+    env_candidates = [runtime_env_path]
+    if runtime_env_path == "/etc/linuxbox/runtime.env":
+        env_candidates.append("/etc/btv/runtime.env")
+    for cand in env_candidates:
+        if os.path.exists(cand):
+            try:
+                with open(cand, "r", encoding="utf-8", errors="ignore") as fh:
+                    for raw in fh:
+                        ln = raw.split("#", 1)[0].strip()
+                        if "=" in ln:
+                            k, v = ln.split("=", 1)
+                            vals[k.strip()] = v.strip().strip('"').strip("'")
+                break
+            except OSError:
+                pass
+    for key, env_keys, default_val in (
+        ("high", ("LINUXBOX_THERMAL_WARN_HIGH_C", "BTV_THERMAL_WARN_HIGH_C"), 88),
+        ("clear", ("LINUXBOX_THERMAL_WARN_CLEAR_C", "BTV_THERMAL_WARN_CLEAR_C"), 82),
     ):
-        raw = os.environ.get(env_key, "") or vals.get(env_key, "")
+        raw = ""
+        for env_key in env_keys:
+            raw = os.environ.get(env_key, "") or vals.get(env_key, "")
+            if raw:
+                break
         try:
             num = int(raw) if raw else default_val
         except ValueError:
@@ -263,28 +272,28 @@ DEFAULT_CONF = {
         "pins": "gpiochip1:3,gpiochip1:11,gpiochip1:17,gpiochip2:11,gpiochip2:26,gpiochip3:20,gpiochip3:22,gpiochip3:25",
     },
     "led.power_ok": {
-        "label": "btv:green:power",
+        "label": "linuxbox:green:power",
         "chip": "gpiochip3",
         "line": "21",
         "active_low": "false",
         "default_trigger": "default-on",
     },
     "led.power_standby": {
-        "label": "btv:red:standby",
+        "label": "linuxbox:red:standby",
         "chip": "gpiochip0",
         "line": "1",
         "active_low": "false",
         "default_trigger": "none",
     },
     "led.net_link": {
-        "label": "btv:green:net",
+        "label": "linuxbox:green:net",
         "chip": "gpiochip2",
         "line": "8",
         "active_low": "false",
         "default_trigger": "netdev",
     },
     "led.net_err": {
-        "label": "btv:red:net",
+        "label": "linuxbox:red:net",
         "chip": "gpiochip2",
         "line": "14",
         "active_low": "false",
@@ -428,7 +437,7 @@ def load_config(conf_path=CONF_FILE):
                         standby_duty = None
                 leds[role] = {
                     "role": role,
-                    "label": cp.get(sec, "label", fallback=f"btv:{role}").strip(),
+                    "label": cp.get(sec, "label", fallback=f"linuxbox:{role}").strip(),
                     "chip": chip,
                     "line": line,
                     "active_low": active_low,
@@ -582,11 +591,11 @@ def is_kernel_gpio_leds_bound(driver_dir=LEDS_GPIO_DRIVER_DIR):
 
 
 def release_kernel_gpio_leds(driver_dir=LEDS_GPIO_DRIVER_DIR, leds_class_dir="/sys/class/leds"):
-    """Desvincula driver generico 'gpio-leds' ('working' piscando [timer]) se nao houver overlay btv:*."""
+    """Desvincula driver generico 'gpio-leds' ('working' piscando [timer]) se nao houver overlay linuxbox:*."""
     try:
         if os.path.isdir(leds_class_dir):
             for name in os.listdir(leds_class_dir):
-                if name.startswith("btv:"):
+                if name.startswith(("linuxbox:", "btv:")):
                     return False
     except OSError:
         pass
@@ -938,7 +947,7 @@ class GpioClient:
                 flags = GPIOHANDLE_REQUEST_INPUT if target_dir == "in" else GPIOHANDLE_REQUEST_OUTPUT
                 struct.pack_into("<I", req, 256, flags)
                 req[260] = raw_val if target_dir == "out" else 0
-                lbl = b"btv-led\x00"
+                lbl = b"linuxbox-led\x00"
                 req[324 : 324 + len(lbl)] = lbl
                 struct.pack_into("<I", req, 356, 1)
                 fcntl.ioctl(cfd, GPIO_GET_LINEHANDLE_IOCTL, req)
@@ -1331,7 +1340,7 @@ class PwmController:
         if self._thread is not None:
             return
         self._stop = False
-        self._thread = threading.Thread(target=self._run, name="btv-led-pwm", daemon=True)
+        self._thread = threading.Thread(target=self._run, name="linuxbox-led-pwm", daemon=True)
         self._thread.start()
 
     def set_targets(self, targets):
@@ -1800,9 +1809,11 @@ def run_daemon():
 
             session_mode = ""
             try:
-                if os.path.exists("/run/btv-session-mode"):
-                    with open("/run/btv-session-mode", "r", encoding="utf-8") as sm_f:
-                        session_mode = sm_f.read().strip().lower()
+                for sm_path in ("/run/linuxbox-session-mode", "/run/btv-session-mode"):
+                    if os.path.exists(sm_path):
+                        with open(sm_path, "r", encoding="utf-8") as sm_f:
+                            session_mode = sm_f.read().strip().lower()
+                        break
             except OSError:
                 pass
             linuxtv_active = session_mode == "linuxtv"
@@ -2041,9 +2052,9 @@ def classify_pins(protected, pinmux, debug_gpio, pinconf, lineinfo_busy=None):
 
             dg_cons = dg.get("consumer", "")
             busy_reason = None
-            if dg_cons and dg_cons != "btv-led":
+            if dg_cons and dg_cons not in ("linuxbox-led", "btv-led"):
                 busy_reason = dg_cons
-            elif ic and ic != "btv-led":
+            elif ic and ic not in ("linuxbox-led", "btv-led"):
                 busy_reason = ic
 
             if busy_reason:
@@ -2091,7 +2102,7 @@ def run_inspect(cfg, as_json=False):
     if as_json:
         print(json.dumps(cls, indent=2))
         return
-    print(f"=== BTV LED INSPECT v{VERSION} (Poda deterministica RK322x + Protecao Barramento) ===")
+    print(f"=== LINUXBOX LED INSPECT v{VERSION} (Poda deterministica RK322x + Protecao Barramento) ===")
     print(
         f"Protegidos: {len(cls['protected'])} | Bus reservado (eMMC/SD/UART): {len(cls['bus_reserved'])} | "
         f"Mux kernel: {len(cls['mux_claimed'])} | GPIO driver: {len(cls['gpio_claimed'])} | "
@@ -2163,10 +2174,10 @@ def verify_electrical(cfg):
     protected_violations = []
     for chip, line in sorted(cfg["protected"] | set(RK322X_CRITICAL_BUS_PINS.keys())):
         entry = pre_gpio.get((chip, line))
-        if entry and entry.get("consumer") == "btv-led":
+        if entry and entry.get("consumer") in ("linuxbox-led", "btv-led"):
             protected_violations.append(f"{chip}:{line}")
     if protected_violations:
-        errors.append(f"Protected/bus pins held by btv-led: {', '.join(protected_violations)}")
+        errors.append(f"Protected/bus pins held by linuxbox-led: {', '.join(protected_violations)}")
 
     was_daemon = is_daemon_running()
     prev_state = read_power_state()
@@ -2245,7 +2256,7 @@ def run_test_cycle(cfg, delay_sec=1.5, group_filter="all"):
     prev_state = read_power_state()
     stop_other_daemons()
     gpio = GpioClient(cfg["protected"])
-    print(f"=== BTV LED TEST-CYCLE (group={gf}, delay={delay_sec:.1f}s) ===")
+    print(f"=== LINUXBOX LED TEST-CYCLE (group={gf}, delay={delay_sec:.1f}s) ===")
     try:
         for sname, pin_list in selected:
             grp = _state_group(cfg, sname)
@@ -2875,7 +2886,7 @@ def run_electrical_probe(cfg, include_all_free=False, as_json=False):
         print(json.dumps({"version": VERSION, "probed": probed}, indent=2))
         return 0
 
-    print(f"=== BTV LED ELECTRICAL-PROBE v{VERSION} ({len(probed)} pinos sondados via ioctl Hi-Z) ===")
+    print(f"=== LINUXBOX LED ELECTRICAL-PROBE v{VERSION} ({len(probed)} pinos sondados via ioctl Hi-Z) ===")
     for item in probed:
         ah = "?" if item["after_high"] is None else str(item["after_high"])
         al = "?" if item["after_low"] is None else str(item["after_low"])
@@ -3105,7 +3116,7 @@ def run_calibrate(
             candidates.extend(cls["free_unclaimed"])
 
     scope_label = target_window.upper()
-    print(f"=== BTV LED CALIBRATE v{VERSION} (Janela={scope_label} + Feedback A/B + Semantica) ===")
+    print(f"=== LINUXBOX LED CALIBRATE v{VERSION} (Janela={scope_label} + Feedback A/B + Semantica) ===")
     print(
         f"Etapa 0 (Poda): protegidos={len(cls['protected'])}, bus_safe={len(cls['bus_reserved'])}, "
         f"mux={len(cls['mux_claimed'])}, drivers={len(cls['gpio_claimed'])}, candidatos={len(candidates)}"
@@ -3451,7 +3462,7 @@ def run_calibrate(
     except OSError:
         pass
 
-    print("\n--- Etapa 4: Bloco SSOT sintetizado (pronto para boards/<placa>.toml ou btv leds import) ---")
+    print("\n--- Etapa 4: Bloco SSOT sintetizado (pronto para boards/<placa>.toml ou linuxbox leds import) ---")
     if synthesized:
         for st in synthesized:
             print("[[led_states]]")
@@ -3480,7 +3491,7 @@ def run_probe():
 
 
 def print_status(cfg):
-    print(f"btv-led-ctl v{VERSION}")
+    print(f"led-ctl v{VERSION}")
     kernel_working = "BOUND(working)" if is_kernel_gpio_leds_bound() else "unbound"
     si_pct = cfg.get("standby_intensity_pct")
     si_txt = f" standby_intensity={si_pct}%" if si_pct is not None else ""

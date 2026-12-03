@@ -64,6 +64,7 @@ maskrom_hold_sec = 5
 allow_destructive_maskrom = false
 
 [ir]
+remote = "btv-e9-nec"
 keymap = "btv_e9.toml"
 protocol = "nec"
 power_scancodes = [0x140, 0x145, 0x00ff40, 0xfe0140, 0xfb0408, 0x40404d]

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,13 +8,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::{BoardSpec, LedSemanticsSpec, XorgDriver};
 use crate::config::{LedBehaviorPreset, SourcesManifest, UserConfig};
+use crate::edition::EditionSpec;
 use crate::profile::{HubLink, OpenRcSpec, PackageList, ProfileSpec};
+use crate::remote::RemoteSpec;
 use crate::SchemaError;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResolvedPlan {
     pub board: BoardSpec,
     pub config: UserConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edition: Option<EditionSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<RemoteSpec>,
     #[serde(default)]
     pub effective_led_semantics: LedSemanticsSpec,
     pub xorg_driver: XorgDriver,
@@ -36,6 +42,16 @@ fn push_unique(dst: &mut Vec<String>, seen: &mut HashSet<String>, items: &[Strin
 
 impl ResolvedPlan {
     pub fn resolve(config: &UserConfig, board: &BoardSpec, profiles: &[ProfileSpec]) -> Self {
+        Self::resolve_with_ssot(config, board, profiles, None, None)
+    }
+
+    pub fn resolve_with_ssot(
+        config: &UserConfig,
+        board: &BoardSpec,
+        profiles: &[ProfileSpec],
+        edition: Option<EditionSpec>,
+        remote: Option<RemoteSpec>,
+    ) -> Self {
         let mut packages = PackageList::default();
         let mut seen_alp_req = HashSet::new();
         let mut seen_alp_opt = HashSet::new();
@@ -51,10 +67,26 @@ impl ResolvedPlan {
         let mut seen_links = HashSet::new();
 
         for p in profiles {
-            push_unique(&mut packages.alpine_required, &mut seen_alp_req, &p.packages.alpine_required);
-            push_unique(&mut packages.alpine_optional, &mut seen_alp_opt, &p.packages.alpine_optional);
-            push_unique(&mut packages.debian_required, &mut seen_deb_req, &p.packages.debian_required);
-            push_unique(&mut packages.debian_optional, &mut seen_deb_opt, &p.packages.debian_optional);
+            push_unique(
+                &mut packages.alpine_required,
+                &mut seen_alp_req,
+                &p.packages.alpine_required,
+            );
+            push_unique(
+                &mut packages.alpine_optional,
+                &mut seen_alp_opt,
+                &p.packages.alpine_optional,
+            );
+            push_unique(
+                &mut packages.debian_required,
+                &mut seen_deb_req,
+                &p.packages.debian_required,
+            );
+            push_unique(
+                &mut packages.debian_optional,
+                &mut seen_deb_opt,
+                &p.packages.debian_optional,
+            );
 
             push_unique(&mut openrc.sysinit, &mut seen_sysinit, &p.openrc.sysinit);
             push_unique(&mut openrc.boot, &mut seen_boot, &p.openrc.boot);
@@ -75,6 +107,8 @@ impl ResolvedPlan {
         Self {
             board: board.clone(),
             config: config.clone(),
+            edition,
+            remote,
             effective_led_semantics,
             xorg_driver: config.desktop.xorg_driver.unwrap_or(board.boot.xorg_driver),
             zram_mb: config.memory.zram_mb.unwrap_or(board.memory.default_zram_mb),
@@ -90,6 +124,115 @@ impl ResolvedPlan {
         }
     }
 
+    pub fn effective_edition_id(&self) -> &str {
+        if let Some(ref ed) = self.edition {
+            return &ed.id;
+        }
+        if !self.config.edition.trim().is_empty() {
+            return &self.config.edition;
+        }
+        "fusion"
+    }
+
+    pub fn effective_default_mode(&self) -> &str {
+        if let Some(ref ed) = self.edition {
+            return match ed.default_mode.as_str() {
+                "pcbox" => "pcbox",
+                "headless" => "headless",
+                "libreelec" => "libreelec",
+                _ => "linuxtv",
+            };
+        }
+        if self.config.profiles.iter().any(|p| p == "linuxtv") {
+            "linuxtv"
+        } else {
+            "pcbox"
+        }
+    }
+
+    pub fn effective_remote_id(&self) -> String {
+        self.remote
+            .as_ref()
+            .map(|r| r.id.clone())
+            .or_else(|| self.config.remote.clone())
+            .or_else(|| self.board.ir.remote.clone())
+            .unwrap_or_else(|| "btv-e9-nec".to_string())
+    }
+
+    pub fn effective_keymap_filename(&self) -> String {
+        if let Some(ref rem) = self.remote
+            && !rem.keymap_file.trim().is_empty()
+        {
+            return rem.keymap_file.trim().to_string();
+        }
+        self.board.ir.keymap.trim().to_string()
+    }
+
+    pub fn render_ir_actions_json(&self) -> String {
+        let power_ints: Vec<u32> = if let Some(ref rem) = self.remote {
+            rem.merged_power_scancodes(&self.board.ir.power_scancodes)
+        } else {
+            self.board.ir.power_scancodes.clone()
+        };
+        let power_hex: Vec<String> = power_ints.iter().map(|c| format!("0x{c:x}")).collect();
+
+        let (linuxtv_map, pcbox_map, protocol) = if let Some(ref rem) = self.remote {
+            (
+                rem.actions.linuxtv.clone(),
+                rem.actions.pcbox.clone(),
+                rem.protocol.as_str(),
+            )
+        } else {
+            let mut ltv = BTreeMap::new();
+            for (k, v) in [
+                ("KEY_POWER", "power:standby_3tap_poweroff"),
+                ("BTN_MOUSE", "mode:pcbox"),
+                ("KEY_F6", "mode:pcbox"),
+                ("KEY_TV", "kodi:free_tv"),
+                ("KEY_VIDEO", "kodi:search"),
+                ("KEY_HOME", "kodi:home"),
+                ("KEY_CONFIG", "kodi:accounts"),
+                ("KEY_SETUP", "kodi:accounts"),
+                ("KEY_MENU", "kodi:context_menu"),
+                ("KEY_F1", "kodi:accounts"),
+                ("KEY_F2", "kodi:ytfree"),
+                ("KEY_F3", "kodi:disney"),
+                ("KEY_F4", "led:cycle_preset"),
+            ] {
+                ltv.insert(k.to_string(), v.to_string());
+            }
+            let mut pc = BTreeMap::new();
+            for (k, v) in [
+                ("KEY_POWER", "power:standby_3tap_poweroff"),
+                ("BTN_MOUSE", "pcbox:toggle_mouse"),
+                ("KEY_F6", "pcbox:toggle_mouse"),
+                ("KEY_TV", "mode:linuxtv"),
+                ("KEY_VIDEO", "mode:linuxtv"),
+                ("KEY_HOME", "pcbox:web_hub"),
+                ("KEY_CONFIG", "pcbox:settings"),
+                ("KEY_SETUP", "pcbox:settings"),
+                ("KEY_MENU", "pcbox:app_menu"),
+                ("KEY_F1", "pcbox:web_hub"),
+                ("KEY_F2", "pcbox:browser"),
+                ("KEY_F3", "pcbox:files"),
+                ("KEY_F4", "led:cycle_preset"),
+            ] {
+                pc.insert(k.to_string(), v.to_string());
+            }
+            (ltv, pc, self.board.ir.protocol.as_str())
+        };
+
+        let doc = serde_json::json!({
+            "remote_id": self.effective_remote_id(),
+            "protocol": protocol,
+            "keymap": format!("/etc/rc_keymaps/{}", self.effective_keymap_filename()),
+            "power_scancodes": power_hex,
+            "linuxtv": linuxtv_map,
+            "pcbox": pcbox_map,
+        });
+        serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".to_string()) + "\n"
+    }
+
     pub fn render_runtime_env(&self) -> String {
         let mut links_str = String::new();
         for (idx, l) in self.hub_links.iter().enumerate() {
@@ -99,62 +242,68 @@ impl ResolvedPlan {
             let _ = write!(links_str, "{}|{}|{}", l.name, l.port, l.path);
         }
 
-        let power_codes: Vec<String> = self
-            .board
-            .ir
-            .power_scancodes
-            .iter()
-            .map(|c| format!("0x{c:x}"))
-            .collect();
+        let power_list = if let Some(ref rem) = self.remote {
+            rem.merged_power_scancodes(&self.board.ir.power_scancodes)
+        } else {
+            self.board.ir.power_scancodes.clone()
+        };
+        let power_codes: Vec<String> = power_list.iter().map(|c| format!("0x{c:x}")).collect();
 
         let mut mods = self.board.wifi.blacklist_modules.clone();
         if self.board.wifi.blacklist_cpufreq && !mods.iter().any(|m| m == "cpufreq_dt") {
             mods.push("cpufreq_dt".to_string());
         }
 
-        let keymap_path = if self.board.ir.keymap.trim().is_empty() {
+        let km = self.effective_keymap_filename();
+        let keymap_path = if km.is_empty() {
             String::new()
         } else {
-            format!("/etc/rc_keymaps/{}", self.board.ir.keymap.trim())
+            format!("/etc/rc_keymaps/{km}")
         };
 
         format!(
-            "# Auto-generated by btv-schema (SSOT)\n\
-BTV_BOARD_ID=\"{}\"\n\
-BTV_BOARD_SOC=\"{}\"\n\
-BTV_HOSTNAME=\"{}\"\n\
-BTV_USER=\"{}\"\n\
-BTV_LOCALE=\"{}\"\n\
-BTV_KEYMAP_CONSOLE=\"{}\"\n\
-BTV_KEYMAP_X11=\"{}\"\n\
-BTV_THEME=\"{}\"\n\
-BTV_BROWSER=\"{}\"\n\
-BTV_XORG_DRIVER=\"{}\"\n\
-BTV_AUDIO_OUTPUT=\"{}\"\n\
-BTV_ALSA_HDMI_DEVICE=\"{}\"\n\
-BTV_AUDIO_SAMPLE_RATE=\"{}\"\n\
-BTV_HDMI_MODE=\"{}\"\n\
-BTV_LEGACY_CAPTURE_MAX_PCLK_KHZ=\"{}\"\n\
-BTV_BOOT_TIMEOUT_DS=\"{}\"\n\
-BTV_CPU_GOVERNOR=\"{}\"\n\
-BTV_GPU_GOVERNOR=\"{}\"\n\
-BTV_GPU_POLLING_MS=\"{}\"\n\
-BTV_THERMAL_WARN_HIGH_C=\"{}\"\n\
-BTV_THERMAL_WARN_CLEAR_C=\"{}\"\n\
-BTV_KODI_CACHE_MB=\"{}\"\n\
-BTV_WEB_HUB_PORT=\"{}\"\n\
-BTV_WEB_HUB_LINKS=\"{}\"\n\
-BTV_ZRAM_SIZE_MB=\"{}\"\n\
-BTV_ZRAM_ALGO=\"{}\"\n\
-BTV_SWAPPINESS=\"{}\"\n\
-BTV_BLACKLIST_MODULES=\"{}\"\n\
-BTV_SARADC_THRESHOLD=\"{}\"\n\
-BTV_MASKROM_HOLD_SEC=\"{}\"\n\
-BTV_ALLOW_DESTRUCTIVE_MASKROM=\"{}\"\n\
-BTV_IR_KEYMAP=\"{}\"\n\
-BTV_POWER_SCANCODES=\"{}\"\n\
-BTV_IR_POWER_ACTION=\"{}\"\n\
-BTV_POWER_TRIPLE_TAP_WINDOW_MS=\"{}\"\n",
+            "# Auto-generated by linuxbox-schema (SSOT)\n\
+LINUXBOX_EDITION=\"{}\"\n\
+LINUXBOX_DEFAULT_MODE=\"{}\"\n\
+LINUXBOX_BOARD_ID=\"{}\"\n\
+LINUXBOX_BOARD_SOC=\"{}\"\n\
+LINUXBOX_HOSTNAME=\"{}\"\n\
+LINUXBOX_USER=\"{}\"\n\
+LINUXBOX_LOCALE=\"{}\"\n\
+LINUXBOX_KEYMAP_CONSOLE=\"{}\"\n\
+LINUXBOX_KEYMAP_X11=\"{}\"\n\
+LINUXBOX_THEME=\"{}\"\n\
+LINUXBOX_BROWSER=\"{}\"\n\
+LINUXBOX_XORG_DRIVER=\"{}\"\n\
+LINUXBOX_AUDIO_OUTPUT=\"{}\"\n\
+LINUXBOX_ALSA_HDMI_DEVICE=\"{}\"\n\
+LINUXBOX_AUDIO_SAMPLE_RATE=\"{}\"\n\
+LINUXBOX_HDMI_MODE=\"{}\"\n\
+LINUXBOX_LEGACY_CAPTURE_MAX_PCLK_KHZ=\"{}\"\n\
+LINUXBOX_BOOT_TIMEOUT_DS=\"{}\"\n\
+LINUXBOX_CPU_GOVERNOR=\"{}\"\n\
+LINUXBOX_GPU_GOVERNOR=\"{}\"\n\
+LINUXBOX_GPU_POLLING_MS=\"{}\"\n\
+LINUXBOX_THERMAL_WARN_HIGH_C=\"{}\"\n\
+LINUXBOX_THERMAL_WARN_CLEAR_C=\"{}\"\n\
+LINUXBOX_KODI_CACHE_MB=\"{}\"\n\
+LINUXBOX_WEB_HUB_PORT=\"{}\"\n\
+LINUXBOX_WEB_HUB_LINKS=\"{}\"\n\
+LINUXBOX_ZRAM_SIZE_MB=\"{}\"\n\
+LINUXBOX_ZRAM_ALGO=\"{}\"\n\
+LINUXBOX_SWAPPINESS=\"{}\"\n\
+LINUXBOX_BLACKLIST_MODULES=\"{}\"\n\
+LINUXBOX_SARADC_THRESHOLD=\"{}\"\n\
+LINUXBOX_MASKROM_HOLD_SEC=\"{}\"\n\
+LINUXBOX_ALLOW_DESTRUCTIVE_MASKROM=\"{}\"\n\
+LINUXBOX_REMOTE_ID=\"{}\"\n\
+LINUXBOX_IR_KEYMAP=\"{}\"\n\
+LINUXBOX_IR_ACTIONS_FILE=\"/etc/linuxbox/ir-actions.json\"\n\
+LINUXBOX_POWER_SCANCODES=\"{}\"\n\
+LINUXBOX_IR_POWER_ACTION=\"{}\"\n\
+LINUXBOX_POWER_TRIPLE_TAP_WINDOW_MS=\"{}\"\n",
+            self.effective_edition_id(),
+            self.effective_default_mode(),
             self.board.id,
             self.board.soc,
             self.config.device.hostname,
@@ -185,7 +334,12 @@ BTV_POWER_TRIPLE_TAP_WINDOW_MS=\"{}\"\n",
             mods.join(" "),
             self.board.buttons.saradc_threshold,
             self.board.buttons.maskrom_hold_sec,
-            if self.board.buttons.allow_destructive_maskrom { "1" } else { "0" },
+            if self.board.buttons.allow_destructive_maskrom {
+                "1"
+            } else {
+                "0"
+            },
+            self.effective_remote_id(),
             keymap_path,
             power_codes.join(","),
             self.config.power.button_action.as_str(),
@@ -285,7 +439,7 @@ BTV_POWER_TRIPLE_TAP_WINDOW_MS=\"{}\"\n",
 
     pub fn render_leds_dts_overlay(&self) -> String {
         let mut out = String::from(
-            "/dts-v1/;\n/plugin/;\n\n/ {\n\tfragment@0 {\n\t\ttarget-path = \"/\";\n\t\t__overlay__ {\n\t\t\tbtv-leds {\n\t\t\t\tcompatible = \"gpio-leds\";\n\t\t\t\tstatus = \"okay\";\n",
+            "/dts-v1/;\n/plugin/;\n\n/ {\n\tfragment@0 {\n\t\ttarget-path = \"/\";\n\t\t__overlay__ {\n\t\t\tlinuxbox-leds {\n\t\t\t\tcompatible = \"gpio-leds\";\n\t\t\t\tstatus = \"okay\";\n",
         );
 
         for led in &self.board.leds {
@@ -306,8 +460,8 @@ BTV_POWER_TRIPLE_TAP_WINDOW_MS=\"{}\"\n",
     pub fn render_asound_conf(&self) -> String {
         let card = self.config.desktop.audio_output.alsa_card();
         format!(
-            "# Gerado automaticamente pelo AlpineBox btv-schema (SSOT)\n\
-pcm.btv_softvol {{\n\
+            "# Auto-generated by LinuxBox linuxbox-schema (SSOT)\n\
+pcm.linuxbox_softvol {{\n\
     type softvol\n\
     slave.pcm \"plughw:CARD={card},DEV=0\"\n\
     control {{\n\
@@ -319,7 +473,7 @@ pcm.btv_softvol {{\n\
 }}\n\
 pcm.!default {{\n\
     type plug\n\
-    slave.pcm \"btv_softvol\"\n\
+    slave.pcm \"linuxbox_softvol\"\n\
 }}\n\
 ctl.!default {{\n\
     type hw\n\
@@ -367,32 +521,38 @@ ctl.!default {{\n\
             self.board.boot.cma_mb,
             extra_uuids
         );
+        let default_label = if self.effective_default_mode() == "pcbox" {
+            "PCBox_Desktop"
+        } else {
+            "LinuxTV_Kodi"
+        };
         format!(
             concat!(
-                "MENU TITLE AlpineBox / LinuxTV Boot Menu\n",
+                "MENU TITLE LinuxBox / LinuxTV Boot Menu\n",
                 "PROMPT 1\n",
                 "TIMEOUT {}\n",
-                "DEFAULT AlpineBox_Desktop\n\n",
-                "LABEL AlpineBox_Desktop\n",
-                "\tMENU LABEL AlpineBox Desktop (E16 + Hub)\n",
-                "\tkernel /vmlinuz\n",
-                "\tfdt /{}\n",
-                "\tinitrd /initramfs\n",
-                "\tappend {} btv.mode=desktop\n\n",
+                "DEFAULT {}\n\n",
                 "LABEL LinuxTV_Kodi\n",
-                "\tMENU LABEL LinuxTV (Kodi GBM + Mali-400)\n",
+                "\tMENU LABEL LinuxTV (Kodi GBM + Mali-400 + VPU)\n",
                 "\tkernel /vmlinuz\n",
                 "\tfdt /{}\n",
                 "\tinitrd /initramfs\n",
-                "\tappend {} btv.mode=linuxtv\n\n",
-                "LABEL AlpineBox_Recovery\n",
-                "\tMENU LABEL AlpineBox Recovery (Fallback DTB)\n",
+                "\tappend {} linuxbox.mode=linuxtv\n\n",
+                "LABEL PCBox_Desktop\n",
+                "\tMENU LABEL PCBox Desktop (E16 + Web Hub)\n",
                 "\tkernel /vmlinuz\n",
                 "\tfdt /{}\n",
                 "\tinitrd /initramfs\n",
-                "\tappend {} btv.mode=desktop\n",
+                "\tappend {} linuxbox.mode=pcbox\n\n",
+                "LABEL LinuxBox_Recovery\n",
+                "\tMENU LABEL LinuxBox Recovery (Fallback DTB)\n",
+                "\tkernel /vmlinuz\n",
+                "\tfdt /{}\n",
+                "\tinitrd /initramfs\n",
+                "\tappend {} linuxbox.mode=pcbox\n",
             ),
             self.board.display.boot_timeout_ds,
+            default_label,
             self.board.boot.dtb,
             cmdline,
             self.board.boot.dtb,
@@ -411,8 +571,10 @@ pub fn export_json_schemas(out_dir: &Path) -> Result<Vec<PathBuf>, SchemaError> 
     fs::create_dir_all(out_dir)?;
     let schemas = [
         ("board.schema.json", serde_json::to_string_pretty(&schema_for!(BoardSpec))?),
-        ("profile.schema.json", serde_json::to_string_pretty(&schema_for!(ProfileSpec))?),
         ("config.schema.json", serde_json::to_string_pretty(&schema_for!(UserConfig))?),
+        ("edition.schema.json", serde_json::to_string_pretty(&schema_for!(EditionSpec))?),
+        ("profile.schema.json", serde_json::to_string_pretty(&schema_for!(ProfileSpec))?),
+        ("remote.schema.json", serde_json::to_string_pretty(&schema_for!(RemoteSpec))?),
         ("sources.schema.json", serde_json::to_string_pretty(&schema_for!(SourcesManifest))?),
     ];
 

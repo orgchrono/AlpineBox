@@ -30,6 +30,10 @@
     "device": {
       "$ref": "#/definitions/DeviceConfig"
     },
+    "edition": {
+      "default": "fusion",
+      "type": "string"
+    },
     "leds": {
       "default": {
         "effect": "solid",
@@ -75,6 +79,13 @@
       "items": {
         "type": "string"
       }
+    },
+    "remote": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "definitions": {

@@ -1,0 +1,81 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RemoteSpec",
+  "type": "object",
+  "required": [
+    "id",
+    "name"
+  ],
+  "properties": {
+    "actions": {
+      "default": {
+        "linuxtv": {},
+        "pcbox": {}
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/RemoteActionsSpec"
+        }
+      ]
+    },
+    "description": {
+      "default": "",
+      "type": "string"
+    },
+    "id": {
+      "type": "string"
+    },
+    "keymap_file": {
+      "default": "linuxbox_remote.toml",
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "power_scancodes": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0.0
+      }
+    },
+    "protocol": {
+      "default": "nec",
+      "type": "string"
+    },
+    "scancodes": {
+      "default": {},
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "variant": {
+      "default": "nec",
+      "type": "string"
+    }
+  },
+  "definitions": {
+    "RemoteActionsSpec": {
+      "type": "object",
+      "properties": {
+        "linuxtv": {
+          "default": {},
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "pcbox": {
+          "default": {},
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

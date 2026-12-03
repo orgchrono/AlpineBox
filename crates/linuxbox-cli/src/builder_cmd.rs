@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
-use btv_schema::ImageSource;
 use clap::ValueEnum;
+use linuxbox_schema::ImageSource;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -14,19 +14,39 @@ use crate::stage::render_to_dir;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum BuildTarget {
+    /// Dual-mode completo: LinuxTV (padrao) + PCBox desktop + Web Hub
     Fusion,
-    Armbian,
+    /// LinuxTV dedicado (Kodi GBM + streaming + accounts, enxuto)
+    Tv,
+    /// Desktop PCBox + Firefox ESR + Web Hub (alias: desktop)
+    #[value(alias = "desktop")]
+    Pcbox,
+    /// Base headless minima (OpenRC + SSH + rede + LEDs)
+    Core,
+    /// Imagem LibreELEC oficial para RK322x
     Libreelec,
+    /// Imagem Armbian minimal upstream para RK322x
+    Armbian,
 }
 
 impl BuildTarget {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Fusion => "fusion",
-            Self::Armbian => "armbian",
+            Self::Tv => "tv",
+            Self::Pcbox => "pcbox",
+            Self::Core => "core",
             Self::Libreelec => "libreelec",
+            Self::Armbian => "armbian",
         }
     }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BuildOptions {
+    pub rootfs_cache: Option<PathBuf>,
+    pub uboot_fdt: bool,
+    pub compress: bool,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -224,7 +244,7 @@ pub fn fetch_github_release_asset(
             "-H",
             "Accept: application/vnd.github+json",
             "-H",
-            "User-Agent: AlpineBox-CLI",
+            "User-Agent: LinuxBox-CLI",
             trimmed,
         ])
         .output()
@@ -347,19 +367,68 @@ fn wsl_bash_command(distro: Option<&str>, script: &str) -> Command {
     cmd
 }
 
-pub fn run_build(
+fn resolve_rkbin_loader(ctx: &AppContext) -> Result<Option<PathBuf>> {
+    let cache_dir = ctx.root.join(".linuxbox/cache");
+    let loader = cache_dir.join(&ctx.sources.rkbin.loader_name);
+    if loader.is_file() {
+        verify_sha256_if_configured(&loader, &ctx.sources.rkbin.loader_sha256)?;
+        return Ok(Some(loader));
+    }
+    if !ctx.sources.rkbin.loader_url.trim().is_empty() {
+        return Ok(Some(ensure_cached_download(
+            &cache_dir,
+            &ctx.sources.rkbin.loader_name,
+            &ctx.sources.rkbin.loader_url,
+            &ctx.sources.rkbin.loader_sha256,
+        )?));
+    }
+    Ok(None)
+}
+
+fn resolve_default_flash_image(ctx: &AppContext) -> PathBuf {
+    let out_dir = ctx.root.join(".linuxbox/out");
+    let preferred = out_dir.join(format!(
+        "linuxbox-{}-{}.img",
+        ctx.plan.effective_edition_id(),
+        ctx.board.id
+    ));
+    if preferred.is_file() {
+        return preferred;
+    }
+    let fusion_fallback = out_dir.join(format!("linuxbox-fusion-{}.img", ctx.board.id));
+    if fusion_fallback.is_file() {
+        return fusion_fallback;
+    }
+    if let Ok(entries) = fs::read_dir(&out_dir) {
+        let mut imgs: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok().map(|entry| entry.path()))
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("img"))
+            .collect();
+        imgs.sort();
+        if let Some(first) = imgs.into_iter().next() {
+            return first;
+        }
+    }
+    preferred
+}
+
+pub fn run_build_with_options(
     ctx: &AppContext,
     target: BuildTarget,
     runner: RunnerKind,
     base_image: Option<&Path>,
-    compress: bool,
+    opts: &BuildOptions,
 ) -> Result<()> {
     let (img_src, section_name) = match target {
-        BuildTarget::Fusion | BuildTarget::Armbian => (&ctx.sources.images.armbian, "armbian"),
+        BuildTarget::Fusion
+        | BuildTarget::Tv
+        | BuildTarget::Pcbox
+        | BuildTarget::Core
+        | BuildTarget::Armbian => (&ctx.sources.images.armbian, "armbian"),
         BuildTarget::Libreelec => (&ctx.sources.images.libreelec, "libreelec"),
     };
 
-    let cache_dir = ctx.root.join(".btv").join("cache");
+    let cache_dir = ctx.root.join(".linuxbox").join("cache");
     let resolved_base = match base_image {
         Some(img) => {
             if !img.is_file() {
@@ -371,7 +440,7 @@ pub fn run_build(
         None => resolve_image_source(&cache_dir, img_src, section_name)?,
     };
 
-    let stage_dir = ctx.root.join(".btv").join("stage");
+    let stage_dir = ctx.root.join(".linuxbox").join("stage");
     render_to_dir(ctx, &stage_dir)?;
     println!("[build] Staging SSOT renderizado em '{}'", stage_dir.display());
 
@@ -390,11 +459,12 @@ pub fn run_build(
         other => other,
     };
 
-    let out_rel = ".btv/out/alpinebox-rockchip-rk322x.img";
-    let mini_url = ctx.sources.alpine.minirootfs_url.trim();
-    let mini_sha = ctx.sources.alpine.minirootfs_sha256.trim();
-    let alp_mirror = ctx.sources.alpine.mirror.trim();
-    let alp_branch = ctx.sources.alpine.branch.trim();
+    let out_name = format!("linuxbox-{}-{}.img", target.as_str(), ctx.board.id);
+    let out_rel = format!(".linuxbox/out/{out_name}");
+    let mini_url = ctx.sources.rootfs.minirootfs_url.trim();
+    let mini_sha = ctx.sources.rootfs.minirootfs_sha256.trim();
+    let rootfs_mirror = ctx.sources.rootfs.mirror.trim();
+    let rootfs_branch = ctx.sources.rootfs.branch.trim();
 
     match effective_runner {
         RunnerKind::Native => {
@@ -413,18 +483,24 @@ pub fn run_build(
                 .arg("--base-image")
                 .arg(&resolved_base)
                 .arg("--out")
-                .arg(out_rel)
-                .arg("--alpine-mirror")
-                .arg(alp_mirror)
-                .arg("--alpine-branch")
-                .arg(alp_branch);
+                .arg(&out_rel)
+                .arg("--rootfs-mirror")
+                .arg(rootfs_mirror)
+                .arg("--rootfs-branch")
+                .arg(rootfs_branch);
             if !mini_url.is_empty() {
                 cmd.arg("--minirootfs-url").arg(mini_url);
             }
             if !mini_sha.is_empty() {
                 cmd.arg("--minirootfs-sha256").arg(mini_sha);
             }
-            if compress {
+            if let Some(rc) = &opts.rootfs_cache {
+                cmd.arg("--rootfs-cache").arg(rc);
+            }
+            if opts.uboot_fdt {
+                cmd.arg("--uboot-fdt");
+            }
+            if opts.compress {
                 cmd.arg("--compress");
             }
             let status = cmd.status().context("Failed to execute builder/build-image.sh")?;
@@ -433,7 +509,7 @@ pub fn run_build(
             }
             let check_st = Command::new("bash")
                 .arg(ctx.root.join("builder/check-image.sh"))
-                .arg(ctx.root.join(out_rel))
+                .arg(ctx.root.join(&out_rel))
                 .status()
                 .context("Failed to execute builder/check-image.sh")?;
             if !check_st.success() {
@@ -442,13 +518,13 @@ pub fn run_build(
         }
         RunnerKind::Wsl => {
             let root_wsl = to_wsl_path(&ctx.root);
-            let stage_wsl = format!("{root_wsl}/.btv/stage");
+            let stage_wsl = format!("{root_wsl}/.linuxbox/stage");
             let base_wsl = to_wsl_path(&resolved_base);
             let mut extra = format!(
-                " --base-image {} --alpine-mirror {} --alpine-branch {}",
+                " --base-image {} --rootfs-mirror {} --rootfs-branch {}",
                 sh_quote(&base_wsl),
-                sh_quote(alp_mirror),
-                sh_quote(alp_branch),
+                sh_quote(rootfs_mirror),
+                sh_quote(rootfs_branch),
             );
             if !mini_url.is_empty() {
                 extra.push_str(&format!(" --minirootfs-url {}", sh_quote(mini_url)));
@@ -456,7 +532,14 @@ pub fn run_build(
             if !mini_sha.is_empty() {
                 extra.push_str(&format!(" --minirootfs-sha256 {}", sh_quote(mini_sha)));
             }
-            if compress {
+            if let Some(rc) = &opts.rootfs_cache {
+                let rc_wsl = to_wsl_path(rc);
+                extra.push_str(&format!(" --rootfs-cache {}", sh_quote(&rc_wsl)));
+            }
+            if opts.uboot_fdt {
+                extra.push_str(" --uboot-fdt");
+            }
+            if opts.compress {
                 extra.push_str(" --compress");
             }
             let wsl_cmd = format!(
@@ -465,9 +548,9 @@ pub fn run_build(
                 sh_quote(&format!("{stage_wsl}/build-plan.json")),
                 sh_quote(&stage_wsl),
                 sh_quote(target.as_str()),
-                sh_quote(out_rel),
+                sh_quote(&out_rel),
                 extra,
-                sh_quote(out_rel),
+                sh_quote(&out_rel),
             );
             let wsl_distro = detect_wsl_linux_distro();
             println!(
@@ -482,7 +565,7 @@ pub fn run_build(
             }
         }
         RunnerKind::Docker => {
-            let img_tag = "alpinebox-builder:latest";
+            let img_tag = "linuxbox-builder:latest";
             let has_img = Command::new("docker")
                 .args(["image", "inspect", img_tag])
                 .output()
@@ -500,17 +583,20 @@ pub fn run_build(
                 }
             }
             let vol = format!("{}:/workspace", ctx.root.display());
-            let base_in_container = match resolved_base.strip_prefix(&ctx.root) {
-                Ok(rel) => format!("/workspace/{}", rel.to_string_lossy().replace('\\', "/")),
-                Err(_) => resolved_base.to_string_lossy().replace('\\', "/"),
+            let map_in_container = |p: &Path| -> String {
+                match p.strip_prefix(&ctx.root) {
+                    Ok(rel) => format!("/workspace/{}", rel.to_string_lossy().replace('\\', "/")),
+                    Err(_) => p.to_string_lossy().replace('\\', "/"),
+                }
             };
+            let base_in_container = map_in_container(&resolved_base);
             let mut build_cmd = format!(
-                "bash builder/build-image.sh --plan .btv/stage/build-plan.json --stage .btv/stage --target {} --base-image {} --out {} --alpine-mirror {} --alpine-branch {}",
+                "bash builder/build-image.sh --plan .linuxbox/stage/build-plan.json --stage .linuxbox/stage --target {} --base-image {} --out {} --rootfs-mirror {} --rootfs-branch {}",
                 sh_quote(target.as_str()),
                 sh_quote(&base_in_container),
-                sh_quote(out_rel),
-                sh_quote(alp_mirror),
-                sh_quote(alp_branch),
+                sh_quote(&out_rel),
+                sh_quote(rootfs_mirror),
+                sh_quote(rootfs_branch),
             );
             if !mini_url.is_empty() {
                 build_cmd.push_str(&format!(" --minirootfs-url {}", sh_quote(mini_url)));
@@ -518,10 +604,17 @@ pub fn run_build(
             if !mini_sha.is_empty() {
                 build_cmd.push_str(&format!(" --minirootfs-sha256 {}", sh_quote(mini_sha)));
             }
-            if compress {
+            if let Some(rc) = &opts.rootfs_cache {
+                let rc_c = map_in_container(rc);
+                build_cmd.push_str(&format!(" --rootfs-cache {}", sh_quote(&rc_c)));
+            }
+            if opts.uboot_fdt {
+                build_cmd.push_str(" --uboot-fdt");
+            }
+            if opts.compress {
                 build_cmd.push_str(" --compress");
             }
-            build_cmd.push_str(&format!(" && bash builder/check-image.sh {}", sh_quote(out_rel)));
+            build_cmd.push_str(&format!(" && bash builder/check-image.sh {}", sh_quote(&out_rel)));
             let args = vec![
                 "run".to_string(),
                 "--rm".to_string(),
@@ -543,62 +636,66 @@ pub fn run_build(
         RunnerKind::Auto => unreachable!(),
     }
 
-    let out_img = ctx.root.join(out_rel);
+    let out_img = ctx.root.join(&out_rel);
     if out_img.is_file() {
         let digest = compute_sha256(&out_img)?;
         let sha_path = ctx.root.join(format!("{out_rel}.sha256"));
-        std::fs::write(&sha_path, format!("{digest}  alpinebox-rockchip-rk322x.img\n"))?;
+        std::fs::write(&sha_path, format!("{digest}  {out_name}\n"))?;
         println!("[build] Checksum SHA-256 gravado em '{}'", sha_path.display());
     }
     let out_xz = ctx.root.join(format!("{out_rel}.xz"));
-    if compress && out_xz.is_file() {
+    if opts.compress && out_xz.is_file() {
         let digest = compute_sha256(&out_xz)?;
         let sha_xz_path = ctx.root.join(format!("{out_rel}.xz.sha256"));
-        std::fs::write(&sha_xz_path, format!("{digest}  alpinebox-rockchip-rk322x.img.xz\n"))?;
+        std::fs::write(&sha_xz_path, format!("{digest}  {out_name}.xz\n"))?;
         println!("[build] Imagem comprimida e checksum gravado em '{}'", out_xz.display());
     }
     Ok(())
 }
 
+pub fn run_build(
+    ctx: &AppContext,
+    target: BuildTarget,
+    runner: RunnerKind,
+    base_image: Option<&Path>,
+    compress: bool,
+) -> Result<()> {
+    run_build_with_options(
+        ctx,
+        target,
+        runner,
+        base_image,
+        &BuildOptions {
+            compress,
+            ..Default::default()
+        },
+    )
+}
+
 pub fn run_flash(ctx: &AppContext, image_opt: Option<&Path>) -> Result<()> {
-    let default_img = ctx.root.join(".btv/out/alpinebox-rockchip-rk322x.img");
+    let default_img = resolve_default_flash_image(ctx);
     let image = image_opt.unwrap_or(&default_img);
     if !image.is_file() {
         bail!(
-            "Imagem para flash nao encontrada em '{}'. Execute 'btv build' ou informe --image.",
+            "Imagem para flash nao encontrada em '{}'. Execute 'linuxbox build' ou informe --image.",
             image.display()
         );
     }
 
     if cfg!(target_os = "linux") {
-        let cache_dir = ctx.root.join(".btv/cache");
-        let loader = cache_dir.join(&ctx.sources.rkbin.loader_name);
         println!("[flash] Verificando dispositivo Rockchip USB (2207:320b)...");
         let ld = Command::new("sudo").args(["rkdeveloptool", "ld"]).output()?;
         let ld_txt = String::from_utf8_lossy(&ld.stdout);
         println!("{ld_txt}");
-        if ld_txt.to_lowercase().contains("maskrom") {
-            let effective_loader = if loader.is_file() {
-                verify_sha256_if_configured(&loader, &ctx.sources.rkbin.loader_sha256)?;
-                Some(loader)
-            } else if !ctx.sources.rkbin.loader_url.trim().is_empty() {
-                Some(ensure_cached_download(
-                    &cache_dir,
-                    &ctx.sources.rkbin.loader_name,
-                    &ctx.sources.rkbin.loader_url,
-                    &ctx.sources.rkbin.loader_sha256,
-                )?)
-            } else {
-                None
-            };
-            if let Some(ldr) = effective_loader {
-                let st = Command::new("sudo")
-                    .args(["rkdeveloptool", "db"])
-                    .arg(&ldr)
-                    .status()?;
-                if !st.success() {
-                    bail!("rkdeveloptool db failed");
-                }
+        if ld_txt.to_ascii_lowercase().contains("maskrom")
+            && let Some(ldr) = resolve_rkbin_loader(ctx)?
+        {
+            let st = Command::new("sudo")
+                .args(["rkdeveloptool", "db"])
+                .arg(&ldr)
+                .status()?;
+            if !st.success() {
+                bail!("rkdeveloptool db failed");
             }
         }
         let st_wl = Command::new("sudo")
@@ -617,19 +714,31 @@ pub fn run_flash(ctx: &AppContext, image_opt: Option<&Path>) -> Result<()> {
         let wsl_distro = detect_wsl_linux_distro();
         let ld_out = wsl_bash_command(
             wsl_distro.as_deref(),
-            "which rkdeveloptool && sudo rkdeveloptool ld || true",
+            "command -v rkdeveloptool >/dev/null 2>&1 && sudo rkdeveloptool ld || true",
         )
         .output();
         if let Ok(out) = ld_out {
             let txt = String::from_utf8_lossy(&out.stdout);
-            if txt.contains("Maskrom") || txt.contains("Loader") {
+            let lower = txt.to_ascii_lowercase();
+            if lower.contains("maskrom") || lower.contains("loader") {
+                println!("{txt}");
                 let img_wsl = to_wsl_path(image);
-                let cmd = format!("sudo rkdeveloptool wl 0x0 '{img_wsl}' && sudo rkdeveloptool rd");
-                let st = wsl_bash_command(wsl_distro.as_deref(), &cmd).status()?;
-                if st.success() {
-                    println!("[flash] Gravacao via WSL2 concluida!");
-                    return Ok(());
+                let mut cmds = Vec::new();
+                if lower.contains("maskrom")
+                    && let Some(ldr) = resolve_rkbin_loader(ctx)?
+                {
+                    let ldr_wsl = to_wsl_path(&ldr);
+                    cmds.push(format!("sudo rkdeveloptool db {}", sh_quote(&ldr_wsl)));
                 }
+                cmds.push(format!("sudo rkdeveloptool wl 0x0 {}", sh_quote(&img_wsl)));
+                cmds.push("sudo rkdeveloptool rd".to_string());
+                let cmd = cmds.join(" && ");
+                let st = wsl_bash_command(wsl_distro.as_deref(), &cmd).status()?;
+                if !st.success() {
+                    bail!("WSL2 rkdeveloptool flash failed ({st})");
+                }
+                println!("[flash] Gravacao via WSL2 concluida! Desconecte o cabo USB Macho-Macho antes de ligar na TV.");
+                return Ok(());
             }
         }
 
@@ -643,7 +752,7 @@ pub fn run_flash(ctx: &AppContext, image_opt: Option<&Path>) -> Result<()> {
         println!("       usbipd bind --busid <BUSID>");
         println!("       usbipd attach --wsl --busid <BUSID>");
         println!("  3. Instale 'rkdeveloptool' no WSL Ubuntu e rode novamente:");
-        println!("       btv flash --image \"{}\"", image.display());
+        println!("       linuxbox flash --image \"{}\"", image.display());
         println!(" Alternativa nativa Windows: use RKDevTool / upgrade_tool apontando para:");
         println!("   {}", image.display());
         println!("==================================================================");

@@ -11,17 +11,17 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-INIT_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "btv-linuxtv-init"
-SETUP_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "btv-linuxtv-setup"
-START_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "btv-start-linuxtv"
-SWITCH_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "btv-mode-switch"
-DESKTOP_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "btv-start-desktop"
-IR_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "btv-ir-mouse-daemon"
-APP_MENU_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "btv-app-menu"
-WEB_HUB_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "btv-web-hub"
+INIT_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "linuxtv-init"
+SETUP_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "linuxtv-setup"
+START_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "start-linuxtv"
+SWITCH_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "mode-switch"
+DESKTOP_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "start-desktop"
+IR_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "ir-mouse-daemon"
+APP_MENU_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "app-menu"
+WEB_HUB_SCRIPT = REPO_ROOT / "assets" / "usr-local-bin" / "web-hub"
 LINUXTV_PROFILE = REPO_ROOT / "profiles" / "linuxtv.toml"
-LINUXTV_DESKTOP = REPO_ROOT / "assets" / "desktop" / "desktop-entries" / "12-nura-linuxtv.desktop"
-LINUXTV_ICON = REPO_ROOT / "assets" / "desktop" / "icons" / "nura_linuxtv.svg"
+LINUXTV_DESKTOP = REPO_ROOT / "assets" / "desktop" / "desktop-entries" / "12-linuxbox-linuxtv.desktop"
+LINUXTV_ICON = REPO_ROOT / "assets" / "desktop" / "icons" / "linuxbox_linuxtv.svg"
 
 
 def load_module(name: str, path: Path):
@@ -60,7 +60,7 @@ class TestLinuxTV(unittest.TestCase):
             )
 
     def test_linuxtv_init_generates_valid_xml_and_respects_force(self) -> None:
-        mod = load_module("btv_linuxtv_init", INIT_SCRIPT)
+        mod = load_module("linuxbox_linuxtv_init", INIT_SCRIPT)
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "box & media"
             home.mkdir(parents=True)
@@ -77,7 +77,7 @@ class TestLinuxTV(unittest.TestCase):
                     "advancedsettings.xml",
                     "favourites.xml",
                     "sources.xml",
-                    "keymaps/btv_remote.xml",
+                    "keymaps/linuxbox_remote.xml",
                     "inputstream.adaptive/settings.xml",
                     "plugin.video.youtube/settings.xml",
                     "skin",
@@ -95,7 +95,7 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(first["advancedsettings.xml"], "written")
             self.assertEqual(first["favourites.xml"], "written")
             self.assertEqual(first["sources.xml"], "written")
-            self.assertEqual(first["keymaps/btv_remote.xml"], "written")
+            self.assertEqual(first["keymaps/linuxbox_remote.xml"], "written")
             self.assertEqual(first["inputstream.adaptive/settings.xml"], "written")
             self.assertEqual(first["plugin.video.youtube/settings.xml"], "written")
             self.assertEqual(first["estuary_settings"], "written")
@@ -111,12 +111,15 @@ class TestLinuxTV(unittest.TestCase):
 
             for name in ("advancedsettings.xml", "favourites.xml", "sources.xml"):
                 ET.parse(userdata / name)
-            km_root = ET.parse(userdata / "keymaps" / "btv_remote.xml").getroot()
+            km_root = ET.parse(userdata / "keymaps" / "linuxbox_remote.xml").getroot()
             self.assertEqual(km_root.findtext("./global/keyboard/power"), "noop")
             self.assertEqual(km_root.findtext("./global/remote/power"), "noop")
             self.assertEqual(km_root.findtext("./global/keyboard/home"), "ActivateWindow(Home)")
             self.assertEqual(km_root.findtext("./global/keyboard/browser_back"), "Back")
-            self.assertEqual(km_root.findtext("./global/keyboard/config"), "ActivateWindow(Settings)")
+            self.assertEqual(km_root.findtext("./global/keyboard/config"), "noop")
+            self.assertEqual(km_root.findtext("./global/keyboard/tv"), "noop")
+            self.assertEqual(km_root.findtext("./global/keyboard/video"), "noop")
+            self.assertEqual(km_root.findtext("./global/keyboard/f7"), "ActivateWindow(Settings)")
             self.assertEqual(km_root.findtext("./global/keyboard/info"), "Info")
             self.assertEqual(km_root.findtext("./FullscreenVideo/keyboard/menu"), "OSD")
             self.assertEqual(km_root.findtext("./FullscreenVideo/keyboard/info"), "PlayerProcessInfo")
@@ -124,15 +127,16 @@ class TestLinuxTV(unittest.TestCase):
             self.assertIsNone(km_root.find("./global/keyboard/back"))
             self.assertEqual(km_root.findtext("./global/remote/back"), "Back")
 
-            # Legado btv_remote.xml sem VirtualKeyboard ou com <back> em <keyboard> deve atualizar automaticamente
-            (userdata / "keymaps" / "btv_remote.xml").write_text(
+            # Legado linuxbox_remote.xml sem VirtualKeyboard/tv noop ou com <back> em <keyboard> deve atualizar automaticamente
+            (userdata / "keymaps" / "linuxbox_remote.xml").write_text(
                 "<keymap><global><keyboard><home>ActivateWindow(Home)</home><back>Back</back></keyboard></global></keymap>\n",
                 encoding="utf-8",
             )
             km_upgraded = mod.init_userdata(home, force=False)
-            self.assertEqual(km_upgraded["keymaps/btv_remote.xml"], "written")
-            km_after = ET.parse(userdata / "keymaps" / "btv_remote.xml").getroot()
+            self.assertEqual(km_upgraded["keymaps/linuxbox_remote.xml"], "written")
+            km_after = ET.parse(userdata / "keymaps" / "linuxbox_remote.xml").getroot()
             self.assertIsNone(km_after.find("./global/keyboard/back"))
+            self.assertEqual(km_after.findtext("./global/keyboard/tv"), "noop")
             self.assertEqual(km_after.findtext("./global/remote/back"), "Back")
             self.assertEqual(km_after.findtext("./VirtualKeyboard/keyboard/backspace"), "BackSpace")
             ia_root = ET.parse(userdata / "addon_data" / "inputstream.adaptive" / "settings.xml").getroot()
@@ -244,10 +248,10 @@ class TestLinuxTV(unittest.TestCase):
             self.assertTrue(thumbs["Disney+"].endswith("/slyguy.disney.plus/icon.png"))
             self.assertNotIn("Quit()", fav_xml)
 
-    def test_sync_alpinebox_skin_and_slyguy_and_guisettings(self) -> None:
+    def test_sync_linuxbox_skin_and_slyguy_and_guisettings(self) -> None:
         import sqlite3
 
-        mod = load_module("btv_linuxtv_init", INIT_SCRIPT)
+        mod = load_module("linuxbox_linuxtv_init", INIT_SCRIPT)
         with tempfile.TemporaryDirectory() as tmp:
             root_dir = Path(tmp)
             home = root_dir / "box"
@@ -295,6 +299,10 @@ class TestLinuxTV(unittest.TestCase):
             )
             (base_skin / "xml" / "DialogConfirm.xml").write_text(
                 '<window><controls><control type="group"><width>915</width><height>400</height><control type="textbox" id="9"/></control></controls></window>\n',
+                encoding="utf-8",
+            )
+            (base_skin / "xml" / "DialogButtonMenu.xml").write_text(
+                '<window><controls><control type="list" id="9000"><content><item><label>Power off</label><onclick>Powerdown()</onclick></item></content></control></controls></window>\n',
                 encoding="utf-8",
             )
             (base_skin / "xml" / "View_500_Wall.xml").write_text("<includes/>\n", encoding="utf-8")
@@ -371,13 +379,13 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(res1["netflix_settings"], "absent")
             self.assertEqual(res1["guisettings"], "patched")
 
-            skin_dir = addons_dir / "skin.alpinebox"
+            skin_dir = addons_dir / "skin.linuxbox"
             skin_addon = ET.parse(skin_dir / "addon.xml").getroot()
-            self.assertEqual(skin_addon.attrib["id"], "skin.alpinebox")
-            self.assertEqual(skin_addon.attrib["name"], "AlpineBox TV")
-            self.assertEqual((skin_dir / ".alpinebox_skin_rev").read_text(encoding="utf-8").strip(), "9")
+            self.assertEqual(skin_addon.attrib["id"], "skin.linuxbox")
+            self.assertEqual(skin_addon.attrib["name"], "LinuxBox TV")
+            self.assertEqual((skin_dir / ".linuxbox_skin_rev").read_text(encoding="utf-8").strip(), mod.LINUXBOX_SKIN_REV)
 
-            for xml_rel in ("addon.xml", "colors/defaults.xml", "xml/Variables.xml", "xml/MyVideoNav.xml", "xml/View_54_InfoWall.xml", "xml/Includes_Home.xml", "xml/VideoOSD.xml", "xml/DialogSeekBar.xml", "xml/DialogConfirm.xml", "xml/View_500_Wall.xml", "xml/Home.xml"):
+            for xml_rel in ("addon.xml", "colors/defaults.xml", "xml/Variables.xml", "xml/MyVideoNav.xml", "xml/View_54_InfoWall.xml", "xml/Includes_Home.xml", "xml/VideoOSD.xml", "xml/DialogSeekBar.xml", "xml/DialogConfirm.xml", "xml/DialogButtonMenu.xml", "xml/View_500_Wall.xml", "xml/Home.xml"):
                 ET.parse(skin_dir / xml_rel)
 
             po_texts = {}
@@ -395,13 +403,13 @@ class TestLinuxTV(unittest.TestCase):
             self.assertNotIn('frame/osdfade.png', seek_txt)
 
             vars_txt = (skin_dir / "xml" / "Variables.xml").read_text(encoding="utf-8")
-            self.assertIn("AlpineCardThumbVar", vars_txt)
-            self.assertIn("AlpineIconThumbVar", vars_txt)
-            self.assertIn("AlpineCardSubVar", vars_txt)
-            self.assertIn("AlpineHeroMetaVar", vars_txt)
+            self.assertIn("LinuxBoxCardThumbVar", vars_txt)
+            self.assertIn("LinuxBoxIconThumbVar", vars_txt)
+            self.assertIn("LinuxBoxCardSubVar", vars_txt)
+            self.assertIn("LinuxBoxHeroMetaVar", vars_txt)
             # Re-applying on already patched Variables.xml does not duplicate variables
-            self.assertEqual(mod._patch_estuary_variables_xml(vars_txt).count('name="AlpineHeroMetaVar"'), 1)
-            self.assertEqual(mod._patch_estuary_variables_xml(vars_txt).count('name="AlpineIconThumbVar"'), 1)
+            self.assertEqual(mod._patch_estuary_variables_xml(vars_txt).count('name="LinuxBoxHeroMetaVar"'), 1)
+            self.assertEqual(mod._patch_estuary_variables_xml(vars_txt).count('name="LinuxBoxIconThumbVar"'), 1)
             v54_txt = (skin_dir / "xml" / "View_54_InfoWall.xml").read_text(encoding="utf-8")
             self.assertIn("<aspectratio>keep</aspectratio>", v54_txt)
             self.assertNotIn("<aspectratio>scale</aspectratio>", v54_txt)
@@ -410,7 +418,7 @@ class TestLinuxTV(unittest.TestCase):
             self.assertIn("<defaultcontrol>500</defaultcontrol>", vidnav_txt)
             self.assertNotIn('<defaultcontrol always="true">', vidnav_txt)
             v500_txt = (skin_dir / "xml" / "View_500_Wall.xml").read_text(encoding="utf-8")
-            self.assertIn("AlpineStreamingCardLayout", v500_txt)
+            self.assertIn("LinuxBoxStreamingCardLayout", v500_txt)
             self.assertIn("<viewtype label=\"31102\">list</viewtype>", v500_txt)
             self.assertIn("<aspectratio>keep</aspectratio>", v500_txt)
             self.assertIn("<aspectratio>scale</aspectratio>", v500_txt)
@@ -423,7 +431,7 @@ class TestLinuxTV(unittest.TestCase):
             self.assertNotIn("overlays/shadow.png", v500_txt)
 
             home_txt = (skin_dir / "xml" / "Home.xml").read_text(encoding="utf-8")
-            self.assertIn("$VAR[AlpineIconThumbVar]", home_txt)
+            self.assertIn("$VAR[LinuxBoxIconThumbVar]", home_txt)
             self.assertNotIn('content_path="plugin://', home_txt)
             self.assertNotIn("<content>plugin://", home_txt)
             self.assertNotIn("720p", home_txt)
@@ -459,29 +467,34 @@ class TestLinuxTV(unittest.TestCase):
             self.assertIn("Disney+", menu_items)
             self.assertIn("$LOCALIZE[32004]", menu_items)
             self.assertIn("$LOCALIZE[32072]", menu_items)
-            self.assertIn("AlpineHub.QR", home_txt)
+            self.assertIn("LinuxBoxHub.QR", home_txt)
             self.assertIn('id="19400"', home_txt)
 
+            btn_menu_txt = (skin_dir / "xml" / "DialogButtonMenu.xml").read_text(encoding="utf-8")
+            self.assertIn("$LOCALIZE[32004]", btn_menu_txt)
+            self.assertIn("Quit()", btn_menu_txt)
+            self.assertIn("RunScript(service.linuxbox.accounts,status)", btn_menu_txt)
+
             confirm_txt = (skin_dir / "xml" / "DialogConfirm.xml").read_text(encoding="utf-8")
-            self.assertIn("AlpineQR.Image", confirm_txt)
-            self.assertIn("AlpineQR.Hint", confirm_txt)
+            self.assertIn("LinuxBoxQR.Image", confirm_txt)
+            self.assertIn("LinuxBoxQR.Hint", confirm_txt)
             self.assertIn('id="9950"', confirm_txt)
-            self.assertIn("plugin.video.alpinebox.ytfree", home_txt)
-            self.assertIn("RunScript(service.alpinebox.accounts,connect,youtube)", home_txt)
+            self.assertIn("plugin.video.linuxbox.ytfree", home_txt)
+            self.assertIn("RunScript(service.linuxbox.accounts,connect,youtube)", home_txt)
 
             import ast
 
-            acc_addon_dir = addons_dir / "service.alpinebox.accounts"
-            self.assertEqual((acc_addon_dir / ".alpinebox_accounts_rev").read_text(encoding="utf-8").strip(), mod.ALPINEBOX_ACCOUNTS_ADDON_REV)
+            acc_addon_dir = addons_dir / "service.linuxbox.accounts"
+            self.assertEqual((acc_addon_dir / ".linuxbox_accounts_rev").read_text(encoding="utf-8").strip(), mod.LINUXBOX_ACCOUNTS_ADDON_REV)
             acc_addon_xml = ET.parse(acc_addon_dir / "addon.xml").getroot()
-            self.assertEqual(acc_addon_xml.attrib["id"], "service.alpinebox.accounts")
+            self.assertEqual(acc_addon_xml.attrib["id"], "service.linuxbox.accounts")
             ast.parse((acc_addon_dir / "service.py").read_text(encoding="utf-8"), filename="service.py")
             ast.parse((acc_addon_dir / "manager.py").read_text(encoding="utf-8"), filename="manager.py")
 
-            ytfree_dir = addons_dir / "plugin.video.alpinebox.ytfree"
-            self.assertEqual((ytfree_dir / ".alpinebox_ytfree_rev").read_text(encoding="utf-8").strip(), mod.ALPINEBOX_YTFREE_ADDON_REV)
+            ytfree_dir = addons_dir / "plugin.video.linuxbox.ytfree"
+            self.assertEqual((ytfree_dir / ".linuxbox_ytfree_rev").read_text(encoding="utf-8").strip(), mod.LINUXBOX_YTFREE_ADDON_REV)
             ytfree_xml = ET.parse(ytfree_dir / "addon.xml").getroot()
-            self.assertEqual(ytfree_xml.attrib["id"], "plugin.video.alpinebox.ytfree")
+            self.assertEqual(ytfree_xml.attrib["id"], "plugin.video.linuxbox.ytfree")
             ast.parse((ytfree_dir / "default.py").read_text(encoding="utf-8"), filename="default.py")
 
             # Tokens intactos e fallback 720p sem VPU
@@ -496,7 +509,7 @@ class TestLinuxTV(unittest.TestCase):
 
             gui_root = ET.parse(userdata / "guisettings.xml").getroot()
             setting_elems = {el.attrib["id"]: el for el in gui_root.findall("./setting")}
-            self.assertEqual(setting_elems["lookandfeel.skin"].text, "skin.alpinebox")
+            self.assertEqual(setting_elems["lookandfeel.skin"].text, "skin.linuxbox")
             self.assertEqual(setting_elems["locale.country"].text, "Brazil")
             self.assertEqual(setting_elems["audiooutput.audiodevice"].text, mod.ALSA_HDMI_DEFAULT_DEVICE)
             self.assertEqual(setting_elems["audiooutput.channels"].text, "1")
@@ -513,13 +526,13 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(gui_root.findtext(".//viewstates/videonavmusicvideos/viewmode"), "66036")
             self.assertEqual(gui_root.findtext(".//viewstates/videonavgenres/viewmode"), "66036")
 
-            # Addons33.db habilita skin.alpinebox, service.alpinebox.accounts e plugin.video.alpinebox.ytfree
+            # Addons33.db habilita skin.linuxbox, service.linuxbox.accounts e plugin.video.linuxbox.ytfree
             con = sqlite3.connect(str(add_db))
             en_map = dict(con.execute("SELECT addonID, enabled FROM installed").fetchall())
             con.close()
-            self.assertEqual(en_map["skin.alpinebox"], 1)
-            self.assertEqual(en_map["service.alpinebox.accounts"], 1)
-            self.assertEqual(en_map["plugin.video.alpinebox.ytfree"], 1)
+            self.assertEqual(en_map["skin.linuxbox"], 1)
+            self.assertEqual(en_map["service.linuxbox.accounts"], 1)
+            self.assertEqual(en_map["plugin.video.linuxbox.ytfree"], 1)
 
             # Segunda execucao idempotente (sem VPU)
             res2 = mod.init_userdata(
@@ -773,23 +786,23 @@ class TestLinuxTV(unittest.TestCase):
         self.assertIn("unset DISPLAY", text)
         self.assertIn("unset KODI_HOME", text)
         self.assertNotIn("export KODI_HOME=", text)
-        self.assertIn("libbtv-wvcompat.so", text)
+        self.assertIn("liblinuxbox-wvcompat.so", text)
         self.assertIn("LIBGCC_SO", text)
         self.assertIn("/usr/lib/libgcc_s.so.1", text)
         self.assertIn("unset LD_PRELOAD", text)
         self.assertLess(text.find("export LD_PRELOAD="), text.find("unset LD_PRELOAD"))
-        self.assertIn("/usr/local/lib/btv-ffmpeg-v4l2request", text)
+        self.assertIn("/usr/local/lib/linuxbox-ffmpeg-v4l2request", text)
         self.assertIn("export LD_LIBRARY_PATH=", text)
         self.assertIn("unset LD_LIBRARY_PATH", text)
         self.assertLess(text.find("export LD_LIBRARY_PATH="), text.find("unset LD_LIBRARY_PATH"))
         self.assertIn("--audio-backend=alsa", text)
         self.assertIn("pkill -x pulseaudio", text)
-        self.assertIn("BTV_IR_KEYMAP", text)
+        self.assertIn("LINUXBOX_IR_KEYMAP", text)
         self.assertIn('--load-keymap "$IR_KEYMAP"', text)
-        self.assertIn("BTV_CPU_GOVERNOR", text)
+        self.assertIn("LINUXBOX_CPU_GOVERNOR", text)
         self.assertIn("schedutil", text)
-        self.assertIn("BTV_GPU_GOVERNOR", text)
-        self.assertIn("BTV_GPU_POLLING_MS", text)
+        self.assertIn("LINUXBOX_GPU_GOVERNOR", text)
+        self.assertIn("LINUXBOX_GPU_POLLING_MS", text)
         self.assertIn("polling_interval", text)
         self.assertIn("ionice", text)
         self.assertIn("nice", text)
@@ -798,18 +811,18 @@ class TestLinuxTV(unittest.TestCase):
         self.assertNotIn('echo "performance" > "$gpu_gov"', text)
         self.assertIn("simple_ondemand", text)
         self.assertIn("pgrep -x Xorg", text)
-        self.assertIn("/run/btv-session-mode", text)
-        self.assertIn("/usr/local/bin/btv-linuxtv-init", text)
+        self.assertIn("/run/linuxbox-session-mode", text)
+        self.assertIn("/usr/local/bin/linuxtv-init", text)
 
-        mods_txt = (REPO_ROOT / "assets" / "etc" / "modules-load.d" / "btv-rk3229.conf").read_text(encoding="utf-8")
+        mods_txt = (REPO_ROOT / "assets" / "etc" / "modules-load.d" / "linuxbox-rk3229.conf").read_text(encoding="utf-8")
         self.assertIn("cpufreq-dt", mods_txt)
-        hdmi_txt = (REPO_ROOT / "assets" / "usr-local-bin" / "btv-hdmi-init").read_text(encoding="utf-8")
+        hdmi_txt = (REPO_ROOT / "assets" / "usr-local-bin" / "hdmi-init").read_text(encoding="utf-8")
         self.assertIn("cpufreq-dt", hdmi_txt)
-        self.assertIn("BTV_BLACKLIST_MODULES", hdmi_txt)
+        self.assertIn("LINUXBOX_BLACKLIST_MODULES", hdmi_txt)
         self.assertIn("/etc/modprobe.d/blacklist-uio.conf", hdmi_txt)
         self.assertIn("cpufreq[_-]dt", hdmi_txt)
-        self.assertIn("/etc/pulse/default.pa.d/99-btv-hdmi.pa", hdmi_txt)
-        self.assertIn("/etc/pulse/daemon.conf.d/99-btv-48k.conf", hdmi_txt)
+        self.assertIn("/etc/pulse/default.pa.d/99-linuxbox-hdmi.pa", hdmi_txt)
+        self.assertIn("/etc/pulse/daemon.conf.d/99-linuxbox-48k.conf", hdmi_txt)
         self.assertIn("alsa_output.platform-hdmi-sound.stereo-fallback", hdmi_txt)
         xinit_txt = (REPO_ROOT / "assets" / "desktop" / "xinitrc").read_text(encoding="utf-8")
         self.assertIn("pactl set-default-sink alsa_output.platform-hdmi-sound.stereo-fallback", xinit_txt)
@@ -822,7 +835,7 @@ class TestLinuxTV(unittest.TestCase):
         self.assertIn("pgrep -x startx", sw_txt)
 
     def test_linuxtv_setup_shims_and_c_compat(self) -> None:
-        setup_mod = load_module("btv_linuxtv_setup", SETUP_SCRIPT)
+        setup_mod = load_module("linuxbox_linuxtv_setup", SETUP_SCRIPT)
         self.assertIn("int fcntl64(int fd, int cmd", setup_mod.WV_COMPAT_C)
         self.assertIn("slyguy.disney.plus", setup_mod.DEFAULT_ADDONS)
         self.assertIn("plugin.video.netflix", setup_mod.DEFAULT_ADDONS)
@@ -858,16 +871,16 @@ class TestLinuxTV(unittest.TestCase):
             for node in tree.body
             if isinstance(node, ast.FunctionDef) and node.name == "is_linuxtv_mode"
         )
-        ns = {"SESSION_MODE_FILE": "/nonexistent/btv-session-mode"}
+        ns = {"SESSION_MODE_FILE": "/nonexistent/linuxbox-session-mode"}
         mod_ast = ast.Module(body=[fn_node], type_ignores=[])
         ast.fix_missing_locations(mod_ast)
         exec(compile(mod_ast, str(IR_SCRIPT), "exec"), ns)
         is_linuxtv_mode = ns["is_linuxtv_mode"]
 
         with tempfile.TemporaryDirectory() as tmp:
-            mode_file = Path(tmp) / "btv-session-mode"
+            mode_file = Path(tmp) / "linuxbox-session-mode"
             self.assertFalse(is_linuxtv_mode(str(mode_file)))
-            mode_file.write_text("desktop\n", encoding="utf-8")
+            mode_file.write_text("pcbox\n", encoding="utf-8")
             self.assertFalse(is_linuxtv_mode(str(mode_file)))
             mode_file.write_text("linuxtv\n", encoding="utf-8")
             self.assertTrue(is_linuxtv_mode(str(mode_file)))
@@ -889,37 +902,37 @@ class TestLinuxTV(unittest.TestCase):
             entries.extend(cat["items"])
         self.assertTrue(
             any(
-                item["cmd"] == ["/usr/local/bin/btv-mode-switch", "linuxtv"]
+                item["cmd"] == ["/usr/local/bin/mode-switch", "linuxtv"]
                 for item in entries
             )
         )
         desktop_txt = LINUXTV_DESKTOP.read_text(encoding="utf-8")
         self.assertIn("Name=LinuxTV\n", desktop_txt)
-        self.assertIn("Exec=/usr/local/bin/btv-mode-switch linuxtv\n", desktop_txt)
-        self.assertIn("Icon=/usr/share/pixmaps/nura_linuxtv.svg\n", desktop_txt)
+        self.assertIn("Exec=/usr/local/bin/mode-switch linuxtv\n", desktop_txt)
+        self.assertIn("Icon=/usr/share/pixmaps/linuxbox_linuxtv.svg\n", desktop_txt)
 
         hub_txt = WEB_HUB_SCRIPT.read_text(encoding="utf-8")
         self.assertIn('op == "mode_linuxtv"', hub_txt)
-        self.assertIn('op == "mode_desktop"', hub_txt)
+        self.assertIn("mode_pcbox", hub_txt)
 
-    def test_web_hub_action_switches_linuxtv_and_desktop(self) -> None:
+    def test_web_hub_action_switches_linuxtv_and_pcbox(self) -> None:
         import http.client
         import threading
         from unittest import mock
 
-        btv_web_hub = load_module("btv_web_hub_linuxtv", WEB_HUB_SCRIPT)
-        server = btv_web_hub.ReusableServer(("127.0.0.1", 0), btv_web_hub.HubHandler)
+        web_hub = load_module("linuxbox_web_hub_linuxtv", WEB_HUB_SCRIPT)
+        server = web_hub.ReusableServer(("127.0.0.1", 0), web_hub.HubHandler)
         port = server.server_address[1]
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            with mock.patch.object(btv_web_hub.subprocess, "Popen") as popen_mock:
-                for op, expected_arg in (("mode_linuxtv", "linuxtv"), ("mode_desktop", "desktop")):
+            with mock.patch.object(web_hub.subprocess, "Popen") as popen_mock:
+                for op, expected_arg in (("mode_linuxtv", "linuxtv"), ("mode_pcbox", "pcbox")):
                     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
                     conn.request(
                         "POST",
                         "/action",
-                        body=f"token={btv_web_hub.CSRF_TOKEN}&op={op}",
+                        body=f"token={web_hub.CSRF_TOKEN}&op={op}",
                         headers={"Content-Type": "application/x-www-form-urlencoded"},
                     )
                     resp = conn.getresponse()
@@ -928,14 +941,14 @@ class TestLinuxTV(unittest.TestCase):
                     self.assertEqual(resp.status, 303)
                     self.assertEqual(
                         popen_mock.call_args.args[0],
-                        ["/usr/local/bin/btv-mode-switch", expected_arg],
+                        ["/usr/local/bin/mode-switch", expected_arg],
                     )
         finally:
             server.shutdown()
             server.server_close()
 
     def test_sync_extlinux_boot_menu_modern_legacy_and_malformed(self) -> None:
-        mod = load_module("btv_linuxtv_init_ext", INIT_SCRIPT)
+        mod = load_module("linuxbox_linuxtv_init_ext", INIT_SCRIPT)
         with tempfile.TemporaryDirectory() as tmp:
             p_modern = Path(tmp) / "modern_extlinux.conf"
             p_legacy = Path(tmp) / "legacy_extlinux.conf"
@@ -943,22 +956,22 @@ class TestLinuxTV(unittest.TestCase):
             default_mode = Path(tmp) / "default-mode"
 
             p_modern.write_text(
-                "MENU TITLE AlpineBox / LinuxTV Boot Menu\n"
+                "MENU TITLE LinuxBox / LinuxTV Boot Menu\n"
                 "PROMPT 1\n"
                 "TIMEOUT 50\n"
-                "DEFAULT AlpineBox_Desktop\n\n"
-                "LABEL AlpineBox_Desktop\n"
-                "\tMENU LABEL AlpineBox Desktop (E16 + Hub)\n"
-                "\tkernel /vmlinuz\n"
-                "\tfdt /rk322x-box-btv.dtb\n"
-                "\tinitrd /initramfs\n"
-                "\tappend root=UUID=abc-123 rw video=HDMI-A-1:e fbcon=map:0 btv.mode=desktop\n\n"
+                "DEFAULT LinuxTV_Kodi\n\n"
                 "LABEL LinuxTV_Kodi\n"
                 "\tMENU LABEL LinuxTV (Kodi GBM + Mali-400)\n"
                 "\tkernel /vmlinuz\n"
                 "\tfdt /rk322x-box-btv.dtb\n"
                 "\tinitrd /initramfs\n"
-                "\tappend root=UUID=abc-123 rw video=HDMI-A-1:e fbcon=map:0 btv.mode=linuxtv\n",
+                "\tappend root=UUID=abc-123 rw video=HDMI-A-1:e fbcon=map:0 linuxbox.mode=linuxtv\n\n"
+                "LABEL PCBox_Desktop\n"
+                "\tMENU LABEL PCBox Desktop (E16 + Hub)\n"
+                "\tkernel /vmlinuz\n"
+                "\tfdt /rk322x-box-btv.dtb\n"
+                "\tinitrd /initramfs\n"
+                "\tappend root=UUID=abc-123 rw video=HDMI-A-1:e fbcon=map:0 linuxbox.mode=pcbox\n",
                 encoding="utf-8",
                 newline="\n",
             )
@@ -968,8 +981,8 @@ class TestLinuxTV(unittest.TestCase):
             self.assertIn("TIMEOUT 10\n", txt)
             self.assertNotIn("TIMEOUT 50", txt)
             self.assertIn("fdt /rk322x-box-btv.dtb", txt)
-            self.assertIn("video=HDMI-A-1:1280x720@60e cma=128M fbcon=map:0 btv.mode=desktop", txt)
-            self.assertIn("video=HDMI-A-1:1280x720@60e cma=128M fbcon=map:0 btv.mode=linuxtv", txt)
+            self.assertIn("video=HDMI-A-1:1280x720@60e cma=128M fbcon=map:0 linuxbox.mode=pcbox", txt)
+            self.assertIn("video=HDMI-A-1:1280x720@60e cma=128M fbcon=map:0 linuxbox.mode=linuxtv", txt)
             self.assertNotIn("video=HDMI-A-1:e ", txt)
             self.assertEqual(mod.sync_extlinux_boot_menu([p_modern], cma_mb=128)[str(p_modern)], "unchanged")
             self.assertEqual(mod.sync_extlinux_boot_menu([p_modern], cma_mb=64)[str(p_modern)], "updated")
@@ -1000,11 +1013,11 @@ class TestLinuxTV(unittest.TestCase):
             leg_txt = p_legacy.read_text(encoding="utf-8")
             self.assertIn("TIMEOUT 10\n", leg_txt)
             self.assertIn("DEFAULT LinuxTV_Kodi\n", leg_txt)
-            self.assertIn("LABEL AlpineBox_Desktop\n", leg_txt)
+            self.assertIn("LABEL PCBox_Desktop\n", leg_txt)
             self.assertIn("LABEL LinuxTV_Kodi\n", leg_txt)
-            self.assertIn("LABEL AlpineBox_Recovery\n", leg_txt)
+            self.assertIn("LABEL LinuxBox_Recovery\n", leg_txt)
             self.assertIn("\tfdt /rk3229-xms6.dtb\n", leg_txt)
-            self.assertIn("root=UUID=leg-999 rw video=HDMI-A-1:1280x720@60e cma=128M fbcon=map:0 btv.mode=linuxtv", leg_txt)
+            self.assertIn("root=UUID=leg-999 rw video=HDMI-A-1:1280x720@60e cma=128M fbcon=map:0 linuxbox.mode=linuxtv", leg_txt)
 
             bad_orig = "# broken empty file\nhello world\n"
             p_bad.write_text(bad_orig, encoding="utf-8", newline="\n")
@@ -1015,14 +1028,14 @@ class TestLinuxTV(unittest.TestCase):
     def test_linuxtv_setup_ensure_only_fast_path(self) -> None:
         from unittest import mock
 
-        setup_mod = load_module("btv_linuxtv_setup_fast", SETUP_SCRIPT)
+        setup_mod = load_module("linuxbox_linuxtv_setup_fast", SETUP_SCRIPT)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             home_dir = root / "home" / "box"
             cdm_so = home_dir / ".kodi" / "cdm" / "libwidevinecdm.so"
             cdm_so.parent.mkdir(parents=True)
             cdm_so.write_bytes(b"ELF")
-            shim_so = root / "libbtv-wvcompat.so"
+            shim_so = root / "liblinuxbox-wvcompat.so"
             shim_so.write_bytes(b"ELF")
             addons_dir = home_dir / ".kodi" / "addons"
             for aid in (*setup_mod.DEFAULT_ADDONS, *setup_mod.REQUIRED_SYSTEM_SHIMS):
@@ -1037,16 +1050,16 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(rc, 0)
             v_mock.assert_called_once_with(cdm_so)
             for call in run_mock.call_args_list:
-                self.assertIn("btv-linuxtv-init", str(call))
+                self.assertIn("linuxtv-init", str(call))
 
     def test_load_kodi_sources_reads_json_override_and_matches_sources_toml(self) -> None:
         import json
         import tomllib
 
-        setup_mod = load_module("btv_linuxtv_setup_sources", SETUP_SCRIPT)
+        setup_mod = load_module("linuxbox_linuxtv_setup_sources", SETUP_SCRIPT)
 
         # Fallback padrao quando arquivo nao existe
-        wv_mod, wv_base, repos, fallbacks = setup_mod.load_kodi_sources(Path("/nonexistent/btv_sources.json"))
+        wv_mod, wv_base, repos, fallbacks = setup_mod.load_kodi_sources(Path("/nonexistent/linuxbox_sources.json"))
         self.assertEqual(wv_mod, setup_mod.SLYGUY_MODULES_URL)
         self.assertEqual(wv_base, setup_mod.SLYGUY_WV_BASE)
         self.assertEqual(repos, setup_mod.REPO_SOURCES)
@@ -1182,14 +1195,14 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(sm_30, mod.NATIVE_1080P30_SCREENMODE)
 
             rt_env = root / "runtime.env"
-            rt_env.write_text('BTV_HDMI_MODE="obs720p"\n', encoding="utf-8")
-            with mock.patch.dict("os.environ", {"BTV_HDMI_MODE": ""}, clear=False):
+            rt_env.write_text('LINUXBOX_HDMI_MODE="obs720p"\n', encoding="utf-8")
+            with mock.patch.dict("os.environ", {"LINUXBOX_HDMI_MODE": "", "BTV_HDMI_MODE": ""}, clear=False):
                 self.assertEqual(mod._read_runtime_hdmi_mode(rt_env), "obs720p")
 
     def test_ssot_runtime_env_locale_and_cache_overrides(self) -> None:
         from unittest import mock
 
-        mod = load_module("btv_linuxtv_init_ssot", INIT_SCRIPT)
+        mod = load_module("linuxbox_linuxtv_init_ssot", INIT_SCRIPT)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             home = root / "home" / "box"
@@ -1213,15 +1226,24 @@ class TestLinuxTV(unittest.TestCase):
 
             rt_env = root / "runtime.env"
             rt_env.write_text(
-                'BTV_LOCALE="es_ES.UTF-8"\n'
-                'BTV_KODI_CACHE_MB="48"\n'
-                'BTV_ALSA_HDMI_DEVICE="ALSA:hdmi:CARD=rockchip,DEV=0"\n'
-                'BTV_AUDIO_SAMPLE_RATE="48000"\n',
+                'LINUXBOX_LOCALE="es_ES.UTF-8"\n'
+                'LINUXBOX_KODI_CACHE_MB="48"\n'
+                'LINUXBOX_ALSA_HDMI_DEVICE="ALSA:hdmi:CARD=rockchip,DEV=0"\n'
+                'LINUXBOX_AUDIO_SAMPLE_RATE="48000"\n',
                 encoding="utf-8",
             )
             with mock.patch.dict(
                 "os.environ",
-                {"BTV_LOCALE": "", "BTV_KODI_CACHE_MB": "", "BTV_ALSA_HDMI_DEVICE": "", "BTV_AUDIO_SAMPLE_RATE": ""},
+                {
+                    "LINUXBOX_LOCALE": "",
+                    "LINUXBOX_KODI_CACHE_MB": "",
+                    "LINUXBOX_ALSA_HDMI_DEVICE": "",
+                    "LINUXBOX_AUDIO_SAMPLE_RATE": "",
+                    "BTV_LOCALE": "",
+                    "BTV_KODI_CACHE_MB": "",
+                    "BTV_ALSA_HDMI_DEVICE": "",
+                    "BTV_AUDIO_SAMPLE_RATE": "",
+                },
                 clear=False,
             ):
                 res = mod.init_userdata(home, force=False, runtime_env_path=rt_env)
@@ -1236,7 +1258,7 @@ class TestLinuxTV(unittest.TestCase):
                 self.assertEqual(vals["audiooutput.audiodevice"], "ALSA:hdmi:CARD=rockchip,DEV=0")
                 self.assertEqual(vals["audiooutput.samplerate"], "48000")
 
-                rt_env.write_text('BTV_LOCALE="en_US.UTF-8"\n', encoding="utf-8")
+                rt_env.write_text('LINUXBOX_LOCALE="en_US.UTF-8"\n', encoding="utf-8")
                 mod.patch_guisettings(home, runtime_env_path=rt_env)
                 vals_en = {el.attrib["id"]: el.text for el in ET.parse(userdata / "guisettings.xml").getroot().findall("./setting")}
                 self.assertEqual(vals_en["locale.language"], "resource.language.en_gb")

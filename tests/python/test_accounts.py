@@ -17,12 +17,12 @@ import xml.etree.ElementTree as ET
 import zlib
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT_PATH = REPO_ROOT / "assets" / "usr-local-bin" / "btv-account-hub"
+SCRIPT_PATH = REPO_ROOT / "assets" / "usr-local-bin" / "account-hub"
 
 
 def _load_hub():
-    loader = importlib.machinery.SourceFileLoader("btv_account_hub", str(SCRIPT_PATH))
-    spec = importlib.util.spec_from_loader("btv_account_hub", loader)
+    loader = importlib.machinery.SourceFileLoader("linuxbox_account_hub", str(SCRIPT_PATH))
+    spec = importlib.util.spec_from_loader("linuxbox_account_hub", loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
@@ -325,8 +325,8 @@ class TestBtvAccountHub(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             tdir = Path(tmp)
-            p1 = self.mod.write_qr_png("https://www.google.com/device?user_code=AAA-BBB-CCC", out_dir=tdir, prefix="btv-test-")
-            p2 = self.mod.write_qr_png(url, out_dir=tdir, prefix="btv-test-")
+            p1 = self.mod.write_qr_png("https://www.google.com/device?user_code=AAA-BBB-CCC", out_dir=tdir, prefix="linuxbox-test-")
+            p2 = self.mod.write_qr_png(url, out_dir=tdir, prefix="linuxbox-test-")
             self.assertNotEqual(p1, p2)
             self.assertFalse(p1.exists(), "previous prefixed QR PNG should be pruned")
             self.assertTrue(p2.is_file())

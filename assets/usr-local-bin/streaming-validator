@@ -1,5 +1,5 @@
 #!/bin/sh
-[ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
+[ -f /etc/linuxbox/runtime.env ] && . /etc/linuxbox/runtime.env
 
 YEAR=$(date +%Y 2>/dev/null || echo 1970)
 if [ "$YEAR" -lt 2026 ]; then

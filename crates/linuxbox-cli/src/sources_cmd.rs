@@ -14,7 +14,8 @@ use crate::context::AppContext;
 pub enum FetchTarget {
     All,
     Rkbin,
-    Alpine,
+    #[value(alias = "alpine")]
+    Rootfs,
     Armbian,
     Libreelec,
 }
@@ -25,7 +26,7 @@ pub enum SourcesAction {
     List,
     /// Verifica conectividade HTTP/API com os servidores upstream
     Check,
-    /// Baixa e valida por SHA-256 os artefatos upstream para .btv/cache/
+    /// Baixa e valida por SHA-256 os artefatos upstream para .linuxbox/cache/
     Fetch {
         #[arg(long, value_enum, default_value_t = FetchTarget::All)]
         target: FetchTarget,
@@ -38,7 +39,7 @@ fn cache_badge(cache_dir: &Path, filename: &str) -> String {
         return "-".to_string();
     }
     if cache_dir.join(trimmed).is_file() {
-        format!("EM CACHE (.btv/cache/{trimmed})")
+        format!("EM CACHE (.linuxbox/cache/{trimmed})")
     } else {
         "nao baixado".to_string()
     }
@@ -55,20 +56,20 @@ fn sha_badge(sha: &str, has_api_fallback: bool) -> String {
     }
 }
 
-fn alpine_minirootfs_filename(url: &str) -> &str {
+fn minirootfs_filename(url: &str) -> &str {
     url.trim()
         .rsplit('/')
         .next()
         .filter(|s| !s.is_empty())
-        .unwrap_or("alpine-minirootfs-armv7.tar.gz")
+        .unwrap_or("minirootfs-armv7.tar.gz")
 }
 
 pub fn render_sources_summary(ctx: &AppContext) -> String {
     let src = &ctx.sources;
-    let cache_dir = ctx.root.join(".btv").join("cache");
+    let cache_dir = ctx.root.join(".linuxbox").join("cache");
     let mut out = String::new();
 
-    let _ = writeln!(out, "=== AlpineBox Upstream Sources (sources.toml v{}) ===", src.version);
+    let _ = writeln!(out, "=== LinuxBox Upstream Sources (sources.toml v{}) ===", src.version);
 
     let _ = writeln!(out, "\n[1/4] Rockchip (rkbin / Maskrom)");
     let _ = writeln!(out, "  loader_name     : {}", src.rkbin.loader_name);
@@ -123,7 +124,7 @@ pub fn render_sources_summary(ctx: &AppContext) -> String {
         }
     }
 
-    let _ = writeln!(out, "\n[3/4] Nura (ex-postmarketOS) / Alpine Linux ({})", src.alpine.branch);
+    let _ = writeln!(out, "\n[3/4] Rootfs Base & Layers ({} / {} {} [{}])", src.rootfs.provider, src.rootfs.branch, src.rootfs.arch, src.rootfs.layers.core);
     let _ = writeln!(out, "  nura.home_url   : {}", src.nura.home_url);
     let _ = writeln!(out, "  nura.wiki_url   : {}", src.nura.wiki_url);
     let _ = writeln!(out, "  nura.pmbootstrap: {}", src.nura.pmbootstrap_repo);
@@ -134,11 +135,12 @@ pub fn render_sources_summary(ctx: &AppContext) -> String {
     if !src.nura.notes.is_empty() {
         let _ = writeln!(out, "  nura.notes      : {}", src.nura.notes);
     }
-    let mini_name = alpine_minirootfs_filename(&src.alpine.minirootfs_url);
-    let _ = writeln!(out, "  alpine.mirror   : {} ({:?})", src.alpine.mirror, src.alpine.repos);
-    let _ = writeln!(out, "  alpine.rootfs   : {}", src.alpine.minirootfs_url);
-    let _ = writeln!(out, "  alpine.sha256   : {}", sha_badge(&src.alpine.minirootfs_sha256, false));
-    let _ = writeln!(out, "  alpine.cache    : {}", cache_badge(&cache_dir, mini_name));
+    let mini_name = minirootfs_filename(&src.rootfs.minirootfs_url);
+    let _ = writeln!(out, "  rootfs.mirror   : {} ({:?})", src.rootfs.mirror, src.rootfs.repos);
+    let _ = writeln!(out, "  rootfs.layers   : {}, {}, {}", src.rootfs.layers.core, src.rootfs.layers.tv, src.rootfs.layers.pc);
+    let _ = writeln!(out, "  rootfs.url      : {}", src.rootfs.minirootfs_url);
+    let _ = writeln!(out, "  rootfs.sha256   : {}", sha_badge(&src.rootfs.minirootfs_sha256, false));
+    let _ = writeln!(out, "  rootfs.cache    : {}", cache_badge(&cache_dir, mini_name));
 
     let _ = writeln!(out, "\n[4/4] LibreELEC & Kodi LinuxTV (images.libreelec + kodi)");
     let le = &src.images.libreelec;
@@ -187,7 +189,7 @@ fn check_http_url(url: &str) -> std::result::Result<(), String> {
             "--max-time",
             "15",
             "-A",
-            "AlpineBox-CLI",
+            "LinuxBox-CLI",
             trimmed,
         ])
         .output();
@@ -209,7 +211,7 @@ fn check_http_url(url: &str) -> std::result::Result<(), String> {
             "-o",
             null_sink,
             "-A",
-            "AlpineBox-CLI",
+            "LinuxBox-CLI",
             trimmed,
         ])
         .output()
@@ -233,7 +235,7 @@ pub fn run_sources_check(ctx: &AppContext) -> Result<()> {
         ("nura.home_url".into(), src.nura.home_url.clone()),
         ("nura.wiki_url".into(), src.nura.wiki_url.clone()),
         ("nura.pmbootstrap_repo".into(), src.nura.pmbootstrap_repo.clone()),
-        ("alpine.minirootfs_url".into(), src.alpine.minirootfs_url.clone()),
+        ("rootfs.minirootfs_url".into(), src.rootfs.minirootfs_url.clone()),
         ("images.libreelec.url".into(), src.images.libreelec.url.clone()),
         ("kodi.widevine_modules_url".into(), src.kodi.widevine_modules_url.clone()),
     ];
@@ -285,7 +287,7 @@ pub fn run_sources_check(ctx: &AppContext) -> Result<()> {
 }
 
 pub fn run_sources_fetch(ctx: &AppContext, target: FetchTarget) -> Result<()> {
-    let cache_dir = ctx.root.join(".btv").join("cache");
+    let cache_dir = ctx.root.join(".linuxbox").join("cache");
     let src = &ctx.sources;
 
     if matches!(target, FetchTarget::All | FetchTarget::Rkbin) {
@@ -297,15 +299,15 @@ pub fn run_sources_fetch(ctx: &AppContext, target: FetchTarget) -> Result<()> {
         )?;
         println!("[fetch] rkbin OK -> {}", p.display());
     }
-    if matches!(target, FetchTarget::All | FetchTarget::Alpine) {
-        let mini_name = alpine_minirootfs_filename(&src.alpine.minirootfs_url);
+    if matches!(target, FetchTarget::All | FetchTarget::Rootfs) {
+        let mini_name = minirootfs_filename(&src.rootfs.minirootfs_url);
         let p = ensure_cached_download(
             &cache_dir,
             mini_name,
-            &src.alpine.minirootfs_url,
-            &src.alpine.minirootfs_sha256,
+            &src.rootfs.minirootfs_url,
+            &src.rootfs.minirootfs_sha256,
         )?;
-        println!("[fetch] alpine minirootfs OK -> {}", p.display());
+        println!("[fetch] {} minirootfs OK -> {}", src.rootfs.provider, p.display());
     }
     if matches!(target, FetchTarget::All | FetchTarget::Armbian) {
         let p = resolve_image_source(&cache_dir, &src.images.armbian, "armbian")?;

@@ -3,20 +3,22 @@ use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-use btv_cli::builder_cmd::{pick_wsl_distro_from_list, resolve_github_release_asset};
-use btv_cli::context::AppContext;
-use btv_cli::dtb::extract_dtbs_from_image;
-use btv_cli::init_cmd::{run_init, InitOptions};
-use btv_cli::leds::apply_calibration_json_to_board_toml;
-use btv_cli::ota::{
+use flate2::read::GzDecoder;
+use linuxbox_cli::builder_cmd::{pick_wsl_distro_from_list, resolve_github_release_asset};
+use linuxbox_cli::context::AppContext;
+use linuxbox_cli::dtb::extract_dtbs_from_image;
+use linuxbox_cli::init_cmd::{run_init, InitOptions};
+use linuxbox_cli::leds::apply_calibration_json_to_board_toml;
+use linuxbox_cli::ota::{
     build_ota_tar_gz, build_ota_tar_gz_with_manifest, compute_stage_manifest, diff_manifests,
     OtaOptions, BACKUP_SNAPSHOT_ITEMS,
 };
-use btv_cli::sources_cmd::{render_sources_summary, run_sources_list};
-use btv_cli::stage::render_to_dir;
-use btv_cli::test_suite::build_test_runner_script;
-use btv_schema::{load_board, load_profiles, load_toml, validate_all, BoardSpec, LedGroup, UserConfig};
-use flate2::read::GzDecoder;
+use linuxbox_cli::sources_cmd::{render_sources_summary, run_sources_list};
+use linuxbox_cli::stage::render_to_dir;
+use linuxbox_cli::test_suite::build_test_runner_script;
+use linuxbox_schema::{
+    load_board, load_profiles, load_toml, validate_all, BoardSpec, LedGroup, UserConfig,
+};
 use tar::Archive;
 
 fn repo_root() -> PathBuf {
@@ -108,7 +110,7 @@ fn extracts_synthetic_fdt_from_image_stream() {
     img_bytes.extend_from_slice(&fdt);
     img_bytes.extend_from_slice(&[0x55u8; 1024]);
 
-    let tmp = std::env::temp_dir().join("btv_cli_fdt_test");
+    let tmp = std::env::temp_dir().join("linuxbox_cli_fdt_test");
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp).unwrap();
     let img_path = tmp.join("dummy.img");
@@ -132,7 +134,7 @@ fn extracts_synthetic_fdt_from_image_stream() {
 #[test]
 fn builds_ota_tar_with_expected_critical_files() {
     let root = repo_root();
-    let ctx = AppContext::load(Some(&root), Some(&root.join("btv.example.toml"))).unwrap();
+    let ctx = AppContext::load(Some(&root), Some(&root.join("linuxbox.example.toml"))).unwrap();
     let payload = build_ota_tar_gz(&ctx).unwrap();
 
     let dec = GzDecoder::new(Cursor::new(payload));
@@ -161,32 +163,36 @@ fn builds_ota_tar_with_expected_critical_files() {
 
     for required in [
         "apply_ota.sh",
-        "rootfs/etc/btv/runtime.env",
-        "rootfs/etc/btv/leds.conf",
-        "rootfs/etc/btv/btv-leds-overlay.dts",
-        "rootfs/etc/btv/profiles.json",
+        "rootfs/etc/linuxbox/runtime.env",
+        "rootfs/etc/linuxbox/leds.conf",
+        "rootfs/etc/linuxbox/linuxbox-leds-overlay.dts",
+        "rootfs/etc/linuxbox/ir-actions.json",
+        "rootfs/etc/linuxbox/default-mode",
+        "rootfs/etc/linuxbox/edition.json",
+        "rootfs/etc/linuxbox/remote.json",
+        "rootfs/etc/linuxbox/profiles.json",
         "rootfs/etc/chrony/chrony.conf",
-        "rootfs/etc/nftables.d/60_btv_appliance.nft",
-        "rootfs/etc/NetworkManager/system-connections/btv-eth0.nmconnection",
-        "rootfs/etc/polkit-1/rules.d/50-btv-desktop.rules",
+        "rootfs/etc/nftables.d/60_linuxbox_appliance.nft",
+        "rootfs/etc/NetworkManager/system-connections/linuxbox-eth0.nmconnection",
+        "rootfs/etc/polkit-1/rules.d/50-linuxbox-desktop.rules",
         "rootfs/etc/firefox/policies/policies.json",
         "rootfs/etc/sysctl.conf",
-        "rootfs/etc/init.d/btv-performance",
-        "rootfs/etc/init.d/btv-ir-remote",
-        "rootfs/etc/init.d/btv-leds-early",
-        "rootfs/etc/init.d/btv-boot-ready",
-        "rootfs/usr/local/bin/btv-autologin",
-        "rootfs/usr/local/bin/btv-start-desktop",
-        "rootfs/usr/local/bin/btv-open-url",
-        "rootfs/usr/local/bin/btv-led-ctl",
-        "rootfs/usr/local/bin/btv-theme-switcher",
-        "rootfs/usr/local/bin/btv-settings-gui",
-        "rootfs/usr/local/bin/btv-app-menu",
+        "rootfs/etc/init.d/box-performance",
+        "rootfs/etc/init.d/ir-remote",
+        "rootfs/etc/init.d/leds-early",
+        "rootfs/etc/init.d/boot-ready",
+        "rootfs/usr/local/bin/autologin",
+        "rootfs/usr/local/bin/start-desktop",
+        "rootfs/usr/local/bin/open-url",
+        "rootfs/usr/local/bin/led-ctl",
+        "rootfs/usr/local/bin/theme-switcher",
+        "rootfs/usr/local/bin/settings-gui",
+        "rootfs/usr/local/bin/app-menu",
         "rootfs/home/box/.xinitrc",
         "rootfs/home/box/.config/volumeicon/volumeicon",
-        "rootfs/home/box/Desktop/11-nura-settings.desktop",
-        "rootfs/home/box/Desktop/08-nura-leds.desktop",
-        "rootfs/usr/share/pixmaps/nura_settings.svg",
+        "rootfs/home/box/Desktop/11-linuxbox-settings.desktop",
+        "rootfs/home/box/Desktop/08-linuxbox-leds.desktop",
+        "rootfs/usr/share/pixmaps/linuxbox_settings.svg",
     ] {
         assert!(names.contains(required), "Missing '{required}' in OTA tarball");
     }
@@ -195,39 +201,38 @@ fn builds_ota_tar_with_expected_critical_files() {
         "Missing rootfs/usr/share/backgrounds directory in OTA tarball"
     );
 
-    let theme_sw = fs::read_to_string(root.join("assets/usr-local-bin/btv-theme-switcher")).unwrap();
+    let theme_sw = fs::read_to_string(root.join("assets/usr-local-bin/theme-switcher")).unwrap();
     assert!(theme_sw.contains("eesh theme use"));
     assert!(!theme_sw.contains("eesh -e "));
 
     let vol_conf = fs::read_to_string(root.join("assets/desktop/volumeicon.conf")).unwrap();
     assert!(vol_conf.contains("theme=White Gnome"));
 
-    let settings_desktop = fs::read_to_string(root.join("assets/desktop/desktop-entries/11-nura-settings.desktop")).unwrap();
-    assert!(settings_desktop.contains("Exec=/usr/local/bin/btv-settings-gui"));
+    let settings_desktop = fs::read_to_string(root.join("assets/desktop/desktop-entries/11-linuxbox-settings.desktop")).unwrap();
+    assert!(settings_desktop.contains("Exec=/usr/local/bin/settings-gui"));
     assert!(!settings_desktop.contains("http://localhost:8080/settings"));
 
-    let leds_desktop = fs::read_to_string(root.join("assets/desktop/desktop-entries/08-nura-leds.desktop")).unwrap();
-    assert!(leds_desktop.contains("Exec=/usr/local/bin/btv-settings-gui --tab leds"));
+    let leds_desktop = fs::read_to_string(root.join("assets/desktop/desktop-entries/08-linuxbox-leds.desktop")).unwrap();
+    assert!(leds_desktop.contains("Exec=/usr/local/bin/settings-gui --tab leds"));
     assert!(!leds_desktop.contains("http://localhost:8080/leds"));
 
     let tint2rc = fs::read_to_string(root.join("assets/desktop/tint2rc")).unwrap();
     assert!(tint2rc.contains("panel_items = PPPPTSC"));
-    assert!(tint2rc.contains("/usr/local/bin/btv-app-menu"));
-    assert!(tint2rc.contains("/usr/local/bin/btv-settings-gui"));
+    assert!(tint2rc.contains("/usr/local/bin/app-menu"));
+    assert!(tint2rc.contains("/usr/local/bin/settings-gui"));
     assert!(!tint2rc.contains("http://localhost:8080/settings"));
 }
 
 #[test]
 fn verifies_sha256_when_configured() {
-    use btv_cli::builder_cmd::verify_sha256_if_configured;
-    let tmp = std::env::temp_dir().join("btv_sha256_test.bin");
-    fs::write(&tmp, b"alpinebtv").unwrap();
+    use linuxbox_cli::builder_cmd::verify_sha256_if_configured;
+    let tmp = std::env::temp_dir().join("linuxbox_sha256_test.bin");
+    fs::write(&tmp, b"linuxbox").unwrap();
 
     // Empty checksum skips check
     verify_sha256_if_configured(&tmp, "").unwrap();
-    // Known SHA-256 of "alpinebtv"
-    let expected = "8e6c7ff1fa2cb3b02521487a6a1994e32f042d414cf01cc7fd5f12ca4f482b6f";
-    // Compute dynamically via mismatch check first or verify actual hash:
+    // Compute dynamically via mismatch check first then verify actual hash:
+    let expected = "0000000000000000000000000000000000000000000000000000000000000000";
     let err = verify_sha256_if_configured(&tmp, expected);
     if let Err(e) = err {
         let msg = e.to_string();
@@ -242,7 +247,7 @@ fn verifies_sha256_when_configured() {
 fn builds_ssh_test_runner_script_with_embedded_spec() {
     let spec = r#"{"user":"box","hostname":"box","web_hub_port":8080,"audio_output":"HDMI","cma_mb":128,"suite":"all","protected_gpios":["gpiochip2:11"],"expected_led_states":["green","lime"],"expected_default_services":["sshd","chronyd"]}"#;
     let script = build_test_runner_script(spec);
-    assert!(script.contains("BTV_TEST_REPORT_JSON:"));
+    assert!(script.contains("LINUXBOX_TEST_REPORT_JSON:"));
     assert!(script.contains(&hex::encode(spec.as_bytes())));
     assert!(script.contains("check_electrical_readback"));
     assert!(script.contains("check_browser_launch"));
@@ -254,14 +259,16 @@ fn builds_ssh_test_runner_script_with_embedded_spec() {
     assert!(script.contains("check_kodi_jsonrpc_alive"));
     assert!(script.contains("check_widevine_cdm_valid"));
     assert!(script.contains("check_cma_reserved"));
+    assert!(script.contains("check_no_bloat_daemons"));
+    assert!(script.contains("check_ir_actions_loaded"));
 }
 
 #[test]
 fn computes_manifest_diff_and_skip_packages_ota() {
     let root = repo_root();
-    let ctx = AppContext::load(Some(&root), Some(&root.join("btv.example.toml"))).unwrap();
+    let ctx = AppContext::load(Some(&root), Some(&root.join("linuxbox.example.toml"))).unwrap();
 
-    let stage_a = std::env::temp_dir().join("btv_manifest_test_a");
+    let stage_a = std::env::temp_dir().join("linuxbox_manifest_test_a");
     let _ = fs::remove_dir_all(&stage_a);
     render_to_dir(&ctx, &stage_a).unwrap();
     let mf_a = compute_stage_manifest(&ctx, &stage_a.join("rootfs")).unwrap();
@@ -290,7 +297,7 @@ fn computes_manifest_diff_and_skip_packages_ota() {
     let diff_x = diff_manifests(Some(&mf_a), &mf_x);
     assert!(diff_x.x11_changed);
 
-    // OTA bundle with skip_packages embeds SKIP_PKGS="1" and /etc/btv/manifest.json
+    // OTA bundle with skip_packages embeds SKIP_PKGS="1" and /etc/linuxbox/manifest.json
     let opts = OtaOptions {
         skip_packages: true,
         backup: true,
@@ -304,17 +311,17 @@ fn computes_manifest_diff_and_skip_packages_ota() {
     for entry in arch.entries().unwrap() {
         let mut entry = entry.unwrap();
         let path = entry.path().unwrap().to_string_lossy().into_owned();
-        if path == "rootfs/etc/btv/manifest.json" {
+        if path == "rootfs/etc/linuxbox/manifest.json" {
             found_manifest = true;
         } else if path == "apply_ota.sh" {
             use std::io::Read;
             entry.read_to_string(&mut apply_sh).unwrap();
         }
     }
-    assert!(found_manifest, "Missing rootfs/etc/btv/manifest.json");
+    assert!(found_manifest, "Missing rootfs/etc/linuxbox/manifest.json");
     assert!(apply_sh.contains("SKIP_PKGS=\"1\""));
     assert!(apply_sh.contains("DO_BACKUP=\"1\""));
-    assert!(apply_sh.contains("/etc/nftables.d/60_btv_appliance.nft"));
+    assert!(apply_sh.contains("/etc/nftables.d/60_linuxbox_appliance.nft"));
 
     let _ = fs::remove_dir_all(&stage_a);
 }
@@ -322,11 +329,11 @@ fn computes_manifest_diff_and_skip_packages_ota() {
 #[test]
 fn imports_calibration_json_into_board_toml_safely() {
     let root = repo_root();
-    let cfg: UserConfig = load_toml(&root.join("btv.example.toml")).unwrap();
+    let cfg: UserConfig = load_toml(&root.join("linuxbox.example.toml")).unwrap();
     let profiles = load_profiles(&root.join("profiles"), &cfg.profiles).unwrap();
     let orig_board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
 
-    let tmp_dir = std::env::temp_dir().join("btv_calib_import_test");
+    let tmp_dir = std::env::temp_dir().join("linuxbox_calib_import_test");
     let _ = fs::remove_dir_all(&tmp_dir);
     fs::create_dir_all(&tmp_dir).unwrap();
 
@@ -421,11 +428,11 @@ fn imports_calibration_json_into_board_toml_safely() {
 #[test]
 fn merges_net_window_calibration_preserving_power_states() {
     let root = repo_root();
-    let cfg: UserConfig = load_toml(&root.join("btv.example.toml")).unwrap();
+    let cfg: UserConfig = load_toml(&root.join("linuxbox.example.toml")).unwrap();
     let profiles = load_profiles(&root.join("profiles"), &cfg.profiles).unwrap();
     let orig_board = load_board(&root.join("boards"), "btv-e9-xt-mx5").unwrap();
 
-    let tmp_dir = std::env::temp_dir().join("btv_net_merge_test");
+    let tmp_dir = std::env::temp_dir().join("linuxbox_net_merge_test");
     let _ = fs::remove_dir_all(&tmp_dir);
     fs::create_dir_all(&tmp_dir).unwrap();
 
@@ -533,17 +540,17 @@ fn merges_net_window_calibration_preserving_power_states() {
 #[test]
 fn ota_tarball_contains_linuxtv_artifacts_and_boot_menu() {
     let root = repo_root();
-    let ctx = AppContext::load(Some(&root), Some(&root.join("btv.example.toml"))).unwrap();
+    let ctx = AppContext::load(Some(&root), Some(&root.join("linuxbox.example.toml"))).unwrap();
     let opts = OtaOptions {
         skip_packages: false,
         backup: true,
         force_x_restart: false,
     };
     let (payload, mf) = build_ota_tar_gz_with_manifest(&ctx, &opts).unwrap();
-    assert!(mf.files.contains_key("/usr/local/bin/btv-mode-switch"));
-    assert!(mf.files.contains_key("/usr/local/bin/btv-start-linuxtv"));
-    assert!(mf.files.contains_key("/usr/local/bin/btv-linuxtv-init"));
-    assert!(mf.files.contains_key("/usr/local/bin/btv-linuxtv-setup"));
+    assert!(mf.files.contains_key("/usr/local/bin/mode-switch"));
+    assert!(mf.files.contains_key("/usr/local/bin/start-linuxtv"));
+    assert!(mf.files.contains_key("/usr/local/bin/linuxtv-init"));
+    assert!(mf.files.contains_key("/usr/local/bin/linuxtv-setup"));
 
     let dec = GzDecoder::new(Cursor::new(payload));
     let mut arch = Archive::new(dec);
@@ -553,7 +560,7 @@ fn ota_tarball_contains_linuxtv_artifacts_and_boot_menu() {
     for entry in arch.entries().unwrap() {
         let mut entry = entry.unwrap();
         let path = entry.path().unwrap().to_string_lossy().into_owned();
-        if path == "rootfs/etc/btv/profiles.json" {
+        if path == "rootfs/etc/linuxbox/profiles.json" {
             use std::io::Read;
             entry.read_to_string(&mut profiles_json).unwrap();
         } else if path == "apply_ota.sh" {
@@ -563,26 +570,27 @@ fn ota_tarball_contains_linuxtv_artifacts_and_boot_menu() {
         paths.push(path);
     }
 
-    assert!(paths.iter().any(|p| p == "rootfs/usr/local/bin/btv-mode-switch"));
-    assert!(paths.iter().any(|p| p == "rootfs/usr/local/bin/btv-start-linuxtv"));
-    assert!(paths.iter().any(|p| p == "rootfs/usr/local/bin/btv-linuxtv-init"));
-    assert!(paths.iter().any(|p| p == "rootfs/usr/local/bin/btv-linuxtv-setup"));
-    assert!(paths.iter().any(|p| p.ends_with("/12-nura-linuxtv.desktop")));
-    assert!(paths.iter().any(|p| p.ends_with("/nura_linuxtv.svg")));
+    assert!(paths.iter().any(|p| p == "rootfs/usr/local/bin/mode-switch"));
+    assert!(paths.iter().any(|p| p == "rootfs/usr/local/bin/start-linuxtv"));
+    assert!(paths.iter().any(|p| p == "rootfs/usr/local/bin/linuxtv-init"));
+    assert!(paths.iter().any(|p| p == "rootfs/usr/local/bin/linuxtv-setup"));
+    assert!(paths.iter().any(|p| p.ends_with("/12-linuxbox-linuxtv.desktop")));
+    assert!(paths.iter().any(|p| p.ends_with("/linuxbox_linuxtv.svg")));
     assert!(profiles_json.contains("\"linuxtv\""));
     assert!(profiles_json.contains("\"kodi-gbm\""));
     assert!(apply_ota_sh.contains("HAS_LINUXTV=\"1\""));
-    assert!(apply_ota_sh.contains("BTV_CMA_MB=\"128\""));
+    assert!(apply_ota_sh.contains("LINUXBOX_CMA_MB=\"128\""));
+    assert!(apply_ota_sh.contains("kill -HUP 1"));
     assert!(apply_ota_sh.contains("--sync-extlinux"));
-    assert!(apply_ota_sh.contains("btv-linuxtv-setup --ensure-only"));
-    assert!(apply_ota_sh.contains("printf 'desktop\\n' > /run/btv-session-mode"));
+    assert!(apply_ota_sh.contains("linuxtv-setup --ensure-only"));
+    assert!(apply_ota_sh.contains("printf 'pcbox\\n' > /run/linuxbox-session-mode"));
     assert!(apply_ota_sh.contains("for grp in wheel video audio input plugdev netdev"));
     assert!(apply_ota_sh.contains("pkill -TERM -x kodi-gbm"));
     for item in [
         "extlinux/extlinux.conf",
         "boot/extlinux/extlinux.conf",
-        "usr/local/bin/btv-mode-switch",
-        "usr/local/bin/btv-linuxtv-setup",
+        "usr/local/bin/mode-switch",
+        "usr/local/bin/linuxtv-setup",
     ] {
         assert!(
             BACKUP_SNAPSHOT_ITEMS.contains(item),
@@ -592,15 +600,17 @@ fn ota_tarball_contains_linuxtv_artifacts_and_boot_menu() {
 }
 
 #[test]
-fn btv_init_generates_valid_config_and_respects_force() {
+fn linuxbox_init_generates_valid_config_and_respects_force() {
     let root = repo_root();
-    let tmp_dir = std::env::temp_dir().join("btv_init_cli_test");
+    let tmp_dir = std::env::temp_dir().join("linuxbox_init_cli_test");
     let _ = fs::remove_dir_all(&tmp_dir);
     fs::create_dir_all(&tmp_dir).unwrap();
-    let out_file = tmp_dir.join("btv.generated.toml");
+    let out_file = tmp_dir.join("linuxbox.generated.toml");
 
     let opts = InitOptions {
+        edition: "fusion".into(),
         board: "btv-e9-xt-mx5".into(),
+        remote: None,
         profiles: vec!["base-desktop".into(), "hub-sala".into(), "linuxtv".into()],
         user: "box".into(),
         hostname: "box".into(),
@@ -614,6 +624,7 @@ fn btv_init_generates_valid_config_and_respects_force() {
     let created = run_init(&root, &opts).unwrap();
     assert_eq!(created, out_file);
     let parsed: UserConfig = load_toml(&out_file).unwrap();
+    assert_eq!(parsed.edition, "fusion");
     assert_eq!(parsed.board, "btv-e9-xt-mx5");
     assert_eq!(parsed.device.ssh_pubkey_path, "~/.ssh/id_test.pub");
     assert_eq!(parsed.device.ssh_password, "");
@@ -685,18 +696,18 @@ fn resolves_armbian_rolling_asset_ignoring_sha_and_empty_releases() {
 #[test]
 fn renders_sources_json_in_stage_and_lists_all_pillars() {
     let root = repo_root();
-    let ctx = AppContext::load(Some(&root), Some(&root.join("btv.example.toml"))).unwrap();
-    let tmp_dir = std::env::temp_dir().join("btv_sources_stage_test");
+    let ctx = AppContext::load(Some(&root), Some(&root.join("linuxbox.example.toml"))).unwrap();
+    let tmp_dir = std::env::temp_dir().join("linuxbox_sources_stage_test");
     let _ = fs::remove_dir_all(&tmp_dir);
 
     render_to_dir(&ctx, &tmp_dir).unwrap();
-    let sources_json = fs::read_to_string(tmp_dir.join("rootfs/etc/btv/sources.json")).unwrap();
-    for needle in ["armbian", "nura", "libreelec", "kodi", "slyguy", "kodi_omega"] {
+    let sources_json = fs::read_to_string(tmp_dir.join("rootfs/etc/linuxbox/sources.json")).unwrap();
+    for needle in ["armbian", "rootfs", "libreelec", "kodi", "slyguy", "kodi_omega"] {
         assert!(sources_json.contains(needle), "sources.json missing '{needle}'");
     }
 
     let summary = render_sources_summary(&ctx);
-    for section in ["Rockchip", "Armbian", "Nura", "LibreELEC", "kodi_omega"] {
+    for section in ["Rockchip", "Armbian", "Rootfs", "LibreELEC", "kodi_omega"] {
         assert!(summary.contains(section), "sources summary missing '{section}'");
     }
     run_sources_list(&ctx).unwrap();

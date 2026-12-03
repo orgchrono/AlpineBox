@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use anyhow::{bail, Context, Result};
-use btv_schema::{
+use linuxbox_schema::{
     load_toml, validate_all, BoardSpec, DeviceConfig, LedGroup, LedPinDrive, LedStatePreset,
     ProfileSpec, UserConfig,
 };
@@ -101,7 +101,7 @@ pub enum LedsAction {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Importa arquivo JSON de calibracao (/tmp/btv-led-calibration.json) para boards/<placa>.toml
+    /// Importa arquivo JSON de calibracao (/tmp/linuxbox-led-calibration.json) para boards/<placa>.toml
     Import {
         file: PathBuf,
         #[arg(long)]
@@ -129,24 +129,24 @@ fn pick_host(ctx: &mut AppContext, host_opt: Option<&str>, quiet: bool) -> Resul
 }
 
 fn sync_led_script_and_conf(ctx: &AppContext, host: &str) -> Result<()> {
-    let script = fs::read(ctx.root.join("assets/usr-local-bin/btv-led-ctl"))?;
+    let script = fs::read(ctx.root.join("assets/usr-local-bin/led-ctl"))?;
     let leds_conf = ctx.plan.render_leds_conf();
     let pw = ctx.config.device.ssh_password.replace('\'', "'\\''");
 
     let push_script = if ctx.config.device.user == "root" {
-        "mkdir -p /usr/local/bin /etc/btv && cat > /usr/local/bin/btv-led-ctl && chown root:root /usr/local/bin/btv-led-ctl && chmod 755 /usr/local/bin/btv-led-ctl".to_string()
+        "mkdir -p /usr/local/bin /etc/linuxbox && cat > /usr/local/bin/led-ctl && chown root:root /usr/local/bin/led-ctl && chmod 755 /usr/local/bin/led-ctl".to_string()
     } else {
-        format!("cat > /tmp/btv-led-ctl.new && printf '%s\\n' '{pw}' | sudo -S sh -c 'mkdir -p /usr/local/bin /etc/btv && mv -f /tmp/btv-led-ctl.new /usr/local/bin/btv-led-ctl && chown root:root /usr/local/bin/btv-led-ctl && chmod 755 /usr/local/bin/btv-led-ctl'")
+        format!("cat > /tmp/led-ctl.new && printf '%s\\n' '{pw}' | sudo -S sh -c 'mkdir -p /usr/local/bin /etc/linuxbox && mv -f /tmp/led-ctl.new /usr/local/bin/led-ctl && chown root:root /usr/local/bin/led-ctl && chmod 755 /usr/local/bin/led-ctl'")
     };
     let out1 = stream_bytes_ssh(host, &ctx.config.device, &script, &push_script)?;
     if !out1.status.success() {
-        bail!("Failed to upload btv-led-ctl: {}", String::from_utf8_lossy(&out1.stderr));
+        bail!("Failed to upload led-ctl: {}", String::from_utf8_lossy(&out1.stderr));
     }
 
     let push_conf = if ctx.config.device.user == "root" {
-        "cat > /etc/btv/leds.conf && chown root:root /etc/btv/leds.conf && chmod 644 /etc/btv/leds.conf".to_string()
+        "cat > /etc/linuxbox/leds.conf && chown root:root /etc/linuxbox/leds.conf && chmod 644 /etc/linuxbox/leds.conf".to_string()
     } else {
-        format!("cat > /tmp/btv-leds.conf.new && printf '%s\\n' '{pw}' | sudo -S sh -c 'mv -f /tmp/btv-leds.conf.new /etc/btv/leds.conf && chown root:root /etc/btv/leds.conf && chmod 644 /etc/btv/leds.conf'")
+        format!("cat > /tmp/leds.conf.new && printf '%s\\n' '{pw}' | sudo -S sh -c 'mv -f /tmp/leds.conf.new /etc/linuxbox/leds.conf && chown root:root /etc/linuxbox/leds.conf && chmod 644 /etc/linuxbox/leds.conf'")
     };
     let out2 = stream_bytes_ssh(host, &ctx.config.device, leds_conf.as_bytes(), &push_conf)?;
     if !out2.status.success() {
@@ -450,7 +450,7 @@ fn save_and_maybe_apply_calibration(
         None => {
             let ts = Local::now().format("%Y%m%d_%H%M%S");
             ctx.root
-                .join(".btv")
+                .join(".linuxbox")
                 .join(format!("led-calibration-{}-{ts}.json", ctx.board.id))
         }
     };
@@ -516,7 +516,7 @@ pub fn handle_leds_capture(
     let mut captured = String::new();
     match action {
         LedsAction::GenDts { out } => {
-            let out_dts = out.unwrap_or_else(|| ctx.root.join(".btv").join("btv-leds-overlay.dts"));
+            let out_dts = out.unwrap_or_else(|| ctx.root.join(".linuxbox").join("linuxbox-leds-overlay.dts"));
             if let Some(parent) = out_dts.parent() {
                 fs::create_dir_all(parent)?;
             }
@@ -543,7 +543,7 @@ pub fn handle_leds_capture(
             let out = run_ssh_command(
                 &ip,
                 &ctx.config.device,
-                "/usr/bin/python3 /usr/local/bin/btv-led-ctl --status",
+                "/usr/bin/python3 /usr/local/bin/led-ctl --status",
             )?;
             let stdout = String::from_utf8_lossy(&out.stdout);
             captured.push_str(&stdout);
@@ -564,7 +564,7 @@ pub fn handle_leds_capture(
             let ip = pick_host(ctx, host.as_deref(), quiet)?;
             sync_led_script_and_conf(ctx, &ip)?;
             let flag = if json { "--inspect-json" } else { "--inspect" };
-            let inner = format!("/usr/bin/python3 /usr/local/bin/btv-led-ctl {flag}");
+            let inner = format!("/usr/bin/python3 /usr/local/bin/led-ctl {flag}");
             let out = run_privileged_ssh(&ip, &ctx.config.device, &inner)?;
             let stdout = String::from_utf8_lossy(&out.stdout);
             captured.push_str(&stdout);
@@ -584,7 +584,7 @@ pub fn handle_leds_capture(
                 "--electrical-probe"
             };
             let extra = if all_free { " --all-free" } else { "" };
-            let inner = format!("/usr/bin/python3 /usr/local/bin/btv-led-ctl {flag}{extra}");
+            let inner = format!("/usr/bin/python3 /usr/local/bin/led-ctl {flag}{extra}");
             let out = run_privileged_ssh(&ip, &ctx.config.device, &inner)?;
             let stdout = String::from_utf8_lossy(&out.stdout);
             captured.push_str(&stdout);
@@ -609,7 +609,7 @@ pub fn handle_leds_capture(
             let ip = pick_host(ctx, host.as_deref(), quiet)?;
             sync_led_script_and_conf(ctx, &ip)?;
             let inner = format!(
-                "/usr/bin/python3 /usr/local/bin/btv-led-ctl --mode {power_mode} {} {net_mode}",
+                "/usr/bin/python3 /usr/local/bin/led-ctl --mode {power_mode} {} {net_mode}",
                 intensity.clamp(5, 100)
             );
             let out = run_privileged_ssh(&ip, &ctx.config.device, &inner)?;
@@ -628,7 +628,7 @@ pub fn handle_leds_capture(
             validate_ident("state", &name)?;
             let ip = pick_host(ctx, host.as_deref(), quiet)?;
             sync_led_script_and_conf(ctx, &ip)?;
-            let inner = format!("/usr/bin/python3 /usr/local/bin/btv-led-ctl --state {name}");
+            let inner = format!("/usr/bin/python3 /usr/local/bin/led-ctl --state {name}");
             let out = run_privileged_ssh(&ip, &ctx.config.device, &inner)?;
             let stdout = String::from_utf8_lossy(&out.stdout);
             captured.push_str(&stdout);
@@ -651,7 +651,7 @@ pub fn handle_leds_capture(
             };
             let ip = pick_host(ctx, host.as_deref(), quiet)?;
             sync_led_script_and_conf(ctx, &ip)?;
-            let inner = format!("/usr/bin/python3 /usr/local/bin/btv-led-ctl --{flag}");
+            let inner = format!("/usr/bin/python3 /usr/local/bin/led-ctl --{flag}");
             let out = run_privileged_ssh(&ip, &ctx.config.device, &inner)?;
             if !out.status.success() {
                 bail!(
@@ -672,7 +672,7 @@ pub fn handle_leds_capture(
                 let out = run_ssh_command(
                     &ip,
                     &ctx.config.device,
-                    "/usr/bin/python3 /usr/local/bin/btv-led-ctl --list-presets",
+                    "/usr/bin/python3 /usr/local/bin/led-ctl --list-presets",
                 )?;
                 let stdout = String::from_utf8_lossy(&out.stdout);
                 captured.push_str(&stdout);
@@ -685,7 +685,7 @@ pub fn handle_leds_capture(
             } else if let Some(preset_name) = name {
                 let normalized = preset_name.trim().to_ascii_lowercase();
                 validate_ident("preset", &normalized)?;
-                let inner = format!("/usr/bin/python3 /usr/local/bin/btv-led-ctl --preset {normalized}");
+                let inner = format!("/usr/bin/python3 /usr/local/bin/led-ctl --preset {normalized}");
                 let out = run_privileged_ssh(&ip, &ctx.config.device, &inner)?;
                 let stdout = String::from_utf8_lossy(&out.stdout);
                 captured.push_str(&stdout);
@@ -709,7 +709,7 @@ pub fn handle_leds_capture(
             sync_led_script_and_conf(ctx, &ip)?;
             let clamped = delay.clamp(0.2, 10.0);
             let inner = format!(
-                "/usr/bin/python3 /usr/local/bin/btv-led-ctl --test-cycle {clamped:.1} {g_norm}"
+                "/usr/bin/python3 /usr/local/bin/led-ctl --test-cycle {clamped:.1} {g_norm}"
             );
             let out = run_privileged_ssh(&ip, &ctx.config.device, &inner)?;
             let stdout = String::from_utf8_lossy(&out.stdout);
@@ -782,16 +782,16 @@ pub fn handle_leds_capture(
                     extra.push_str(" --binary");
                 }
                 let cmd = if ctx.config.device.user == "root" {
-                    format!("/usr/bin/python3 -u /usr/local/bin/btv-led-ctl --calibrate{extra}")
+                    format!("/usr/bin/python3 -u /usr/local/bin/led-ctl --calibrate{extra}")
                 } else {
-                    format!("sudo /usr/bin/python3 -u /usr/local/bin/btv-led-ctl --calibrate{extra}")
+                    format!("sudo /usr/bin/python3 -u /usr/local/bin/led-ctl --calibrate{extra}")
                 };
                 run_interactive_ssh(&ip, &ctx.config.device, Some(&cmd))?;
 
                 let fetch = run_ssh_command(
                     &ip,
                     &ctx.config.device,
-                    "cat /tmp/btv-led-calibration.json 2>/dev/null || true",
+                    "cat /tmp/linuxbox-led-calibration.json 2>/dev/null || true",
                 )?;
                 let raw_json = String::from_utf8_lossy(&fetch.stdout);
                 save_and_maybe_apply_calibration(
@@ -826,9 +826,9 @@ pub fn handle_leds_capture(
             let ip = pick_host(ctx, host.as_deref(), quiet)?;
             sync_led_script_and_conf(ctx, &ip)?;
             let cmd = if ctx.config.device.user == "root" {
-                "/usr/bin/python3 -u /usr/local/bin/btv-led-ctl --probe"
+                "/usr/bin/python3 -u /usr/local/bin/led-ctl --probe"
             } else {
-                "sudo /usr/bin/python3 -u /usr/local/bin/btv-led-ctl --probe"
+                "sudo /usr/bin/python3 -u /usr/local/bin/led-ctl --probe"
             };
             run_interactive_ssh(&ip, &ctx.config.device, Some(cmd))?;
         }

@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use btv_schema::{DeviceConfig, LedGroup, LedPinDrive, LedRole, LedStatePreset, PinDriveState};
+use linuxbox_schema::{DeviceConfig, LedGroup, LedPinDrive, LedRole, LedStatePreset, PinDriveState};
 use image::RgbImage;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -327,7 +327,7 @@ fn fetch_http_bytes(url: &str, timeout: Duration, hops_left: u8) -> Result<Vec<u
         format!("{}:{}", parsed.host, parsed.port)
     };
     let mut req = format!(
-        "GET {} HTTP/1.1\r\nHost: {host_hdr}\r\nUser-Agent: btv-led-vision/0.9\r\nAccept: image/jpeg,image/png,multipart/x-mixed-replace,*/*\r\nConnection: close\r\n",
+        "GET {} HTTP/1.1\r\nHost: {host_hdr}\r\nUser-Agent: linuxbox-led-vision/1.0\r\nAccept: image/jpeg,image/png,multipart/x-mixed-replace,*/*\r\nConnection: close\r\n",
         parsed.path
     );
     if let Some(ref creds) = parsed.auth {
@@ -883,11 +883,11 @@ struct GpioRpcClient {
 impl GpioRpcClient {
     fn connect(host: &str, cfg: &DeviceConfig) -> Result<Self> {
         let remote_cmd = if cfg.user == "root" {
-            "/usr/bin/python3 -u /usr/local/bin/btv-led-ctl --gpio-rpc".to_string()
+            "/usr/bin/python3 -u /usr/local/bin/led-ctl --gpio-rpc".to_string()
         } else {
             let pw = cfg.ssh_password.replace('\'', "'\\''");
             format!(
-                "sudo -n true 2>/dev/null || printf '%s\\n' '{pw}' | sudo -S -v 2>/dev/null; exec sudo -n /usr/bin/python3 -u /usr/local/bin/btv-led-ctl --gpio-rpc"
+                "sudo -n true 2>/dev/null || printf '%s\\n' '{pw}' | sudo -S -v 2>/dev/null; exec sudo -n /usr/bin/python3 -u /usr/local/bin/led-ctl --gpio-rpc"
             )
         };
         let mut child = spawn_ssh_stdio(host, cfg, &remote_cmd)?;
@@ -908,13 +908,13 @@ impl GpioRpcClient {
                 })
                 .unwrap_or_default();
             format!(
-                "Invalid RPC handshake from btv-led-ctl --gpio-rpc: '{}' (stderr: {})",
+                "Invalid RPC handshake from led-ctl --gpio-rpc: '{}' (stderr: {})",
                 banner.trim(),
                 err_msg.trim()
             )
         })?;
         if !parsed.ready {
-            bail!("btv-led-ctl --gpio-rpc reported ready=false");
+            bail!("led-ctl --gpio-rpc reported ready=false");
         }
         let _ = parsed.version;
         Ok(Self {
@@ -934,7 +934,7 @@ impl GpioRpcClient {
         let mut resp_line = String::new();
         let n = self.reader.read_line(&mut resp_line)?;
         if n == 0 {
-            bail!("Unexpected EOF from btv-led-ctl --gpio-rpc");
+            bail!("Unexpected EOF from led-ctl --gpio-rpc");
         }
         let val: Value = serde_json::from_str(resp_line.trim())
             .with_context(|| format!("Invalid JSON response from GPIO RPC: '{}'", resp_line.trim()))?;
@@ -1161,7 +1161,7 @@ pub fn run_camera_calibration(
     }
 
     log_line!(
-        "=== BTV LED VISION AUTO-CALIBRATE v0.9.0 (window={}, camera={}) ===",
+        "=== LINUXBOX LED VISION AUTO-CALIBRATE v1.0.0 (window={}, camera={}) ===",
         win_norm,
         opts.camera_url
     );

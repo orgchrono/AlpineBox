@@ -12,12 +12,12 @@ from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-WEB_HUB_PATH = REPO_ROOT / "assets" / "usr-local-bin" / "btv-web-hub"
+WEB_HUB_PATH = REPO_ROOT / "assets" / "usr-local-bin" / "web-hub"
 
-loader = importlib.machinery.SourceFileLoader("btv_web_hub", str(WEB_HUB_PATH))
-spec = importlib.util.spec_from_loader("btv_web_hub", loader)
-btv_web_hub = importlib.util.module_from_spec(spec)
-loader.exec_module(btv_web_hub)
+loader = importlib.machinery.SourceFileLoader("linuxbox_web_hub", str(WEB_HUB_PATH))
+spec = importlib.util.spec_from_loader("linuxbox_web_hub", loader)
+web_hub = importlib.util.module_from_spec(spec)
+loader.exec_module(web_hub)
 
 
 def _assert_js_syntax_sane(tc: unittest.TestCase, script: str) -> None:
@@ -94,10 +94,10 @@ def _assert_js_syntax_sane(tc: unittest.TestCase, script: str) -> None:
     tc.assertEqual(stack, [], f"Unclosed JS delimiters: {stack}")
 
 
-class TestBtvWebHub(unittest.TestCase):
+class TestWebHub(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = btv_web_hub.ReusableServer(("127.0.0.1", 0), btv_web_hub.HubHandler)
+        cls.server = web_hub.ReusableServer(("127.0.0.1", 0), web_hub.HubHandler)
         cls.port = cls.server.server_address[1]
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -120,11 +120,11 @@ class TestBtvWebHub(unittest.TestCase):
                 if path == "/":
                     self.assertIn(b"Configurar LEDs", body)
                 elif path == "/leds":
-                    self.assertIn(b"Painel de LEDs Nura", body)
+                    self.assertIn(b"Painel de LEDs", body)
                     self.assertIn(b"intensity", body)
                     self.assertIn(b"breathe", body)
                     self.assertIn(b"candle", body)
-                    self.assertIn(btv_web_hub.CSRF_TOKEN.encode("utf-8"), body)
+                    self.assertIn(web_hub.CSRF_TOKEN.encode("utf-8"), body)
 
     def test_api_leds_get_returns_valid_json(self):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
@@ -158,11 +158,11 @@ class TestBtvWebHub(unittest.TestCase):
 
         def fake_apply(patch):
             calls.append(patch)
-            st = btv_web_hub._offline_default_leds_status()
+            st = web_hub._offline_default_leds_status()
             st.update(patch)
             return True, st
 
-        with mock.patch.object(btv_web_hub, "apply_leds_patch", side_effect=fake_apply):
+        with mock.patch.object(web_hub, "apply_leds_patch", side_effect=fake_apply):
             conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
             conn.request(
                 "POST",
@@ -170,7 +170,7 @@ class TestBtvWebHub(unittest.TestCase):
                 body=json.dumps({"intensity_pct": 40, "effect": "candle"}),
                 headers={
                     "Content-Type": "application/json",
-                    "X-CSRF-Token": btv_web_hub.CSRF_TOKEN,
+                    "X-CSRF-Token": web_hub.CSRF_TOKEN,
                 },
             )
             resp = conn.getresponse()
@@ -186,7 +186,7 @@ class TestBtvWebHub(unittest.TestCase):
             conn2.request(
                 "POST",
                 "/leds/apply",
-                body=f"token={btv_web_hub.CSRF_TOKEN}&preset=cinema&intensity_pct=60&effect=breathe",
+                body=f"token={web_hub.CSRF_TOKEN}&preset=cinema&intensity_pct=60&effect=breathe",
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
             )
             resp2 = conn2.getresponse()
@@ -196,12 +196,12 @@ class TestBtvWebHub(unittest.TestCase):
             self.assertEqual(calls[-1], {"preset": "cinema", "effect": "breathe", "intensity_pct": 60})
 
     def test_build_gui_user_env_and_dashboard_telemetry(self):
-        gui_env = btv_web_hub.build_gui_user_env()
+        gui_env = web_hub.build_gui_user_env()
         self.assertEqual(gui_env["DISPLAY"], ":0")
-        self.assertEqual(gui_env["USER"], btv_web_hub.BTV_USER)
-        self.assertTrue(gui_env["HOME"].endswith(f"/{btv_web_hub.BTV_USER}"))
+        self.assertEqual(gui_env["USER"], web_hub.LINUXBOX_USER)
+        self.assertTrue(gui_env["HOME"].endswith(f"/{web_hub.LINUXBOX_USER}"))
         self.assertTrue(gui_env["XAUTHORITY"].endswith("/.Xauthority"))
-        self.assertTrue(gui_env["XDG_RUNTIME_DIR"].startswith("/tmp/btv-runtime-"))
+        self.assertTrue(gui_env["XDG_RUNTIME_DIR"].startswith("/tmp/linuxbox-runtime-"))
 
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
         conn.request("GET", "/")
@@ -224,7 +224,7 @@ class TestBtvWebHub(unittest.TestCase):
             if path == "/settings" and method == "GET":
                 for kw in (b"Configuracoes", b"Som", b"Internet", b"Bluetooth", b"Idioma"):
                     self.assertIn(kw, body)
-                self.assertIn(btv_web_hub.CSRF_TOKEN.encode("utf-8"), body)
+                self.assertIn(web_hub.CSRF_TOKEN.encode("utf-8"), body)
                 html = body.decode("utf-8")
                 self.assertNotRegex(html, r"onclick=\"[^\"]*'(?:wifi_disconnect|power_off|power_on|scan)'")
                 scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
@@ -251,16 +251,16 @@ class TestBtvWebHub(unittest.TestCase):
 
         def fake_apply_settings(patch):
             calls.append(patch)
-            st = btv_web_hub.get_settings_status()
+            st = web_hub.get_settings_status()
             return True, st
 
-        with mock.patch.object(btv_web_hub, "apply_settings_patch", side_effect=fake_apply_settings):
+        with mock.patch.object(web_hub, "apply_settings_patch", side_effect=fake_apply_settings):
             conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
             conn.request(
                 "POST",
                 "/api/settings",
                 body=json.dumps({"audio": {"volume_pct": 75, "output": "hdmi"}}),
-                headers={"Content-Type": "application/json", "X-CSRF-Token": btv_web_hub.CSRF_TOKEN},
+                headers={"Content-Type": "application/json", "X-CSRF-Token": web_hub.CSRF_TOKEN},
             )
             resp = conn.getresponse()
             payload = json.loads(resp.read().decode("utf-8"))
@@ -273,7 +273,7 @@ class TestBtvWebHub(unittest.TestCase):
             conn2.request(
                 "POST",
                 "/settings/apply",
-                body=f"token={btv_web_hub.CSRF_TOKEN}&audio_output=analog&audio_volume=60&locale=pt_BR.UTF-8&keymap=br",
+                body=f"token={web_hub.CSRF_TOKEN}&audio_output=analog&audio_volume=60&locale=pt_BR.UTF-8&keymap=br",
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
             )
             resp2 = conn2.getresponse()
@@ -314,7 +314,7 @@ class TestBtvWebHub(unittest.TestCase):
                     b"Trilha 3",
                 ):
                     self.assertIn(kw, body)
-                self.assertIn(btv_web_hub.CSRF_TOKEN.encode("utf-8"), body)
+                self.assertIn(web_hub.CSRF_TOKEN.encode("utf-8"), body)
                 scripts = re.findall(r"<script>(.*?)</script>", body.decode("utf-8"), re.S)
                 self.assertTrue(scripts)
                 for script in scripts:
@@ -356,9 +356,9 @@ class TestBtvWebHub(unittest.TestCase):
         self.assertEqual(resp_csrf.status, 403)
 
         with tempfile.TemporaryDirectory() as tmp:
-            hub_mod = btv_web_hub._get_account_hub()
-            with mock.patch.object(btv_web_hub, "BTV_ACCOUNTS_HOME", tmp), mock.patch.dict(
-                os.environ, {"BTV_ACCOUNTS_HOME": tmp}, clear=False
+            hub_mod = web_hub._get_account_hub()
+            with mock.patch.object(web_hub, "LINUXBOX_ACCOUNTS_HOME", tmp), mock.patch.dict(
+                os.environ, {"LINUXBOX_ACCOUNTS_HOME": tmp}, clear=False
             ), mock.patch.object(hub_mod, "KODI_ACTION_FILE", Path(tmp) / "kodi_action.json"), mock.patch.object(
                 hub_mod, "ACTIVE_QR_FILE", Path(tmp) / "active_qr.json"
             ), mock.patch.object(
@@ -370,7 +370,7 @@ class TestBtvWebHub(unittest.TestCase):
                         "POST",
                         "/api/accounts",
                         body=json.dumps(payload),
-                        headers={"Content-Type": "application/json", "X-CSRF-Token": btv_web_hub.CSRF_TOKEN},
+                        headers={"Content-Type": "application/json", "X-CSRF-Token": web_hub.CSRF_TOKEN},
                     )
                     r = c.getresponse()
                     raw = r.read().decode("utf-8")

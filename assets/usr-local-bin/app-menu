@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Menu iniciar categorizado nativo GTK3 para a barra tint2 do BTV E9."""
+"""Menu iniciar categorizado nativo GTK3 para a barra tint2 do LinuxBox PCBox."""
 
 import argparse
 import json
@@ -13,15 +13,15 @@ MENU_CATEGORIES = [
     (
         "Internet",
         [
-            ("Navegador Web", ["/usr/local/bin/btv-open-url", "https://www.google.com.br"]),
+            ("Navegador Web", ["/usr/local/bin/open-url", "https://www.google.com.br"]),
             ("Rede e Wi-Fi (NetworkManager)", {"tool": "network"}),
-            ("Hub Remoto (Painel LAN)", ["/usr/local/bin/btv-open-url", "http://localhost:8080"]),
+            ("LinuxBox Web Hub (Painel LAN)", ["/usr/local/bin/open-url", "http://localhost:8080"]),
         ],
     ),
     (
         "Midia e TV",
         [
-            ("LinuxTV (Kodi GBM Tela Cheia)", ["/usr/local/bin/btv-mode-switch", "linuxtv"]),
+            ("LinuxTV (Kodi GBM Tela Cheia)", ["/usr/local/bin/mode-switch", "linuxtv"]),
             ("Player Media / IPTV (MPV)", ["mpv", "--player-operation-mode=pseudo-gui"]),
             (
                 "Jukebox / Musica (MPD)",
@@ -38,7 +38,7 @@ MENU_CATEGORIES = [
                 ],
             ),
             ("Photoframe 4K (Slideshow)", ["feh", "-F", "-Z", "-D", "8", "/usr/share/backgrounds"]),
-            ("Relogio Nixie", ["/usr/local/bin/btv-open-url", "http://localhost:8080/clock"]),
+            ("Relogio Nixie", ["/usr/local/bin/open-url", "http://localhost:8080/clock"]),
         ],
     ),
     (
@@ -49,7 +49,7 @@ MENU_CATEGORIES = [
                 [
                     "sh",
                     "-c",
-                    'd="/tmp/btv-fm-$(id -u)"; mkdir -p "$d" && chmod 700 "$d"; exec env XDG_RUNTIME_DIR="$d" pcmanfm',
+                    'd="/tmp/linuxbox-fm-$(id -u)"; mkdir -p "$d" && chmod 700 "$d"; exec env XDG_RUNTIME_DIR="$d" pcmanfm',
                 ],
             ),
             ("Editor de Texto (Mousepad)", ["mousepad"]),
@@ -65,7 +65,7 @@ MENU_CATEGORIES = [
                     "-e",
                     "sh",
                     "-c",
-                    '/usr/local/bin/btv-appliance-ctl install cloud_seedbox; rc=$?; echo ""; echo "Concluido (rc=$rc). Pressione Enter para fechar..."; read -r _',
+                    '/usr/local/bin/appliance-ctl install nas-cloud; rc=$?; echo ""; echo "Concluido (rc=$rc). Pressione Enter para fechar..."; read -r _',
                 ],
             ),
         ],
@@ -73,19 +73,19 @@ MENU_CATEGORIES = [
     (
         "Sistema e Configuracoes",
         [
-            ("Ajustes do Sistema (GTK)", ["/usr/local/bin/btv-settings-gui"]),
-            ("Configurar LEDs BTV (GTK)", ["/usr/local/bin/btv-settings-gui", "--tab", "leds"]),
+            ("Ajustes do Sistema (GTK)", ["/usr/local/bin/settings-gui"]),
+            ("Configurar LEDs (GTK)", ["/usr/local/bin/settings-gui", "--tab", "leds"]),
             ("Bluetooth (Blueman)", {"tool": "bluetooth"}),
             ("Som / Mixer (Alsamixer)", ["xterm", "-fa", "DejaVu Sans Mono", "-fs", "11", "-e", "alsamixer"]),
             ("Tela e Resolucao HDMI (ARandR)", ["arandr"]),
             ("Aparencia GTK (LXAppearance)", ["lxappearance"]),
-            ("Alternar Tema E16", ["/usr/local/bin/btv-theme-switcher", "--next"]),
+            ("Alternar Tema E16", ["/usr/local/bin/theme-switcher", "--next"]),
             ("Monitor de Sistema (Htop)", ["xterm", "-fa", "DejaVu Sans Mono", "-fs", "11", "-e", "htop"]),
             ("Terminal", ["xterm", "-fa", "DejaVu Sans Mono", "-fs", "11", "-bg", "#0f172a", "-fg", "#e2e8f0"]),
         ],
     ),
     (
-        "Servicos BTV",
+        "Servicos LinuxBox",
         [
             (
                 "AdBlock DNS & Sala",
@@ -98,12 +98,12 @@ MENU_CATEGORIES = [
                     "-e",
                     "sh",
                     "-c",
-                    '/usr/local/bin/btv-appliance-ctl install hub_sala; rc=$?; echo ""; echo "Concluido (rc=$rc). Pressione Enter para fechar..."; read -r _',
+                    '/usr/local/bin/appliance-ctl install hub-sala; rc=$?; echo ""; echo "Concluido (rc=$rc). Pressione Enter para fechar..."; read -r _',
                 ],
             ),
             (
                 "Entrar em USB Loader",
-                ["xterm", "-fa", "DejaVu Sans Mono", "-fs", "11", "-e", "/usr/local/bin/btv-enter-loader"],
+                ["xterm", "-fa", "DejaVu Sans Mono", "-fs", "11", "-e", "/usr/local/bin/enter-loader"],
             ),
         ],
     ),
@@ -117,7 +117,7 @@ POWER_ITEMS = [
 
 def _pid_file_path():
     uid = getattr(os, "getuid", lambda: 1000)()
-    return f"/tmp/btv-app-menu-{uid}.pid"
+    return f"/tmp/linuxbox-app-menu-{uid}.pid"
 
 
 def _toggle_existing_instance():
@@ -184,8 +184,8 @@ def _launch_fallback():
             return 0
         except OSError:
             pass
-    if os.path.exists("/usr/local/bin/btv-settings-gui"):
-        subprocess.Popen(["/usr/local/bin/btv-settings-gui"])
+    if os.path.exists("/usr/local/bin/settings-gui"):
+        subprocess.Popen(["/usr/local/bin/settings-gui"])
         return 0
     return 1
 
@@ -214,28 +214,28 @@ def show_gtk_menu():
         settings_obj.set_property("gtk-application-prefer-dark-theme", True)
 
     css = b"""
-    window.btv-menu-win, scrolledwindow, viewport {
+    window.lb-menu-win, scrolledwindow, viewport {
         background-color: #0f172a;
         color: #f8fafc;
     }
-    window.btv-menu-win {
+    window.lb-menu-win {
         border: 1px solid #38bdf8;
     }
-    .btv-menu-hdr {
+    .lb-menu-hdr {
         background-color: #111827;
         border-bottom: 1px solid #1e293b;
         padding: 8px 10px;
     }
-    .btv-menu-title {
+    .lb-menu-title {
         color: #38bdf8;
         font-weight: bold;
     }
-    .btv-cat-col {
+    .lb-cat-col {
         background-color: #111827;
         border-right: 1px solid #1e293b;
         padding: 6px;
     }
-    .btv-cat-btn {
+    .lb-cat-btn {
         background-image: none;
         background-color: #111827;
         color: #cbd5e1;
@@ -244,17 +244,17 @@ def show_gtk_menu():
         padding: 8px 10px;
         font-weight: bold;
     }
-    .btv-cat-btn:hover {
+    .lb-cat-btn:hover {
         background-color: #1e293b;
         color: #ffffff;
     }
-    .btv-cat-btn.active {
+    .lb-cat-btn.active {
         background-image: none;
         background-color: #0284c7;
         color: #ffffff;
         border-color: #38bdf8;
     }
-    .btv-item-btn {
+    .lb-item-btn {
         background-image: none;
         background-color: #1e293b;
         color: #f8fafc;
@@ -262,16 +262,16 @@ def show_gtk_menu():
         border-radius: 5px;
         padding: 7px 12px;
     }
-    .btv-item-btn:hover {
+    .lb-item-btn:hover {
         background-color: #334155;
         border-color: #38bdf8;
     }
-    .btv-menu-ftr {
+    .lb-menu-ftr {
         background-color: #111827;
         border-top: 1px solid #1e293b;
         padding: 6px 10px;
     }
-    .btv-pwr-btn {
+    .lb-pwr-btn {
         background-image: none;
         background-color: #7f1d1d;
         color: #ffffff;
@@ -280,7 +280,7 @@ def show_gtk_menu():
         padding: 5px 10px;
         font-weight: bold;
     }
-    .btv-pwr-btn:hover {
+    .lb-pwr-btn:hover {
         background-color: #dc2626;
     }
     button label {
@@ -298,14 +298,14 @@ def show_gtk_menu():
 
     WIN_W, WIN_H = 540, 380
     win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
-    win.set_title("Menu BTV E9")
+    win.set_title("Menu LinuxBox PCBox")
     win.set_decorated(False)
     win.set_skip_taskbar_hint(True)
     win.set_skip_pager_hint(True)
     win.set_keep_above(True)
     win.set_default_size(WIN_W, WIN_H)
     win.set_size_request(WIN_W, WIN_H)
-    win.get_style_context().add_class("btv-menu-win")
+    win.get_style_context().add_class("lb-menu-win")
 
     screen = Gdk.Screen.get_default()
     screen_h = screen.get_height() if screen is not None else 720
@@ -328,12 +328,12 @@ def show_gtk_menu():
     win.add(outer)
 
     hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    hdr.get_style_context().add_class("btv-menu-hdr")
-    lbl_title = Gtk.Label(label="BTV E9 — Menu de Aplicativos", xalign=0)
-    lbl_title.get_style_context().add_class("btv-menu-title")
+    hdr.get_style_context().add_class("lb-menu-hdr")
+    lbl_title = Gtk.Label(label="LinuxBox PCBox — Menu de Aplicativos", xalign=0)
+    lbl_title.get_style_context().add_class("lb-menu-title")
     hdr.pack_start(lbl_title, True, True, 0)
     btn_close = Gtk.Button(label="✕")
-    btn_close.get_style_context().add_class("btv-item-btn")
+    btn_close.get_style_context().add_class("lb-item-btn")
     btn_close.connect("clicked", close_menu)
     hdr.pack_end(btn_close, False, False, 0)
     outer.pack_start(hdr, False, False, 0)
@@ -343,7 +343,7 @@ def show_gtk_menu():
 
     cat_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     cat_col.set_size_request(190, -1)
-    cat_col.get_style_context().add_class("btv-cat-col")
+    cat_col.get_style_context().add_class("lb-cat-col")
     body.pack_start(cat_col, False, False, 0)
 
     scroll = Gtk.ScrolledWindow()
@@ -367,7 +367,7 @@ def show_gtk_menu():
             items_box.remove(child)
         for label, spec in cat_map.get(cat_name, []):
             btn = Gtk.Button()
-            btn.get_style_context().add_class("btv-item-btn")
+            btn.get_style_context().add_class("lb-item-btn")
             lbl = Gtk.Label(label=label, xalign=0)
             btn.add(lbl)
             btn.connect("clicked", spawn_and_close, spec)
@@ -376,7 +376,7 @@ def show_gtk_menu():
 
     for cat_name, _items in MENU_CATEGORIES:
         cb = Gtk.Button()
-        cb.get_style_context().add_class("btv-cat-btn")
+        cb.get_style_context().add_class("lb-cat-btn")
         cb.add(Gtk.Label(label=cat_name, xalign=0))
         cb.connect("clicked", lambda _w, c=cat_name: select_category(c))
         cb.connect("enter-notify-event", lambda _w, _e, c=cat_name: select_category(c) or False)
@@ -384,13 +384,13 @@ def show_gtk_menu():
         cat_col.pack_start(cb, False, False, 0)
 
     ftr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    ftr.get_style_context().add_class("btv-menu-ftr")
+    ftr.get_style_context().add_class("lb-menu-ftr")
     lbl_hint = Gtk.Label(label="Esc para fechar", xalign=0)
     lbl_hint.set_opacity(0.65)
     ftr.pack_start(lbl_hint, True, True, 0)
     for p_label, p_spec in POWER_ITEMS:
         pb = Gtk.Button(label=p_label)
-        pb.get_style_context().add_class("btv-pwr-btn")
+        pb.get_style_context().add_class("lb-pwr-btn")
         pb.connect("clicked", spawn_and_close, p_spec)
         ftr.pack_end(pb, False, False, 0)
     outer.pack_end(ftr, False, False, 0)
@@ -429,7 +429,7 @@ def show_gtk_menu():
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description="Menu categorizado nativo GTK3 BTV E9")
+    parser = argparse.ArgumentParser(description="Menu categorizado nativo GTK3 LinuxBox PCBox")
     parser.add_argument("--dump-menu", action="store_true", help="Imprime estrutura JSON do menu sem abrir X11")
     return parser.parse_args(argv)
 

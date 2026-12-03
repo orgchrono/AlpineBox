@@ -10,9 +10,9 @@ from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-GUI_PATH = REPO_ROOT / "assets" / "usr-local-bin" / "btv-settings-gui"
-MENU_PATH = REPO_ROOT / "assets" / "usr-local-bin" / "btv-app-menu"
-WEB_HUB_PATH = REPO_ROOT / "assets" / "usr-local-bin" / "btv-web-hub"
+GUI_PATH = REPO_ROOT / "assets" / "usr-local-bin" / "settings-gui"
+MENU_PATH = REPO_ROOT / "assets" / "usr-local-bin" / "app-menu"
+WEB_HUB_PATH = REPO_ROOT / "assets" / "usr-local-bin" / "web-hub"
 
 
 def _load_mod(name, path):
@@ -23,12 +23,12 @@ def _load_mod(name, path):
     return mod
 
 
-btv_settings_gui = _load_mod("btv_settings_gui", GUI_PATH)
-btv_app_menu = _load_mod("btv_app_menu", MENU_PATH)
-btv_web_hub = _load_mod("btv_web_hub_cli", WEB_HUB_PATH)
+settings_gui = _load_mod("linuxbox_settings_gui", GUI_PATH)
+app_menu = _load_mod("linuxbox_app_menu", MENU_PATH)
+web_hub = _load_mod("linuxbox_web_hub_cli", WEB_HUB_PATH)
 
 
-class TestBtvSettingsGui(unittest.TestCase):
+class TestSettingsGui(unittest.TestCase):
     def test_lf_line_endings_and_executable_shebang(self):
         for p in (GUI_PATH, WEB_HUB_PATH, REPO_ROOT / "assets" / "desktop" / "volumeicon.conf"):
             raw = p.read_bytes()
@@ -37,41 +37,41 @@ class TestBtvSettingsGui(unittest.TestCase):
                 self.assertTrue(raw.startswith(b"#!/usr/bin/env python3\n"))
 
     def test_resolve_tab_index(self):
-        self.assertEqual(btv_settings_gui.resolve_tab_index("sistema"), 0)
-        self.assertEqual(btv_settings_gui.resolve_tab_index("geral"), 0)
-        self.assertEqual(btv_settings_gui.resolve_tab_index("som"), 1)
-        self.assertEqual(btv_settings_gui.resolve_tab_index("audio"), 1)
-        self.assertEqual(btv_settings_gui.resolve_tab_index("idioma"), 2)
-        self.assertEqual(btv_settings_gui.resolve_tab_index("locale"), 2)
-        self.assertEqual(btv_settings_gui.resolve_tab_index("leds"), 3)
+        self.assertEqual(settings_gui.resolve_tab_index("sistema"), 0)
+        self.assertEqual(settings_gui.resolve_tab_index("geral"), 0)
+        self.assertEqual(settings_gui.resolve_tab_index("som"), 1)
+        self.assertEqual(settings_gui.resolve_tab_index("audio"), 1)
+        self.assertEqual(settings_gui.resolve_tab_index("idioma"), 2)
+        self.assertEqual(settings_gui.resolve_tab_index("locale"), 2)
+        self.assertEqual(settings_gui.resolve_tab_index("leds"), 3)
 
     def test_choose_native_command_with_and_without_gui_tools(self):
         has_all = lambda name: f"/usr/bin/{name}"
         has_none = lambda _name: None
 
-        self.assertEqual(btv_settings_gui.choose_native_command("network", has_all), ["nm-connection-editor"])
-        self.assertIn("nmtui", btv_settings_gui.choose_native_command("network", has_none))
+        self.assertEqual(settings_gui.choose_native_command("network", has_all), ["nm-connection-editor"])
+        self.assertIn("nmtui", settings_gui.choose_native_command("network", has_none))
 
-        self.assertEqual(btv_settings_gui.choose_native_command("bluetooth", has_all), ["blueman-manager"])
-        self.assertIn("bluetoothctl", btv_settings_gui.choose_native_command("bluetooth", has_none))
+        self.assertEqual(settings_gui.choose_native_command("bluetooth", has_all), ["blueman-manager"])
+        self.assertIn("bluetoothctl", settings_gui.choose_native_command("bluetooth", has_none))
 
-        self.assertEqual(btv_settings_gui.choose_native_command("display", has_all), ["arandr"])
-        self.assertEqual(btv_settings_gui.choose_native_command("appearance", has_all), ["lxappearance"])
-        self.assertIn("alsamixer", btv_settings_gui.choose_native_command("mixer", has_none))
-        self.assertEqual(btv_settings_gui.choose_native_command("theme", has_all), [btv_settings_gui.THEME_SWITCHER_PATH, "--next"])
+        self.assertEqual(settings_gui.choose_native_command("display", has_all), ["arandr"])
+        self.assertEqual(settings_gui.choose_native_command("appearance", has_all), ["lxappearance"])
+        self.assertIn("alsamixer", settings_gui.choose_native_command("mixer", has_none))
+        self.assertEqual(settings_gui.choose_native_command("theme", has_all), [settings_gui.THEME_SWITCHER_PATH, "--next"])
 
     def test_build_privileged_cmd_and_print_state(self):
         self.assertEqual(
-            btv_settings_gui.build_privileged_cmd(["/usr/bin/python3", "x"], euid_fn=lambda: 0, which_fn=lambda _: "/usr/bin/sudo"),
+            settings_gui.build_privileged_cmd(["/usr/bin/python3", "x"], euid_fn=lambda: 0, which_fn=lambda _: "/usr/bin/sudo"),
             ["/usr/bin/python3", "x"],
         )
         self.assertEqual(
-            btv_settings_gui.build_privileged_cmd(["/usr/bin/python3", "x"], euid_fn=lambda: 10000, which_fn=lambda _: "/usr/bin/sudo"),
+            settings_gui.build_privileged_cmd(["/usr/bin/python3", "x"], euid_fn=lambda: 10000, which_fn=lambda _: "/usr/bin/sudo"),
             ["sudo", "-n", "/usr/bin/python3", "x"],
         )
 
-        fake_settings = json.loads(json.dumps(btv_settings_gui.DEFAULT_SETTINGS_FALLBACK))
-        fake_leds = json.loads(json.dumps(btv_settings_gui.DEFAULT_LEDS_FALLBACK))
+        fake_settings = json.loads(json.dumps(settings_gui.DEFAULT_SETTINGS_FALLBACK))
+        fake_leds = json.loads(json.dumps(settings_gui.DEFAULT_LEDS_FALLBACK))
 
         def fake_run(cmd, timeout=8):
             if "--settings-status-json" in cmd:
@@ -81,9 +81,9 @@ class TestBtvSettingsGui(unittest.TestCase):
             return False, {"error": "unexpected"}
 
         buf = io.StringIO()
-        with mock.patch.object(btv_settings_gui, "_run_json_cmd", side_effect=fake_run):
+        with mock.patch.object(settings_gui, "_run_json_cmd", side_effect=fake_run):
             with redirect_stdout(buf):
-                rc = btv_settings_gui.main(["--tab", "leds", "--print-state"])
+                rc = settings_gui.main(["--tab", "leds", "--print-state"])
         self.assertEqual(rc, 0)
         parsed = json.loads(buf.getvalue())
         self.assertEqual(parsed["settings"]["audio"]["output"], "hdmi")
@@ -91,48 +91,48 @@ class TestBtvSettingsGui(unittest.TestCase):
 
     def test_web_hub_cli_modes_do_not_write_token_file(self):
         with tempfile.TemporaryDirectory() as td:
-            tok_path = os.path.join(td, "btv-web-hub.token")
-            with mock.patch.object(btv_web_hub, "TOKEN_FILE", tok_path):
+            tok_path = os.path.join(td, "linuxbox-web-hub.token")
+            with mock.patch.object(web_hub, "TOKEN_FILE", tok_path):
                 buf1 = io.StringIO()
-                with mock.patch.object(btv_web_hub, "get_settings_status", return_value={"audio": {"volume_pct": 90}}):
+                with mock.patch.object(web_hub, "get_settings_status", return_value={"audio": {"volume_pct": 90}}):
                     with redirect_stdout(buf1):
-                        rc1 = btv_web_hub.main(["--settings-status-json"])
+                        rc1 = web_hub.main(["--settings-status-json"])
                 self.assertEqual(rc1, 0)
                 self.assertEqual(json.loads(buf1.getvalue())["audio"]["volume_pct"], 90)
                 self.assertFalse(os.path.exists(tok_path))
 
                 buf2 = io.StringIO()
-                with mock.patch.object(btv_web_hub, "apply_settings_patch", return_value=(True, {"audio": {"volume_pct": 75}})):
+                with mock.patch.object(web_hub, "apply_settings_patch", return_value=(True, {"audio": {"volume_pct": 75}})):
                     with redirect_stdout(buf2):
-                        rc2 = btv_web_hub.main(["--apply-settings-json", '{"audio":{"volume_pct":75}}'])
+                        rc2 = web_hub.main(["--apply-settings-json", '{"audio":{"volume_pct":75}}'])
                 self.assertEqual(rc2, 0)
                 res2 = json.loads(buf2.getvalue())
                 self.assertTrue(res2["ok"])
                 self.assertEqual(res2["status"]["audio"]["volume_pct"], 75)
                 self.assertFalse(os.path.exists(tok_path))
 
-                btv_web_hub.persist_csrf_token(tok_path)
+                web_hub.persist_csrf_token(tok_path)
                 self.assertTrue(os.path.exists(tok_path))
 
 
-class TestBtvAppMenu(unittest.TestCase):
+class TestAppMenu(unittest.TestCase):
     def test_lf_shebang_categories_and_dump_menu(self):
         raw = MENU_PATH.read_bytes()
         self.assertNotIn(b"\r\n", raw)
         self.assertTrue(raw.startswith(b"#!/usr/bin/env python3\n"))
 
-        self.assertEqual(btv_app_menu.resolve_command({"tool": "network"}, lambda n: f"/usr/bin/{n}"), ["nm-connection-editor"])
-        self.assertIn("nmtui", btv_app_menu.resolve_command({"tool": "network"}, lambda _n: None))
-        self.assertEqual(btv_app_menu.resolve_command({"tool": "bluetooth"}, lambda n: f"/usr/bin/{n}"), ["blueman-manager"])
-        self.assertIn("bluetoothctl", btv_app_menu.resolve_command({"tool": "bluetooth"}, lambda _n: None))
+        self.assertEqual(app_menu.resolve_command({"tool": "network"}, lambda n: f"/usr/bin/{n}"), ["nm-connection-editor"])
+        self.assertIn("nmtui", app_menu.resolve_command({"tool": "network"}, lambda _n: None))
+        self.assertEqual(app_menu.resolve_command({"tool": "bluetooth"}, lambda n: f"/usr/bin/{n}"), ["blueman-manager"])
+        self.assertIn("bluetoothctl", app_menu.resolve_command({"tool": "bluetooth"}, lambda _n: None))
 
         buf = io.StringIO()
         with redirect_stdout(buf):
-            rc = btv_app_menu.main(["--dump-menu"])
+            rc = app_menu.main(["--dump-menu"])
         self.assertEqual(rc, 0)
         dumped = json.loads(buf.getvalue())
         cat_names = [c["category"] for c in dumped["categories"]]
-        for expected in ("Internet", "Midia e TV", "Arquivos e Escritorio", "Sistema e Configuracoes", "Servicos BTV"):
+        for expected in ("Internet", "Midia e TV", "Arquivos e Escritorio", "Sistema e Configuracoes", "Servicos LinuxBox"):
             self.assertIn(expected, cat_names)
         pwr_labels = [p["label"] for p in dumped["power"]]
         self.assertIn("Reiniciar Box", pwr_labels)

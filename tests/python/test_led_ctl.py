@@ -16,10 +16,10 @@ if "fcntl" not in sys.modules:
         sys.modules["fcntl"] = types.SimpleNamespace(ioctl=lambda *a, **kw: 0)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-LED_CTL_PATH = REPO_ROOT / "assets" / "usr-local-bin" / "btv-led-ctl"
+LED_CTL_PATH = REPO_ROOT / "assets" / "usr-local-bin" / "led-ctl"
 
-loader = importlib.machinery.SourceFileLoader("btv_led_ctl", str(LED_CTL_PATH))
-spec = importlib.util.spec_from_loader("btv_led_ctl", loader)
+loader = importlib.machinery.SourceFileLoader("linuxbox_led_ctl", str(LED_CTL_PATH))
+spec = importlib.util.spec_from_loader("linuxbox_led_ctl", loader)
 btv_led_ctl = importlib.util.module_from_spec(spec)
 loader.exec_module(btv_led_ctl)
 

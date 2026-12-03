@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::board::{BoardSpec, PinDriveState};
 use crate::config::{ImageSource, SourcesManifest, UserConfig};
+use crate::edition::EditionSpec;
 use crate::profile::ProfileSpec;
+use crate::remote::{parse_hex_or_dec_u32, RemoteSpec, KNOWN_LINUX_KEY_NAMES};
 use crate::SchemaError;
 
 fn validate_semantic_target<'a>(role_name: &str, raw_target: &'a str) -> Result<&'a str, SchemaError> {
@@ -154,7 +156,9 @@ pub fn validate_all(
             led.line,
             &protected,
         )?;
-        if let Some(prev_role) = seen_led_pins.insert((led.chip.as_str(), led.line), led.role.as_str().to_string()) {
+        if let Some(prev_role) =
+            seen_led_pins.insert((led.chip.as_str(), led.line), led.role.as_str().to_string())
+        {
             return Err(SchemaError::Validation(format!(
                 "Duplicate LED GPIO {}:{} used by both '{}' and '{}'",
                 led.chip,
@@ -194,7 +198,10 @@ pub fn validate_all(
                 )));
             }
         }
-        for (duty_kind, duty_opt) in [("default_duty", led.default_duty), ("standby_duty", led.standby_duty)] {
+        for (duty_kind, duty_opt) in [
+            ("default_duty", led.default_duty),
+            ("standby_duty", led.standby_duty),
+        ] {
             if let Some(duty) = duty_opt
                 && !(1..=99).contains(&duty)
             {
@@ -326,6 +333,119 @@ pub fn validate_all(
     Ok(())
 }
 
+pub fn validate_edition(edition: &EditionSpec) -> Result<(), SchemaError> {
+    if edition.id.trim().is_empty()
+        || !edition
+            .id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(SchemaError::Validation(format!(
+            "Invalid edition id '{}'",
+            edition.id
+        )));
+    }
+    if edition.rootfs_layers.is_empty() {
+        return Err(SchemaError::Validation(format!(
+            "Edition '{}' must declare at least one rootfs layer",
+            edition.id
+        )));
+    }
+    for layer in &edition.rootfs_layers {
+        if !matches!(
+            layer.as_str(),
+            "minirootfs" | "core-rootfs" | "tv-rootfs" | "pc-rootfs" | "libreelec" | "armbian"
+        ) {
+            return Err(SchemaError::Validation(format!(
+                "Edition '{}' references unknown rootfs layer '{}'",
+                edition.id, layer
+            )));
+        }
+    }
+    if !matches!(
+        edition.builder_target.as_str(),
+        "fusion" | "tv" | "pcbox" | "core" | "libreelec" | "armbian"
+    ) {
+        return Err(SchemaError::Validation(format!(
+            "Edition '{}' has invalid builder_target '{}'",
+            edition.id, edition.builder_target
+        )));
+    }
+    Ok(())
+}
+
+fn is_valid_action_target(act: &str) -> bool {
+    let trimmed = act.trim();
+    trimmed == "noop"
+        || trimmed.starts_with("power:")
+        || trimmed.starts_with("mode:")
+        || trimmed.starts_with("kodi:")
+        || trimmed.starts_with("pcbox:")
+        || trimmed.starts_with("led:")
+}
+
+pub fn validate_remote(remote: &RemoteSpec) -> Result<(), SchemaError> {
+    if remote.id.trim().is_empty()
+        || !remote
+            .id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(SchemaError::Validation(format!(
+            "Invalid remote id '{}'",
+            remote.id
+        )));
+    }
+    if !matches!(
+        remote.protocol.as_str(),
+        "nec" | "rc-5" | "rc-6" | "sony" | "jvc" | "rc5" | "rc6"
+    ) {
+        return Err(SchemaError::Validation(format!(
+            "Remote '{}' uses unsupported IR protocol '{}'",
+            remote.id, remote.protocol
+        )));
+    }
+    for (sc_str, key_name) in &remote.scancodes {
+        if parse_hex_or_dec_u32(sc_str).is_none() {
+            return Err(SchemaError::Validation(format!(
+                "Remote '{}' has invalid scancode '{}'",
+                remote.id, sc_str
+            )));
+        }
+        let known = KNOWN_LINUX_KEY_NAMES.contains(&key_name.as_str())
+            || ((key_name.starts_with("KEY_") || key_name.starts_with("BTN_"))
+                && key_name
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'));
+        if !known {
+            return Err(SchemaError::Validation(format!(
+                "Remote '{}' maps {} to unknown Linux keycode '{}'",
+                remote.id, sc_str, key_name
+            )));
+        }
+    }
+    for (mode_name, map) in [
+        ("linuxtv", &remote.actions.linuxtv),
+        ("pcbox", &remote.actions.pcbox),
+    ] {
+        for (key, action) in map {
+            if !key.starts_with("KEY_") && !key.starts_with("BTN_") {
+                return Err(SchemaError::Validation(format!(
+                    "Remote '{}' actions.{mode_name} key '{key}' must start with KEY_ or BTN_",
+                    remote.id
+                )));
+            }
+            if !is_valid_action_target(action) {
+                return Err(SchemaError::Validation(format!(
+                    "Remote '{}' actions.{mode_name}.{key} has invalid action '{action}'",
+                    remote.id
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_optional_http_url(field: &str, raw: &str) -> Result<(), SchemaError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -388,9 +508,9 @@ pub fn validate_sources(sources: &SourcesManifest) -> Result<(), SchemaError> {
         ("nura.pmaports_repo", sources.nura.pmaports_repo.as_str()),
         ("nura.repo_mirror", sources.nura.repo_mirror.as_str()),
         ("nura.images_url", sources.nura.images_url.as_str()),
-        ("alpine.mirror", sources.alpine.mirror.as_str()),
-        ("alpine.pmbootstrap_repo", sources.alpine.pmbootstrap_repo.as_str()),
-        ("alpine.minirootfs_url", sources.alpine.minirootfs_url.as_str()),
+        ("rootfs.mirror", sources.rootfs.mirror.as_str()),
+        ("rootfs.pmbootstrap_repo", sources.rootfs.pmbootstrap_repo.as_str()),
+        ("rootfs.minirootfs_url", sources.rootfs.minirootfs_url.as_str()),
         ("kodi.widevine_modules_url", sources.kodi.widevine_modules_url.as_str()),
         ("kodi.widevine_base_url", sources.kodi.widevine_base_url.as_str()),
     ] {
@@ -399,7 +519,7 @@ pub fn validate_sources(sources: &SourcesManifest) -> Result<(), SchemaError> {
 
     for (field, sha) in [
         ("rkbin.loader_sha256", sources.rkbin.loader_sha256.as_str()),
-        ("alpine.minirootfs_sha256", sources.alpine.minirootfs_sha256.as_str()),
+        ("rootfs.minirootfs_sha256", sources.rootfs.minirootfs_sha256.as_str()),
     ] {
         validate_optional_sha256(field, sha)?;
     }

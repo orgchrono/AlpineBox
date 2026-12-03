@@ -1,0 +1,68 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "EditionSpec",
+  "type": "object",
+  "required": [
+    "id",
+    "name"
+  ],
+  "properties": {
+    "base_profiles": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "builder_target": {
+      "default": "fusion",
+      "type": "string"
+    },
+    "default_mode": {
+      "default": "linuxtv",
+      "allOf": [
+        {
+          "$ref": "#/definitions/EditionDefaultMode"
+        }
+      ]
+    },
+    "description": {
+      "default": "",
+      "type": "string"
+    },
+    "estimated_ram_mb": {
+      "default": 256,
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "id": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "rootfs_layers": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "supports_mode_switch": {
+      "default": false,
+      "type": "boolean"
+    }
+  },
+  "definitions": {
+    "EditionDefaultMode": {
+      "type": "string",
+      "enum": [
+        "linuxtv",
+        "pcbox",
+        "headless",
+        "libreelec"
+      ]
+    }
+  }
+}

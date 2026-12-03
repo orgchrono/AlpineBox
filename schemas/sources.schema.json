@@ -3,15 +3,12 @@
   "title": "SourcesManifest",
   "type": "object",
   "required": [
-    "alpine",
     "images",
     "rkbin",
+    "rootfs",
     "version"
   ],
   "properties": {
-    "alpine": {
-      "$ref": "#/definitions/AlpineSource"
-    },
     "images": {
       "$ref": "#/definitions/ImagesManifest"
     },
@@ -48,45 +45,14 @@
     "rkbin": {
       "$ref": "#/definitions/RkbinSource"
     },
+    "rootfs": {
+      "$ref": "#/definitions/RootfsSource"
+    },
     "version": {
       "type": "string"
     }
   },
   "definitions": {
-    "AlpineSource": {
-      "type": "object",
-      "required": [
-        "branch",
-        "mirror",
-        "pmbootstrap_repo"
-      ],
-      "properties": {
-        "branch": {
-          "type": "string"
-        },
-        "minirootfs_sha256": {
-          "default": "",
-          "type": "string"
-        },
-        "minirootfs_url": {
-          "default": "",
-          "type": "string"
-        },
-        "mirror": {
-          "type": "string"
-        },
-        "pmbootstrap_repo": {
-          "type": "string"
-        },
-        "repos": {
-          "default": [],
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      }
-    },
     "ImageSource": {
       "type": "object",
       "required": [
@@ -283,6 +249,77 @@
         "rkdeveloptool_url": {
           "default": "",
           "type": "string"
+        }
+      }
+    },
+    "RootfsLayers": {
+      "type": "object",
+      "properties": {
+        "core": {
+          "default": "core-rootfs",
+          "type": "string"
+        },
+        "pc": {
+          "default": "pc-rootfs",
+          "type": "string"
+        },
+        "tv": {
+          "default": "tv-rootfs",
+          "type": "string"
+        }
+      }
+    },
+    "RootfsSource": {
+      "type": "object",
+      "required": [
+        "branch",
+        "mirror"
+      ],
+      "properties": {
+        "arch": {
+          "default": "armv7",
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "layers": {
+          "default": {
+            "core": "",
+            "pc": "",
+            "tv": ""
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/RootfsLayers"
+            }
+          ]
+        },
+        "minirootfs_sha256": {
+          "default": "",
+          "type": "string"
+        },
+        "minirootfs_url": {
+          "default": "",
+          "type": "string"
+        },
+        "mirror": {
+          "type": "string"
+        },
+        "pmbootstrap_repo": {
+          "default": "",
+          "type": "string"
+        },
+        "provider": {
+          "default": "alpine",
+          "type": "string"
+        },
+        "repos": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     }

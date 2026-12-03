@@ -2,7 +2,7 @@ use std::fs;
 use std::time::Instant;
 
 use anyhow::{bail, Result};
-use btv_schema::{validate_all, DeviceConfig};
+use linuxbox_schema::{validate_all, DeviceConfig};
 use chrono::Utc;
 use clap::ValueEnum;
 
@@ -57,7 +57,7 @@ impl PipelineStage {
             Self::Plan => "Plan & Diff vs Box",
             Self::Snapshot => "Lock & Backup Snapshot",
             Self::Apply => "Apply OTA Bundle",
-            Self::Verify => "Verify Gate (btv test)",
+            Self::Verify => "Verify Gate (linuxbox test)",
             Self::Commit => "Commit State",
         }
     }
@@ -128,22 +128,31 @@ fn run_sudo_ssh_command(host: &str, cfg: &DeviceConfig, script: &str) -> Result<
 }
 
 fn query_remote_active_mode(host: &str, cfg: &DeviceConfig) -> Option<String> {
-    let out = run_ssh_command(host, cfg, "/usr/local/bin/btv-mode-switch status 2>/dev/null || true").ok()?;
+    let cmd = "if [ -x /usr/local/bin/mode-switch ]; then /usr/local/bin/mode-switch status 2>/dev/null; elif [ -x /usr/local/bin/btv-mode-switch ]; then /usr/local/bin/btv-mode-switch status 2>/dev/null; fi";
+    let out = run_ssh_command(host, cfg, cmd).ok()?;
     let txt = String::from_utf8_lossy(&out.stdout);
     txt.lines()
         .find_map(|ln| ln.strip_prefix("active_mode="))
-        .map(|v| v.trim().to_string())
+        .map(|v| match v.trim() {
+            "desktop" => "pcbox".to_string(),
+            other => other.to_string(),
+        })
 }
 
 fn switch_remote_mode(host: &str, cfg: &DeviceConfig, target: &str) -> Result<()> {
-    let out = run_sudo_ssh_command(host, cfg, &format!("/usr/local/bin/btv-mode-switch {target}"))?;
+    let norm_target = if target == "desktop" { "pcbox" } else { target };
+    let legacy_target = if norm_target == "pcbox" { "desktop" } else { norm_target };
+    let switch_cmd = format!(
+        "if [ -x /usr/local/bin/mode-switch ]; then /usr/local/bin/mode-switch {norm_target}; else /usr/local/bin/btv-mode-switch {legacy_target}; fi"
+    );
+    let out = run_sudo_ssh_command(host, cfg, &switch_cmd)?;
     if !out.status.success() {
         bail!(
-            "Falha ao alternar modo da Box para '{target}': {}",
+            "Falha ao alternar modo da Box para '{norm_target}': {}",
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    if target == "desktop" {
+    if norm_target == "pcbox" {
         let wait_sh = concat!(
             "i=0; while [ \"$i\" -lt 35 ]; do ",
             "if pgrep -x Xorg >/dev/null 2>&1 && pgrep -x e16 >/dev/null 2>&1 && ! pgrep -x kodi-gbm >/dev/null 2>&1 && ! pgrep -x kodi.bin >/dev/null 2>&1; then ",
@@ -152,9 +161,9 @@ fn switch_remote_mode(host: &str, cfg: &DeviceConfig, target: &str) -> Result<()
         );
         let w = run_ssh_command(host, cfg, wait_sh)?;
         if !w.status.success() || !String::from_utf8_lossy(&w.stdout).contains("DESK_OK") {
-            bail!("Desktop E16 (Xorg + e16) nao subiu em 35s apos sair do modo linuxtv");
+            bail!("PCBox (Xorg + E16) nao subiu em 35s apos sair do modo linuxtv");
         }
-    } else if target == "linuxtv" {
+    } else if norm_target == "linuxtv" {
         let wait_sh = concat!(
             "i=0; while [ \"$i\" -lt 25 ]; do ",
             "if ! pgrep -x Xorg >/dev/null 2>&1 && (pgrep -x kodi-gbm >/dev/null 2>&1 || pgrep -x kodi.bin >/dev/null 2>&1); then ",
@@ -200,8 +209,8 @@ where
                 host = found;
             }
         }
-        let ping = run_ssh_command(&host, &ctx.config.device, "echo BTV_SSH_OK");
-        let ssh_ok = matches!(&ping, Ok(o) if o.status.success() && String::from_utf8_lossy(&o.stdout).contains("BTV_SSH_OK"));
+        let ping = run_ssh_command(&host, &ctx.config.device, "echo LINUXBOX_SSH_OK");
+        let ssh_ok = matches!(&ping, Ok(o) if o.status.success() && String::from_utf8_lossy(&o.stdout).contains("LINUXBOX_SSH_OK"));
         if !ssh_ok {
             let msg = format!("SSH unreachable for {}@{host}", ctx.config.device.user);
             on_event(PipelineEvent::StageFail(stage, t0.elapsed().as_millis() as u64, msg.clone()));
@@ -220,14 +229,14 @@ where
 
     // [2/7] Stage & Manifest
     let stage = PipelineStage::Stage;
-    let stage_dir = ctx.root.join(".btv").join("stage");
+    let stage_dir = ctx.root.join(".linuxbox").join("stage");
     let local_manifest = if should_run(stage, opts) {
         let t0 = Instant::now();
         on_event(PipelineEvent::StageStart(stage));
         render_to_dir(ctx, &stage_dir)?;
         let mf = compute_stage_manifest(ctx, &stage_dir.join("rootfs"))?;
         fs::write(
-            stage_dir.join("rootfs/etc/btv/manifest.json"),
+            stage_dir.join("rootfs/etc/linuxbox/manifest.json"),
             serde_json::to_string_pretty(&mf)? + "\n",
         )?;
         summary.manifest_sha256 = mf.manifest_sha256.clone();
@@ -319,16 +328,18 @@ where
     // [5/7] Apply
     let stage = PipelineStage::Apply;
     let mut prior_mode: Option<String> = None;
+    let mut temporarily_left_linuxtv = false;
     if should_run(stage, opts) {
         let t0 = Instant::now();
         on_event(PipelineEvent::StageStart(stage));
         prior_mode = query_remote_active_mode(&host, &ctx.config.device);
-        if prior_mode.as_deref() == Some("linuxtv") {
+        if prior_mode.as_deref() == Some("linuxtv") && opts.suite != TestSuiteKind::Linuxtv {
             on_event(PipelineEvent::StageLog(
                 stage,
-                "Box em modo LinuxTV; alternando temporariamente para Desktop para Apply + Verify Gate...".into(),
+                "Box em modo LinuxTV; alternando temporariamente para PCBox para Apply + Verify Gate...".into(),
             ));
-            switch_remote_mode(&host, &ctx.config.device, "desktop")?;
+            switch_remote_mode(&host, &ctx.config.device, "pcbox")?;
+            temporarily_left_linuxtv = true;
         }
         let ota_opts = OtaOptions {
             skip_packages: opts.skip_packages,
@@ -346,7 +357,9 @@ where
                         on_event(PipelineEvent::StageLog(stage, trimmed.to_string()));
                     }
                 }
-                if res.stdout.contains("Reiniciando sessao X11") {
+                if res.stdout.contains("Reiniciando sessao PCBox (X11)")
+                    || res.stdout.contains("Reiniciando sessao X11")
+                {
                     on_event(PipelineEvent::StageLog(
                         stage,
                         "Aguardando 5s para tty1/X11 estabilizar apos reinicio...".into(),
@@ -440,7 +453,7 @@ where
             t0.elapsed().as_millis() as u64,
             format!("state committed (manifest={short})"),
         ));
-        if !summary.rolled_back && prior_mode.as_deref() == Some("linuxtv") {
+        if !summary.rolled_back && temporarily_left_linuxtv && prior_mode.as_deref() == Some("linuxtv") {
             on_event(PipelineEvent::StageLog(
                 stage,
                 "Restaurando modo LinuxTV ativo antes do deploy...".into(),

@@ -19,14 +19,20 @@ use crate::ssh::{resolve_ssh_target, run_ssh_command, stream_bytes_ssh};
 use crate::stage::render_to_dir;
 
 pub const BACKUP_SNAPSHOT_ITEMS: &str = "\
-etc/btv etc/X11 etc/chrony etc/NetworkManager/conf.d etc/asound.conf etc/sysctl.conf \
+etc/linuxbox etc/btv etc/X11 etc/chrony etc/NetworkManager/conf.d etc/asound.conf etc/sysctl.conf \
 extlinux/extlinux.conf boot/extlinux/extlinux.conf \
+etc/init.d/box-performance etc/init.d/ir-remote etc/init.d/leds-early etc/init.d/boot-ready \
 etc/init.d/btv-performance etc/init.d/btv-ir-remote etc/init.d/btv-leds-early etc/init.d/btv-boot-ready \
+usr/local/bin/account-hub usr/local/bin/app-menu usr/local/bin/appliance-ctl usr/local/bin/autologin \
+usr/local/bin/enter-loader usr/local/bin/expand-rootfs usr/local/bin/hdmi-init usr/local/bin/ir-mouse-daemon \
+usr/local/bin/led-ctl usr/local/bin/linuxtv-init usr/local/bin/linuxtv-setup usr/local/bin/mode-switch \
+usr/local/bin/open-url usr/local/bin/settings-gui usr/local/bin/start-desktop usr/local/bin/start-linuxtv \
+usr/local/bin/streaming-validator usr/local/bin/theme-switcher usr/local/bin/web-hub \
 usr/local/bin/btv-autologin usr/local/bin/btv-start-desktop usr/local/bin/btv-open-url \
 usr/local/bin/btv-hdmi-init usr/local/bin/btv-led-ctl usr/local/bin/btv-web-hub \
 usr/local/bin/btv-ir-mouse-daemon usr/local/bin/btv-theme-switcher \
 usr/local/bin/btv-streaming-validator usr/local/bin/btv-expand-rootfs usr/local/bin/btv-appliance-ctl \
-usr/local/bin/btv-settings-gui usr/local/bin/btv-app-menu \
+usr/local/bin/btv-settings-gui usr/local/bin/btv-app-menu usr/local/bin/btv-account-hub \
 usr/local/bin/btv-mode-switch usr/local/bin/btv-start-linuxtv usr/local/bin/btv-linuxtv-init usr/local/bin/btv-linuxtv-setup";
 
 #[derive(Debug, Clone)]
@@ -85,7 +91,7 @@ pub fn compute_stage_manifest(ctx: &AppContext, rootfs_dir: &Path) -> Result<Ota
         }
         let rel = entry.path().strip_prefix(rootfs_dir)?;
         let rel_unix = format!("/{}", rel.to_string_lossy().replace('\\', "/"));
-        if rel_unix == "/etc/btv/manifest.json" {
+        if rel_unix == "/etc/linuxbox/manifest.json" {
             continue;
         }
         let data = fs::read(entry.path())
@@ -94,6 +100,7 @@ pub fn compute_stage_manifest(ctx: &AppContext, rootfs_dir: &Path) -> Result<Ota
     }
 
     let mut summary = String::new();
+    let _ = writeln!(summary, "edition={}", ctx.plan.effective_edition_id());
     let _ = writeln!(summary, "board={}", ctx.board.id);
     let _ = writeln!(summary, "profiles={}", ctx.config.profiles.join(","));
     for (k, v) in &files {
@@ -113,8 +120,8 @@ fn path_touches_x11_session(path: &str) -> bool {
     path.ends_with("/.xinitrc")
         || path.ends_with("/Xwrapper.config")
         || path.ends_with("/00-keyboard.conf")
-        || path.ends_with("/btv-autologin")
-        || path.ends_with("/btv-start-desktop")
+        || path.ends_with("/autologin")
+        || path.ends_with("/start-desktop")
 }
 
 pub fn diff_manifests(remote: Option<&OtaManifest>, local: &OtaManifest) -> ManifestDiff {
@@ -157,8 +164,8 @@ fn build_apply_ota_script(ctx: &AppContext, opts: &OtaOptions) -> String {
     let svc_sysinit = ctx.plan.openrc.sysinit.join(" ");
     let svc_boot = ctx.plan.openrc.boot.join(" ");
     let svc_default = ctx.plan.openrc.default.join(" ");
-    let mirror = &ctx.sources.alpine.mirror;
-    let branch = &ctx.sources.alpine.branch;
+    let mirror = &ctx.sources.rootfs.mirror;
+    let branch = &ctx.sources.rootfs.branch;
     let host_epoch = Utc::now().timestamp();
     let host_utc = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let skip_pkgs = if opts.skip_packages { 1 } else { 0 };
@@ -173,20 +180,20 @@ fn build_apply_ota_script(ctx: &AppContext, opts: &OtaOptions) -> String {
 set -u
 umask 022
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-STAGE="/tmp/btv_ota/rootfs"
-LOCK_DIR="/run/btv-ota.lock"
-BTV_USER="{user}"
-BTV_HOST="{hostname}"
+STAGE="/tmp/linuxbox_ota/rootfs"
+LOCK_DIR="/run/linuxbox-ota.lock"
+LINUXBOX_USER="{user}"
+LINUXBOX_HOST="{hostname}"
 HOST_EPOCH="{host_epoch}"
 HOST_UTC="{host_utc}"
 SKIP_PKGS="{skip_pkgs}"
 DO_BACKUP="{do_backup}"
 FORCE_X_RESTART="{force_x}"
 HAS_LINUXTV="{has_linuxtv}"
-BTV_CMA_MB="{cma_mb}"
+LINUXBOX_CMA_MB="{cma_mb}"
 
 cleanup_ota() {{
-    rm -rf "$LOCK_DIR" /tmp/btv_ota 2>/dev/null || true
+    rm -rf "$LOCK_DIR" /tmp/linuxbox_ota 2>/dev/null || true
 }}
 trap cleanup_ota EXIT
 
@@ -205,6 +212,12 @@ ps_all() {{
     ps -eo "$@" 2>/dev/null || ps -o "$@" 2>/dev/null
 }}
 
+WAS_LINUXTV=0
+CUR_MODE=$(cat /run/linuxbox-session-mode /run/btv-session-mode 2>/dev/null | head -n1 | tr -d ' \t\r\n')
+if [ "$CUR_MODE" = "linuxtv" ] || pidof kodi-gbm >/dev/null 2>&1 || pidof kodi.bin >/dev/null 2>&1; then
+    WAS_LINUXTV=1
+fi
+
 for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
     [ -f "$g" ] && echo "performance" > "$g" 2>/dev/null || true
 done
@@ -212,8 +225,11 @@ done
 mount -o remount,rw / 2>/dev/null || true
 
 if [ "$DO_BACKUP" -eq 1 ]; then
-    mkdir -p /var/backups/btv
-    BACKUP_PATH="/var/backups/btv/pre_$(date -u +%Y%m%d_%H%M%S 2>/dev/null || echo 0).tar.gz"
+    mkdir -p /var/backups/linuxbox
+    if [ -s /var/backups/btv/emmc_bootloader_4mb_orig.img ] && [ ! -s /var/backups/linuxbox/emmc_bootloader_4mb_orig.img ]; then
+        cp -p /var/backups/btv/emmc_bootloader_4mb_orig.img /var/backups/linuxbox/emmc_bootloader_4mb_orig.img 2>/dev/null || true
+    fi
+    BACKUP_PATH="/var/backups/linuxbox/pre_$(date -u +%Y%m%d_%H%M%S 2>/dev/null || echo 0).tar.gz"
     ITEMS=""
     for p in {backup_items}; do
         [ -e "/$p" ] && ITEMS="$ITEMS $p"
@@ -223,30 +239,42 @@ if [ "$DO_BACKUP" -eq 1 ]; then
         echo "[OTA_BACKUP_PATH] $BACKUP_PATH"
     fi
     BCOUNT=0
-    for bf in $(ls -1t /var/backups/btv/pre_*.tar.gz 2>/dev/null); do
+    for bf in $(ls -1t /var/backups/linuxbox/pre_*.tar.gz /var/backups/btv/pre_*.tar.gz 2>/dev/null); do
         BCOUNT=$((BCOUNT + 1))
         [ "$BCOUNT" -gt 3 ] && rm -f "$bf" 2>/dev/null || true
     done
 fi
 
 rmmod ssv6051 2>/dev/null || modprobe -r ssv6051 2>/dev/null || true
-start-stop-daemon --stop --pidfile /run/btv-led-ctl.pid 2>/dev/null || true
-start-stop-daemon --stop --pidfile /run/btv-web-hub.pid 2>/dev/null || true
+for pfile in /run/btv-led-ctl.pid /run/btv-web-hub.pid /run/linuxbox-led-ctl.pid /run/linuxbox-web-hub.pid; do
+    start-stop-daemon --stop --pidfile "$pfile" 2>/dev/null || true
+done
+for old_svc in btv-ir-remote btv-boot-ready btv-performance btv-leds-early ir-remote boot-ready; do
+    [ -x "/etc/init.d/$old_svc" ] && "/etc/init.d/$old_svc" stop >/dev/null 2>&1 || true
+done
 
 echo ">>> [1/6] Instalando binarios e scripts em /usr/local/bin..."
-mkdir -p /usr/local/bin /etc/btv /etc/init.d /etc/conf.d /etc/X11/xorg.conf.d /etc/firefox/policies /etc/rc_keymaps /etc/modprobe.d /etc/modules-load.d /etc/udev/rules.d /etc/NetworkManager/conf.d /etc/NetworkManager/system-connections /etc/polkit-1/rules.d /etc/chrony /etc/nftables.d /var/lib/chrony /var/lib/misc /etc/dnsmasq.d /etc/sudoers.d /usr/share/backgrounds
+mkdir -p /usr/local/bin /usr/local/lib /etc/linuxbox /etc/init.d /etc/conf.d /etc/X11/xorg.conf.d /etc/firefox/policies /etc/rc_keymaps /etc/modprobe.d /etc/modules-load.d /etc/udev/rules.d /etc/NetworkManager/conf.d /etc/NetworkManager/system-connections /etc/polkit-1/rules.d /etc/chrony /etc/nftables.d /var/lib/chrony /var/lib/misc /etc/dnsmasq.d /etc/sudoers.d /usr/share/backgrounds
 cp -rf "$STAGE/usr/local/bin/." /usr/local/bin/ 2>/dev/null || true
-chown root:root /usr/local/bin/btv-* 2>/dev/null || true
-chmod 755 /usr/local/bin/btv-* 2>/dev/null || true
+for lb_bin in account-hub app-menu appliance-ctl autologin enter-loader expand-rootfs hdmi-init ir-mouse-daemon led-ctl linuxtv-init linuxtv-setup mode-switch open-url settings-gui start-desktop start-linuxtv streaming-validator theme-switcher web-hub; do
+    [ -e "/usr/local/bin/$lb_bin" ] && chown root:root "/usr/local/bin/$lb_bin" && chmod 755 "/usr/local/bin/$lb_bin" 2>/dev/null || true
+done
+if [ -f /usr/local/lib/libbtv-wvcompat.so ] && [ ! -e /usr/local/lib/liblinuxbox-wvcompat.so ]; then
+    ln -sfn /usr/local/lib/libbtv-wvcompat.so /usr/local/lib/liblinuxbox-wvcompat.so 2>/dev/null || true
+fi
+if [ -d /usr/local/lib/btv-ffmpeg-v4l2request ] && [ ! -e /usr/local/lib/linuxbox-ffmpeg-v4l2request ]; then
+    ln -sfn /usr/local/lib/btv-ffmpeg-v4l2request /usr/local/lib/linuxbox-ffmpeg-v4l2request 2>/dev/null || true
+fi
+rm -f /usr/local/bin/btv-* 2>/dev/null || true
 
-if [ -x /usr/local/bin/btv-expand-rootfs ]; then
-    /usr/bin/python3 /usr/local/bin/btv-expand-rootfs 2>/dev/null || true
+if [ -x /usr/local/bin/expand-rootfs ]; then
+    /usr/bin/python3 /usr/local/bin/expand-rootfs 2>/dev/null || true
 fi
 
-echo ">>> [2/6] Aplicando configuracoes SSOT (runtime.env, leds.conf, asound.conf, X11, desktop)..."
-echo "$BTV_HOST" > /etc/hostname
-hostname "$BTV_HOST" 2>/dev/null || true
-cp -rf "$STAGE/etc/btv/." /etc/btv/ 2>/dev/null || true
+echo ">>> [2/6] Aplicando configuracoes SSOT (runtime.env, leds.conf, ir-actions.json, asound.conf, X11, desktop)..."
+echo "$LINUXBOX_HOST" > /etc/hostname
+hostname "$LINUXBOX_HOST" 2>/dev/null || true
+cp -rf "$STAGE/etc/linuxbox/." /etc/linuxbox/ 2>/dev/null || true
 cp -rf "$STAGE/etc/firefox/." /etc/firefox/ 2>/dev/null || true
 cp -rf "$STAGE/etc/X11/." /etc/X11/ 2>/dev/null || true
 cp -rf "$STAGE/etc/rc_keymaps/." /etc/rc_keymaps/ 2>/dev/null || true
@@ -254,7 +282,14 @@ cp -rf "$STAGE/etc/modprobe.d/." /etc/modprobe.d/ 2>/dev/null || true
 cp -rf "$STAGE/etc/modules-load.d/." /etc/modules-load.d/ 2>/dev/null || true
 cp -rf "$STAGE/etc/udev/." /etc/udev/ 2>/dev/null || true
 cp -rf "$STAGE/etc/NetworkManager/." /etc/NetworkManager/ 2>/dev/null || true
-rm -f /etc/NetworkManager/conf.d/10-btv-wifi-dhcp.conf 2>/dev/null || true
+rm -f /etc/NetworkManager/conf.d/10-btv-wifi.conf \
+      /etc/NetworkManager/conf.d/10-btv-wifi-dhcp.conf \
+      /etc/NetworkManager/system-connections/btv-eth0.nmconnection \
+      /etc/nftables.d/60_btv_appliance.nft \
+      /etc/modprobe.d/btv-rk3229.conf \
+      /etc/modules-load.d/btv-rk3229.conf \
+      /etc/polkit-1/rules.d/50-btv-desktop.rules 2>/dev/null || true
+[ -s /etc/linuxbox/runtime.env ] && rm -rf /etc/btv 2>/dev/null || true
 [ -d "$STAGE/etc/polkit-1/rules.d" ] && cp -rf "$STAGE/etc/polkit-1/rules.d/." /etc/polkit-1/rules.d/ 2>/dev/null || true
 cp -rf "$STAGE/etc/chrony/." /etc/chrony/ 2>/dev/null || true
 [ -d "$STAGE/etc/nftables.d" ] && cp -rf "$STAGE/etc/nftables.d/." /etc/nftables.d/ 2>/dev/null || true
@@ -263,13 +298,14 @@ cp -rf "$STAGE/etc/sysctl.conf" /etc/sysctl.conf 2>/dev/null || true
 [ -f "$STAGE/etc/asound.conf" ] && cp -f "$STAGE/etc/asound.conf" /etc/asound.conf 2>/dev/null || true
 [ -d "$STAGE/usr/share/pixmaps" ] && cp -rf "$STAGE/usr/share/pixmaps/." /usr/share/pixmaps/ 2>/dev/null || true
 [ -d "$STAGE/usr/share/applications" ] && cp -rf "$STAGE/usr/share/applications/." /usr/share/applications/ 2>/dev/null || true
+rm -f /usr/share/applications/*-nura-*.desktop /usr/share/pixmaps/nura_*.svg 2>/dev/null || true
 
-chown -R root:root /etc/btv /etc/X11 /etc/firefox /etc/chrony /etc/nftables.d /etc/NetworkManager/system-connections /etc/polkit-1/rules.d 2>/dev/null || true
-chown root:root /etc/asound.conf /etc/sysctl.conf /etc/NetworkManager/conf.d/10-btv-wifi.conf 2>/dev/null || true
+chown -R root:root /etc/linuxbox /etc/X11 /etc/firefox /etc/chrony /etc/nftables.d /etc/NetworkManager/system-connections /etc/polkit-1/rules.d 2>/dev/null || true
+chown root:root /etc/asound.conf /etc/sysctl.conf /etc/NetworkManager/conf.d/10-linuxbox-wifi.conf 2>/dev/null || true
 chmod 700 /etc/NetworkManager/system-connections 2>/dev/null || true
 chmod 600 /etc/NetworkManager/system-connections/*.nmconnection 2>/dev/null || true
-chmod 644 /etc/btv/leds.conf /etc/btv/runtime.env /etc/btv/btv-leds-overlay.dts /etc/btv/manifest.json /etc/btv/profiles.json /etc/btv/sources.json /etc/chrony/chrony.conf /etc/nftables.d/60_btv_appliance.nft /etc/NetworkManager/conf.d/10-btv-wifi.conf /etc/polkit-1/rules.d/*.rules /etc/asound.conf /etc/sysctl.conf /etc/locale.conf /etc/vconsole.conf 2>/dev/null || true
-chmod 755 /etc/X11 /etc/X11/xorg.conf.d /etc/btv /etc/btv/xinitrc /etc/firefox /etc/firefox/policies \
+chmod 644 /etc/linuxbox/leds.conf /etc/linuxbox/runtime.env /etc/linuxbox/linuxbox-leds-overlay.dts /etc/linuxbox/ir-actions.json /etc/linuxbox/default-mode /etc/linuxbox/manifest.json /etc/linuxbox/profiles.json /etc/linuxbox/sources.json /etc/chrony/chrony.conf /etc/nftables.d/60_linuxbox_appliance.nft /etc/NetworkManager/conf.d/10-linuxbox-wifi.conf /etc/polkit-1/rules.d/*.rules /etc/asound.conf /etc/sysctl.conf /etc/locale.conf /etc/vconsole.conf 2>/dev/null || true
+chmod 755 /etc/X11 /etc/X11/xorg.conf.d /etc/linuxbox /etc/linuxbox/xinitrc /etc/firefox /etc/firefox/policies \
           /etc/init.d /etc/udev /etc/udev/rules.d /etc/rc_keymaps /etc/modprobe.d \
           /etc/modules-load.d /etc/NetworkManager /etc/NetworkManager/conf.d /etc/polkit-1 /etc/polkit-1/rules.d /etc/chrony /etc/nftables.d /etc/conf.d \
           /usr/local/bin /usr/share/pixmaps /usr/share/applications /usr/share/backgrounds 2>/dev/null || true
@@ -300,70 +336,93 @@ with open(out, "wb") as f:
 EOF_WALL
 fi
 chmod 644 /usr/share/backgrounds/nura_cyber_hd.ppm 2>/dev/null || true
-[ -x /usr/local/bin/btv-theme-switcher ] && /usr/local/bin/btv-theme-switcher --ensure-only >/dev/null 2>&1 || true
+[ -x /usr/local/bin/theme-switcher ] && /usr/local/bin/theme-switcher --ensure-only >/dev/null 2>&1 || true
 chmod -R a+rX /usr/share/e16/themes 2>/dev/null || true
 
-[ -x /usr/local/bin/btv-led-ctl ] && /usr/bin/python3 /usr/local/bin/btv-led-ctl --busy >/dev/null 2>&1 || true
+[ -x /usr/local/bin/led-ctl ] && /usr/bin/python3 /usr/local/bin/led-ctl --busy >/dev/null 2>&1 || true
 
-if ! grep -q "^$BTV_USER:" /etc/passwd 2>/dev/null; then
+if ! grep -q "^$LINUXBOX_USER:" /etc/passwd 2>/dev/null; then
     if grep -q "^tvbox:" /etc/passwd 2>/dev/null; then
-        sed -i "s|^tvbox:|${{BTV_USER}}:|g; s|/home/tvbox|/home/${{BTV_USER}}|g" /etc/passwd 2>/dev/null || true
-        [ -f /etc/shadow ] && sed -i "s|^tvbox:|${{BTV_USER}}:|g" /etc/shadow 2>/dev/null || true
-        [ -f /etc/group ] && sed -i "s|tvbox|${{BTV_USER}}|g" /etc/group 2>/dev/null || true
+        sed -i "s|^tvbox:|${{LINUXBOX_USER}}:|g; s|/home/tvbox|/home/${{LINUXBOX_USER}}|g" /etc/passwd 2>/dev/null || true
+        [ -f /etc/shadow ] && sed -i "s|^tvbox:|${{LINUXBOX_USER}}:|g" /etc/shadow 2>/dev/null || true
+        [ -f /etc/group ] && sed -i "s|tvbox|${{LINUXBOX_USER}}|g" /etc/group 2>/dev/null || true
     elif command -v adduser >/dev/null 2>&1; then
-        adduser -D -s /bin/sh "$BTV_USER" 2>/dev/null || true
+        adduser -D -s /bin/sh "$LINUXBOX_USER" 2>/dev/null || true
     fi
 fi
 if command -v addgroup >/dev/null 2>&1; then
     for grp in wheel video audio input plugdev netdev; do
-        addgroup "$BTV_USER" "$grp" >/dev/null 2>&1 || true
+        addgroup "$LINUXBOX_USER" "$grp" >/dev/null 2>&1 || true
     done
 elif command -v usermod >/dev/null 2>&1; then
-    usermod -aG video,audio,input,plugdev,netdev "$BTV_USER" >/dev/null 2>&1 || true
+    usermod -aG video,audio,input,plugdev,netdev "$LINUXBOX_USER" >/dev/null 2>&1 || true
 fi
 
-mkdir -p "/home/$BTV_USER"
-[ -d "$STAGE/home/$BTV_USER" ] && cp -rf "$STAGE/home/$BTV_USER/." "/home/$BTV_USER/" 2>/dev/null || true
+mkdir -p "/home/$LINUXBOX_USER/.config/linuxbox"
+for cfgf in accounts.json ytfree.json; do
+    if [ -f "/home/$LINUXBOX_USER/.config/btv/$cfgf" ] && [ ! -f "/home/$LINUXBOX_USER/.config/linuxbox/$cfgf" ]; then
+        cp -p "/home/$LINUXBOX_USER/.config/btv/$cfgf" "/home/$LINUXBOX_USER/.config/linuxbox/$cfgf" 2>/dev/null || true
+    fi
+done
+[ -d "$STAGE/home/$LINUXBOX_USER" ] && cp -rf "$STAGE/home/$LINUXBOX_USER/." "/home/$LINUXBOX_USER/" 2>/dev/null || true
+rm -f "/home/$LINUXBOX_USER/Desktop/"*-nura-*.desktop 2>/dev/null || true
 [ -d "$STAGE/root" ] && cp -rf "$STAGE/root/." /root/ 2>/dev/null || true
-chmod +x "/home/$BTV_USER/.xinitrc" /root/.xinitrc 2>/dev/null || true
-echo "$BTV_USER ALL=(ALL) NOPASSWD: ALL" > "/etc/sudoers.d/$BTV_USER"
-chmod 440 "/etc/sudoers.d/$BTV_USER" 2>/dev/null || true
+chmod +x "/home/$LINUXBOX_USER/.xinitrc" /root/.xinitrc 2>/dev/null || true
+chmod 600 "/home/$LINUXBOX_USER/.config/linuxbox/accounts.json" 2>/dev/null || true
+echo "$LINUXBOX_USER ALL=(ALL) NOPASSWD: ALL" > "/etc/sudoers.d/$LINUXBOX_USER"
+chmod 440 "/etc/sudoers.d/$LINUXBOX_USER" 2>/dev/null || true
 
-USER_UID=$(id -u "$BTV_USER" 2>/dev/null || echo 1000)
-USER_GID=$(id -g "$BTV_USER" 2>/dev/null || echo 1000)
+USER_UID=$(id -u "$LINUXBOX_USER" 2>/dev/null || echo 1000)
+USER_GID=$(id -g "$LINUXBOX_USER" 2>/dev/null || echo 1000)
 NEED_X_RESTART="$FORCE_X_RESTART"
 WM_OWNER=$(ps_all user,args | awk '/(e16|tint2)/ && !/awk/ {{print $1; exit}}')
-if [ -n "$WM_OWNER" ] && [ "$WM_OWNER" != "$BTV_USER" ]; then
+if [ -n "$WM_OWNER" ] && [ "$WM_OWNER" != "$LINUXBOX_USER" ]; then
     NEED_X_RESTART=1
 fi
-TTY1_ROOT=$(ps_all user,tty,args | awk '$1=="root" && ($2=="tty1" || $2=="/dev/tty1") && $3 ~ /(^|\/)(sh|ash|bash)$/ && $0 !~ /btv-autologin|startx|xinit/ {{print $1; exit}}')
-if [ -n "$TTY1_ROOT" ]; then
+if [ "$WAS_LINUXTV" -eq 0 ]; then
+    TTY1_ROOT=$(ps_all user,tty,args | awk '$1=="root" && ($2=="tty1" || $2=="/dev/tty1") && $3 ~ /(^|\/)(sh|ash|bash)$/ && $0 !~ /btv-autologin|autologin|startx|xinit/ {{print $1; exit}}')
+    if [ -n "$TTY1_ROOT" ]; then
+        NEED_X_RESTART=1
+    fi
+    if ! pidof e16 >/dev/null 2>&1 && ! pidof Xorg >/dev/null 2>&1 && [ -x /usr/local/bin/start-desktop ]; then
+        NEED_X_RESTART=1
+    fi
+fi
+if [ -f "/home/$LINUXBOX_USER/.Xauthority" ] && [ "$(stat -c '%u' "/home/$LINUXBOX_USER/.Xauthority" 2>/dev/null || echo "$USER_UID")" -ne "$USER_UID" ]; then
     NEED_X_RESTART=1
 fi
-if ! pidof e16 >/dev/null 2>&1 && ! pidof Xorg >/dev/null 2>&1 && [ -x /usr/local/bin/btv-start-desktop ]; then
-    NEED_X_RESTART=1
-fi
-if [ -f "/home/$BTV_USER/.Xauthority" ] && [ "$(stat -c '%u' "/home/$BTV_USER/.Xauthority" 2>/dev/null || echo "$USER_UID")" -ne "$USER_UID" ]; then
-    NEED_X_RESTART=1
-fi
-chown -R "${{USER_UID}}:${{USER_GID}}" "/home/$BTV_USER" 2>/dev/null || true
-[ -d "/home/$BTV_USER/.ssh" ] && chmod 700 "/home/$BTV_USER/.ssh" && chmod 600 "/home/$BTV_USER/.ssh/authorized_keys" 2>/dev/null || true
+chown -R "${{USER_UID}}:${{USER_GID}}" "/home/$LINUXBOX_USER" 2>/dev/null || true
+[ -d "/home/$LINUXBOX_USER/.ssh" ] && chmod 700 "/home/$LINUXBOX_USER/.ssh" && chmod 600 "/home/$LINUXBOX_USER/.ssh/authorized_keys" 2>/dev/null || true
 [ -d "/root/.ssh" ] && chmod 700 "/root/.ssh" && chmod 600 "/root/.ssh/authorized_keys" 2>/dev/null || true
 
 if command -v apk >/dev/null 2>&1; then
     echo ">>> [3/6] Configurando repositorios Alpine + OpenRC..."
     cp -rf "$STAGE/etc/init.d/." /etc/init.d/ 2>/dev/null || true
-    chown root:root /etc/init.d/btv-* 2>/dev/null || true
+    for svc in leds-early box-performance ir-remote boot-ready; do
+        [ -f "/etc/init.d/$svc" ] && chown root:root "/etc/init.d/$svc" && chmod +x "/etc/init.d/$svc" 2>/dev/null || true
+    done
     chmod 755 /etc/init.d 2>/dev/null || true
-    chmod +x /etc/init.d/btv-* 2>/dev/null || true
-    [ -f /etc/inittab ] && sed -i 's|^tty1::respawn:.*|tty1::respawn:/sbin/getty -n -l /usr/local/bin/btv-autologin 38400 tty1 linux|g' /etc/inittab 2>/dev/null || true
+    [ -f /etc/inittab ] && sed -i 's|^tty1::respawn:.*|tty1::respawn:/sbin/getty -n -l /usr/local/bin/autologin 38400 tty1 linux|g' /etc/inittab 2>/dev/null || true
+    kill -HUP 1 2>/dev/null || true
 
     rm -f /etc/runlevels/boot/hwclock /etc/runlevels/boot/postmarketos-zram-swap /etc/runlevels/default/postmarketos-zram-swap \
           /etc/runlevels/boot/zram-init /etc/runlevels/default/zram-init /etc/runlevels/default/alsa \
-          /etc/runlevels/default/swapfile /etc/runlevels/default/btv-performance /etc/runlevels/default/dbus \
-          /etc/runlevels/boot/btv-leds-early /etc/runlevels/default/btv-leds-early \
-          /etc/runlevels/sysinit/btv-boot-ready /etc/runlevels/boot/btv-boot-ready \
+          /etc/runlevels/default/swapfile /etc/runlevels/default/box-performance /etc/runlevels/default/dbus \
+          /etc/runlevels/boot/leds-early /etc/runlevels/default/leds-early \
+          /etc/runlevels/sysinit/boot-ready /etc/runlevels/boot/boot-ready \
+          /etc/runlevels/sysinit/btv-* /etc/runlevels/boot/btv-* /etc/runlevels/default/btv-* \
+          /etc/init.d/btv-leds-early /etc/init.d/btv-performance /etc/init.d/btv-ir-remote /etc/init.d/btv-boot-ready \
           /etc/init.d/zram-init /etc/init.d/postmarketos-zram-swap 2>/dev/null || true
+
+    for bloat in sleep-inhibitor haveged mpd shairport-sync mosquitto; do
+        case " {svc_default} " in
+            *" $bloat "*) ;;
+            *)
+                [ -x "/etc/init.d/$bloat" ] && rc-service "$bloat" stop >/dev/null 2>&1 || true
+                rm -f "/etc/runlevels/default/$bloat" "/etc/runlevels/boot/$bloat" "/etc/runlevels/sysinit/$bloat" 2>/dev/null || true
+                ;;
+        esac
+    done
 
     mkdir -p /etc/runlevels/sysinit /etc/runlevels/boot /etc/runlevels/default
     for s in {svc_sysinit}; do [ -f "/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "/etc/runlevels/sysinit/$s" 2>/dev/null || true; done
@@ -450,25 +509,25 @@ elif command -v apt-get >/dev/null 2>&1; then
 fi
 
 if [ -x /bin/bash ]; then
-    sed -i "s|^\(${{BTV_USER}}:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:\).*|\1/bin/bash|" /etc/passwd 2>/dev/null || true
-    if [ ! -f "/home/$BTV_USER/.bashrc" ]; then
-        cat << 'EOF_BASHRC' > "/home/$BTV_USER/.bashrc"
+    sed -i "s|^\(${{LINUXBOX_USER}}:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:\).*|\1/bin/bash|" /etc/passwd 2>/dev/null || true
+    if [ ! -f "/home/$LINUXBOX_USER/.bashrc" ]; then
+        cat << 'EOF_BASHRC' > "/home/$LINUXBOX_USER/.bashrc"
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export PS1='\u@\h:\w\$ '
 [ -f /usr/share/bash-completion/bash_completion ] && . /usr/share/bash-completion/bash_completion
 EOF_BASHRC
-        chown "${{USER_UID}}:${{USER_GID}}" "/home/$BTV_USER/.bashrc" 2>/dev/null || true
+        chown "${{USER_UID}}:${{USER_GID}}" "/home/$LINUXBOX_USER/.bashrc" 2>/dev/null || true
     fi
 fi
 
 echo ">>> [5/6] Aplicando HDMI, sysctl, tema e servicos..."
 sysctl -p /etc/sysctl.conf >/dev/null 2>&1 || true
-/usr/local/bin/btv-hdmi-init 2>/dev/null || true
-if [ -x /etc/init.d/btv-performance ]; then
-    /etc/init.d/btv-performance restart 2>/dev/null || true
+/usr/local/bin/hdmi-init 2>/dev/null || true
+if [ -x /etc/init.d/box-performance ]; then
+    /etc/init.d/box-performance restart 2>/dev/null || true
 fi
-if [ -x /etc/init.d/btv-ir-remote ]; then
-    /etc/init.d/btv-ir-remote restart 2>/dev/null || true
+if [ -x /etc/init.d/ir-remote ]; then
+    /etc/init.d/ir-remote restart 2>/dev/null || true
 fi
 if [ -x /etc/init.d/chronyd ]; then
     rc-service chronyd restart >/dev/null 2>&1 || rc-service chronyd start >/dev/null 2>&1 || true
@@ -485,16 +544,18 @@ fi
 killall -HUP dbus-daemon 2>/dev/null || true
 for s in {svc_default}; do
     case "$s" in
-        sshd|networkmanager|bluetooth|btv-ir-remote|chronyd) continue ;;
+        sshd|networkmanager|bluetooth|ir-remote|chronyd) continue ;;
     esac
-    if [ -x "/etc/init.d/$s" ] && ! rc-service "$s" status >/dev/null 2>&1; then
+    if [ "$s" = "boot-ready" ] && [ -x "/etc/init.d/$s" ]; then
+        /etc/init.d/boot-ready restart >/dev/null 2>&1 || true
+    elif [ -x "/etc/init.d/$s" ] && ! rc-service "$s" status >/dev/null 2>&1; then
         rc-service "$s" start >/dev/null 2>&1 || true
     fi
 done
 
 if [ "$NEED_X_RESTART" -eq 1 ]; then
-    echo ">>> Reiniciando sessao X11 antiga para usuario '$BTV_USER' (UID $USER_UID)..."
-    mkdir -p /run && printf 'desktop\n' > /run/btv-session-mode 2>/dev/null || true
+    echo ">>> Reiniciando sessao PCBox (X11) para usuario '$LINUXBOX_USER' (UID $USER_UID)..."
+    mkdir -p /run && printf 'pcbox\n' > /run/linuxbox-session-mode 2>/dev/null || true
     if pgrep -x kodi-gbm >/dev/null 2>&1 || pgrep -x kodi.bin >/dev/null 2>&1; then
         pkill -TERM -x kodi-gbm 2>/dev/null || true
         pkill -TERM -x kodi.bin 2>/dev/null || true
@@ -502,9 +563,9 @@ if [ "$NEED_X_RESTART" -eq 1 ]; then
         pkill -KILL -x kodi-gbm 2>/dev/null || true
         pkill -KILL -x kodi.bin 2>/dev/null || true
     fi
-    killall -TERM e16 tint2 pcmanfm Xorg X btv-theme-switcher eesh 2>/dev/null || true
+    killall -TERM e16 tint2 pcmanfm Xorg X theme-switcher eesh 2>/dev/null || true
     sleep 1
-    rm -f "/home/$BTV_USER/.Xauthority" /home/"$BTV_USER"/.serverauth.* /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
+    rm -f "/home/$LINUXBOX_USER/.Xauthority" /home/"$LINUXBOX_USER"/.serverauth.* /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
     TTY1_PIDS=$(ps_all pid,tty | awk '($2=="tty1" || $2=="/dev/tty1") {{print $1}}')
     if [ -z "$TTY1_PIDS" ]; then
         TTY1_PIDS=$(ps_all pid,args | awk '/tty1/ && !/awk/ {{print $1}}')
@@ -514,9 +575,9 @@ if [ "$NEED_X_RESTART" -eq 1 ]; then
         sleep 1
         kill -KILL $TTY1_PIDS 2>/dev/null || true
     fi
-    mkdir -p /run && printf 'desktop\n' > /run/btv-session-mode 2>/dev/null || true
+    mkdir -p /run && printf 'pcbox\n' > /run/linuxbox-session-mode 2>/dev/null || true
     kill -HUP 1 2>/dev/null || true
-elif pidof Xorg >/dev/null 2>&1 || pidof X >/dev/null 2>&1; then
+elif [ "$WAS_LINUXTV" -eq 0 ] && (pidof Xorg >/dev/null 2>&1 || pidof X >/dev/null 2>&1); then
     export DISPLAY=:0
     E16_PID=$(pidof e16 2>/dev/null | awk '{{print $1}}')
     DBUS_ADDR=""
@@ -524,45 +585,61 @@ elif pidof Xorg >/dev/null 2>&1 || pidof X >/dev/null 2>&1; then
         DBUS_ADDR=$(tr '\0' '\n' < "/proc/$E16_PID/environ" 2>/dev/null | awk -F= '$1=="DBUS_SESSION_BUS_ADDRESS"{{sub(/^[^=]*=/,""); print; exit}}')
     fi
     if [ -z "$DBUS_ADDR" ]; then
-        DBUS_PID=$(ps_all pid,user,args | awk -v u="$BTV_USER" '$2==u && /dbus-daemon.*--session/ && !/awk/{{print $1; exit}}')
+        DBUS_PID=$(ps_all pid,user,args | awk -v u="$LINUXBOX_USER" '$2==u && /dbus-daemon.*--session/ && !/awk/{{print $1; exit}}')
         if [ -n "$DBUS_PID" ] && [ -r "/proc/$DBUS_PID/environ" ]; then
             DBUS_ADDR=$(tr '\0' '\n' < "/proc/$DBUS_PID/environ" 2>/dev/null | awk -F= '$1=="DBUS_SESSION_BUS_ADDRESS"{{sub(/^[^=]*=/,""); print; exit}}')
         fi
     fi
-    XRT="/tmp/btv-runtime-$USER_UID"
-    mkdir -p "$XRT" "/home/$BTV_USER/Desktop" "/home/$BTV_USER/.config" 2>/dev/null || true
-    chown "${{USER_UID}}:${{USER_GID}}" "$XRT" "/home/$BTV_USER/Desktop" "/home/$BTV_USER/.config" 2>/dev/null || true
+    XRT="/tmp/linuxbox-runtime-$USER_UID"
+    mkdir -p "$XRT" "/home/$LINUXBOX_USER/Desktop" "/home/$LINUXBOX_USER/.config" 2>/dev/null || true
+    chown "${{USER_UID}}:${{USER_GID}}" "$XRT" "/home/$LINUXBOX_USER/Desktop" "/home/$LINUXBOX_USER/.config" 2>/dev/null || true
     chmod 700 "$XRT" 2>/dev/null || true
-    if [ ! -s "/home/$BTV_USER/.config/user-dirs.dirs" ]; then
-        printf 'XDG_DESKTOP_DIR="$HOME/Desktop"\n' > "/home/$BTV_USER/.config/user-dirs.dirs" 2>/dev/null || true
-        chown "${{USER_UID}}:${{USER_GID}}" "/home/$BTV_USER/.config/user-dirs.dirs" 2>/dev/null || true
+    if [ ! -s "/home/$LINUXBOX_USER/.config/user-dirs.dirs" ]; then
+        printf 'XDG_DESKTOP_DIR="$HOME/Desktop"\n' > "/home/$LINUXBOX_USER/.config/user-dirs.dirs" 2>/dev/null || true
+        chown "${{USER_UID}}:${{USER_GID}}" "/home/$LINUXBOX_USER/.config/user-dirs.dirs" 2>/dev/null || true
     fi
     if command -v su-exec >/dev/null 2>&1; then
-        XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$BTV_USER" /usr/local/bin/btv-theme-switcher >/dev/null 2>&1 || true
+        XAUTHORITY="/home/$LINUXBOX_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$LINUXBOX_USER" /usr/local/bin/theme-switcher >/dev/null 2>&1 || true
         if [ -s /usr/share/backgrounds/nura_cyber_hd.ppm ] && command -v feh >/dev/null 2>&1; then
-            XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" su-exec "$BTV_USER" feh --bg-scale /usr/share/backgrounds/nura_cyber_hd.ppm >/dev/null 2>&1 || true
+            XAUTHORITY="/home/$LINUXBOX_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" su-exec "$LINUXBOX_USER" feh --bg-scale /usr/share/backgrounds/nura_cyber_hd.ppm >/dev/null 2>&1 || true
         fi
         killall pcmanfm tint2 volumeicon nm-applet blueman-applet 2>/dev/null || true
-        XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$BTV_USER" nohup pcmanfm --desktop --profile default </dev/null >/tmp/btv-pcmanfm.log 2>&1 &
-        XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$BTV_USER" nohup tint2 </dev/null >/dev/null 2>&1 &
+        XAUTHORITY="/home/$LINUXBOX_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$LINUXBOX_USER" nohup pcmanfm --desktop --profile default </dev/null >/tmp/linuxbox-pcmanfm.log 2>&1 &
+        XAUTHORITY="/home/$LINUXBOX_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$LINUXBOX_USER" nohup tint2 </dev/null >/dev/null 2>&1 &
         sleep 1
         if command -v volumeicon >/dev/null 2>&1; then
-            XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$BTV_USER" nohup volumeicon </dev/null >/tmp/btv-volumeicon.log 2>&1 &
+            XAUTHORITY="/home/$LINUXBOX_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$LINUXBOX_USER" nohup volumeicon </dev/null >/tmp/linuxbox-volumeicon.log 2>&1 &
         fi
         if command -v nm-applet >/dev/null 2>&1; then
-            XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$BTV_USER" nohup nm-applet </dev/null >/tmp/btv-nm-applet.log 2>&1 &
+            XAUTHORITY="/home/$LINUXBOX_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$LINUXBOX_USER" nohup nm-applet </dev/null >/tmp/linuxbox-nm-applet.log 2>&1 &
         fi
         if command -v blueman-applet >/dev/null 2>&1 && ls /sys/class/bluetooth/hci* >/dev/null 2>&1; then
-            XAUTHORITY="/home/$BTV_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$BTV_USER" nohup blueman-applet </dev/null >/tmp/btv-blueman-applet.log 2>&1 &
+            XAUTHORITY="/home/$LINUXBOX_USER/.Xauthority" XDG_RUNTIME_DIR="$XRT" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" su-exec "$LINUXBOX_USER" nohup blueman-applet </dev/null >/tmp/linuxbox-blueman-applet.log 2>&1 &
         fi
     fi
 fi
 
-if [ -x /usr/local/bin/btv-linuxtv-init ] && command -v python3 >/dev/null 2>&1; then
+if [ "$WAS_LINUXTV" -eq 1 ] && [ "$NEED_X_RESTART" -eq 0 ]; then
+    echo ">>> Recarregando LinuxTV GBM (parando Kodi antes do bootstrap para preservar guisettings/skin.linuxbox)..."
+    if pgrep -x kodi-gbm >/dev/null 2>&1 || pgrep -x kodi.bin >/dev/null 2>&1; then
+        pkill -TERM -x kodi-gbm 2>/dev/null || true
+        pkill -TERM -x kodi.bin 2>/dev/null || true
+        i=0
+        while [ "$i" -lt 10 ]; do
+            pgrep -x kodi-gbm >/dev/null 2>&1 || pgrep -x kodi.bin >/dev/null 2>&1 || break
+            sleep 0.5
+            i=$((i + 1))
+        done
+        pkill -KILL -x kodi-gbm 2>/dev/null || true
+        pkill -KILL -x kodi.bin 2>/dev/null || true
+    fi
+fi
+
+if [ -x /usr/local/bin/linuxtv-init ] && command -v python3 >/dev/null 2>&1; then
     if [ "$HAS_LINUXTV" -eq 1 ]; then
-        /usr/bin/python3 /usr/local/bin/btv-linuxtv-init --sync-extlinux --cma-mb "$BTV_CMA_MB" --include-linuxtv || true
+        /usr/bin/python3 /usr/local/bin/linuxtv-init --sync-extlinux --cma-mb "$LINUXBOX_CMA_MB" --include-linuxtv || true
     else
-        /usr/bin/python3 /usr/local/bin/btv-linuxtv-init --sync-extlinux --cma-mb "$BTV_CMA_MB" || true
+        /usr/bin/python3 /usr/local/bin/linuxtv-init --sync-extlinux --cma-mb "$LINUXBOX_CMA_MB" || true
     fi
 fi
 
@@ -570,16 +647,37 @@ if [ "$HAS_LINUXTV" -eq 1 ]; then
     if [ -d /usr/lib/kodi/addons ] && [ ! -e /usr/bin/addons ]; then
         ln -sfn /usr/lib/kodi/addons /usr/bin/addons 2>/dev/null || true
     fi
-    if [ "$SKIP_PKGS" -eq 0 ] && [ -x /usr/local/bin/btv-linuxtv-setup ] && command -v python3 >/dev/null 2>&1; then
-        /usr/bin/python3 /usr/local/bin/btv-linuxtv-setup --ensure-only --home "/home/$BTV_USER" || echo "  [aviso] btv-linuxtv-setup --ensure-only falhou (verifique rede/Widevine)"
-    elif [ -x /usr/local/bin/btv-linuxtv-init ] && command -v python3 >/dev/null 2>&1; then
-        /usr/bin/python3 /usr/local/bin/btv-linuxtv-init --home "/home/$BTV_USER" >/dev/null 2>&1 || true
+    if [ "$SKIP_PKGS" -eq 0 ] && [ -x /usr/local/bin/linuxtv-setup ] && command -v python3 >/dev/null 2>&1; then
+        /usr/bin/python3 /usr/local/bin/linuxtv-setup --ensure-only --home "/home/$LINUXBOX_USER" || echo "  [aviso] linuxtv-setup --ensure-only falhou (verifique rede/Widevine)"
+    elif [ -x /usr/local/bin/linuxtv-init ] && command -v python3 >/dev/null 2>&1; then
+        /usr/bin/python3 /usr/local/bin/linuxtv-init --home "/home/$LINUXBOX_USER" >/dev/null 2>&1 || true
+    fi
+    if [ "$WAS_LINUXTV" -eq 1 ] && [ "$NEED_X_RESTART" -eq 0 ] && [ -x /usr/local/bin/mode-switch ]; then
+        /usr/local/bin/mode-switch linuxtv >/dev/null 2>&1 || true
+        j=0
+        while [ "$j" -lt 20 ]; do
+            (pgrep -x kodi-gbm >/dev/null 2>&1 || pgrep -x kodi.bin >/dev/null 2>&1) && break
+            sleep 1
+            j=$((j + 1))
+        done
+        if command -v python3 >/dev/null 2>&1; then
+            k=0
+            while [ "$k" -lt 12 ]; do
+                if python3 -c "import urllib.request; r = urllib.request.Request('http://127.0.0.1:8085/jsonrpc', data=b'{{\"jsonrpc\":\"2.0\",\"method\":\"JSONRPC.Ping\",\"id\":1}}', headers={{'Content-Type':'application/json'}}); urllib.request.urlopen(r, timeout=1.5).read()" >/dev/null 2>&1; then
+                    break
+                fi
+                sleep 1
+                k=$((k + 1))
+            done
+        else
+            sleep 3
+        fi
     fi
 fi
 
 echo ">>> [6/6] Finalizando..."
 sync
-echo "[OTA_COMMIT_SUCCESS] host=$BTV_HOST user=$BTV_USER"
+echo "[OTA_COMMIT_SUCCESS] host=$LINUXBOX_HOST user=$LINUXBOX_USER"
 "#
     )
 }
@@ -625,14 +723,15 @@ pub fn build_ota_tar_gz_with_manifest(
     opts: &OtaOptions,
 ) -> Result<(Vec<u8>, OtaManifest)> {
     let seq = OTA_STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_stage = std::env::temp_dir().join(format!("btv_ota_stage_{}_{}", std::process::id(), seq));
+    let tmp_stage =
+        std::env::temp_dir().join(format!("linuxbox_ota_stage_{}_{}", std::process::id(), seq));
     render_to_dir(ctx, &tmp_stage)?;
 
     let rootfs = tmp_stage.join("rootfs");
     let manifest = compute_stage_manifest(ctx, &rootfs)?;
     let manifest_json = serde_json::to_string_pretty(&manifest)? + "\n";
-    fs::create_dir_all(rootfs.join("etc/btv"))?;
-    fs::write(rootfs.join("etc/btv/manifest.json"), manifest_json.as_bytes())?;
+    fs::create_dir_all(rootfs.join("etc/linuxbox"))?;
+    fs::write(rootfs.join("etc/linuxbox/manifest.json"), manifest_json.as_bytes())?;
 
     let apply_sh = build_apply_ota_script(ctx, opts).replace("\r\n", "\n");
     let encoder = GzEncoder::new(Vec::new(), Compression::default());
@@ -679,8 +778,13 @@ pub fn build_ota_tar_gz(ctx: &AppContext) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub fn fetch_remote_manifest(host: &str, cfg: &btv_schema::DeviceConfig) -> Option<OtaManifest> {
-    let out = run_ssh_command(host, cfg, "cat /etc/btv/manifest.json 2>/dev/null || true").ok()?;
+pub fn fetch_remote_manifest(host: &str, cfg: &linuxbox_schema::DeviceConfig) -> Option<OtaManifest> {
+    let out = run_ssh_command(
+        host,
+        cfg,
+        "if [ -f /etc/linuxbox/manifest.json ]; then cat /etc/linuxbox/manifest.json; elif [ -f /etc/btv/manifest.json ]; then cat /etc/btv/manifest.json; fi 2>/dev/null || true",
+    )
+    .ok()?;
     let raw = String::from_utf8_lossy(&out.stdout);
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -689,10 +793,13 @@ pub fn fetch_remote_manifest(host: &str, cfg: &btv_schema::DeviceConfig) -> Opti
     serde_json::from_str(trimmed).ok()
 }
 
-pub fn create_remote_snapshot(host: &str, cfg: &btv_schema::DeviceConfig) -> Result<Option<String>> {
+pub fn create_remote_snapshot(
+    host: &str,
+    cfg: &linuxbox_schema::DeviceConfig,
+) -> Result<Option<String>> {
     let snap_sh = format!(
-        r#"mkdir -p /var/backups/btv
-BACKUP_PATH="/var/backups/btv/pre_$(date -u +%Y%m%d_%H%M%S 2>/dev/null || echo 0).tar.gz"
+        r#"mkdir -p /var/backups/linuxbox
+BACKUP_PATH="/var/backups/linuxbox/pre_$(date -u +%Y%m%d_%H%M%S 2>/dev/null || echo 0).tar.gz"
 ITEMS=""
 for p in {BACKUP_SNAPSHOT_ITEMS}; do
     [ -e "/$p" ] && ITEMS="$ITEMS $p"
@@ -702,7 +809,7 @@ if [ -n "$ITEMS" ]; then
     echo "[OTA_BACKUP_PATH] $BACKUP_PATH"
 fi
 BCOUNT=0
-for bf in $(ls -1t /var/backups/btv/pre_*.tar.gz 2>/dev/null); do
+for bf in $(ls -1t /var/backups/linuxbox/pre_*.tar.gz 2>/dev/null); do
     BCOUNT=$((BCOUNT + 1))
     [ "$BCOUNT" -gt 3 ] && rm -f "$bf" 2>/dev/null || true
 done"#
@@ -730,11 +837,12 @@ done"#
 
 pub fn rollback_remote_backup(
     host: &str,
-    cfg: &btv_schema::DeviceConfig,
+    cfg: &linuxbox_schema::DeviceConfig,
     backup_path: &str,
 ) -> Result<()> {
     let trimmed = backup_path.trim();
-    if !trimmed.starts_with("/var/backups/btv/pre_")
+    if (!trimmed.starts_with("/var/backups/linuxbox/pre_")
+        && !trimmed.starts_with("/var/backups/btv/pre_"))
         || !trimmed.ends_with(".tar.gz")
         || trimmed.contains("..")
         || trimmed.contains('\'')
@@ -742,7 +850,7 @@ pub fn rollback_remote_backup(
         bail!("Refusing invalid backup path for rollback: '{trimmed}'");
     }
     let inner = format!(
-        "tar -xzf '{trimmed}' -C / && sysctl -p /etc/sysctl.conf >/dev/null 2>&1 || true; [ -x /etc/init.d/btv-performance ] && /etc/init.d/btv-performance restart >/dev/null 2>&1 || true; [ -x /etc/init.d/btv-ir-remote ] && /etc/init.d/btv-ir-remote restart >/dev/null 2>&1 || true; sync"
+        "tar -xzf '{trimmed}' -C / && sysctl -p /etc/sysctl.conf >/dev/null 2>&1 || true; [ -x /etc/init.d/box-performance ] && /etc/init.d/box-performance restart >/dev/null 2>&1 || true; [ -x /etc/init.d/ir-remote ] && /etc/init.d/ir-remote restart >/dev/null 2>&1 || true; sync"
     );
     let cmd = if cfg.user == "root" {
         inner
@@ -769,7 +877,7 @@ pub fn run_ota_with_options(
     if dry_run {
         let out_path = out_opt
             .map(PathBuf::from)
-            .unwrap_or_else(|| ctx.root.join(".btv").join("ota-dry-run.tar.gz"));
+            .unwrap_or_else(|| ctx.root.join(".linuxbox").join("ota-dry-run.tar.gz"));
         if let Some(parent) = out_path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -810,11 +918,11 @@ pub fn run_ota_with_options(
     }
 
     let remote_exec = if ctx.config.device.user == "root" {
-        "cat > /tmp/btv_ota_payload.tar.gz && rm -rf /tmp/btv_ota && mkdir -p /tmp/btv_ota && tar -xzf /tmp/btv_ota_payload.tar.gz -C /tmp/btv_ota && rm -f /tmp/btv_ota_payload.tar.gz && sh /tmp/btv_ota/apply_ota.sh".to_string()
+        "cat > /tmp/linuxbox_ota_payload.tar.gz && rm -rf /tmp/linuxbox_ota && mkdir -p /tmp/linuxbox_ota && tar -xzf /tmp/linuxbox_ota_payload.tar.gz -C /tmp/linuxbox_ota && rm -f /tmp/linuxbox_ota_payload.tar.gz && sh /tmp/linuxbox_ota/apply_ota.sh".to_string()
     } else {
         let pw = ctx.config.device.ssh_password.replace('\'', "'\\''");
         format!(
-            "cat > /tmp/btv_ota_payload.tar.gz && printf '%s\\n' '{pw}' | sudo -S sh -c 'rm -rf /tmp/btv_ota && mkdir -p /tmp/btv_ota && tar -xzf /tmp/btv_ota_payload.tar.gz -C /tmp/btv_ota && rm -f /tmp/btv_ota_payload.tar.gz && sh /tmp/btv_ota/apply_ota.sh'"
+            "cat > /tmp/linuxbox_ota_payload.tar.gz && printf '%s\\n' '{pw}' | sudo -S sh -c 'rm -rf /tmp/linuxbox_ota && mkdir -p /tmp/linuxbox_ota && tar -xzf /tmp/linuxbox_ota_payload.tar.gz -C /tmp/linuxbox_ota && rm -f /tmp/linuxbox_ota_payload.tar.gz && sh /tmp/linuxbox_ota/apply_ota.sh'"
         )
     };
 

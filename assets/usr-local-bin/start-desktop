@@ -1,62 +1,65 @@
 #!/bin/sh
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-[ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
+[ -f /etc/linuxbox/runtime.env ] && . /etc/linuxbox/runtime.env
 
-BTV_USER="${BTV_USER:-box}"
-export HOME="${HOME:-/home/$BTV_USER}"
-export XDG_RUNTIME_DIR="/tmp/btv-runtime-$(id -u)"
+LINUXBOX_USER="${LINUXBOX_USER:-box}"
+export HOME="${HOME:-/home/$LINUXBOX_USER}"
+export XDG_RUNTIME_DIR="/tmp/linuxbox-runtime-$(id -u)"
 mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 
 if [ "$(id -u)" -eq 0 ]; then
-    /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
-    rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 /tmp/btv-volumeicon.log /tmp/btv-nm-applet.log /tmp/btv-pcmanfm.log 2>/dev/null || true
+    /usr/local/bin/hdmi-init >/dev/null 2>&1 || true
+    rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 /tmp/linuxbox-volumeicon.log /tmp/linuxbox-nm-applet.log /tmp/linuxbox-pcmanfm.log 2>/dev/null || true
 else
-    sudo -n /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
-    sudo -n rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 /tmp/btv-volumeicon.log /tmp/btv-nm-applet.log /tmp/btv-pcmanfm.log 2>/dev/null || rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
+    sudo -n /usr/local/bin/hdmi-init >/dev/null 2>&1 || true
+    sudo -n rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 /tmp/linuxbox-volumeicon.log /tmp/linuxbox-nm-applet.log /tmp/linuxbox-pcmanfm.log 2>/dev/null || rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
 fi
 
-resolve_btv_mode() {
-    if [ -r /run/btv-session-mode ]; then
-        m="$(tr -d ' \t\r\n' < /run/btv-session-mode)"
+resolve_linuxbox_mode() {
+    if [ -r /run/linuxbox-session-mode ]; then
+        m="$(tr -d ' \t\r\n' < /run/linuxbox-session-mode)"
         case "$m" in
-            desktop|linuxtv) printf '%s\n' "$m"; return 0 ;;
+            linuxtv) printf 'linuxtv\n'; return 0 ;;
+            pcbox|desktop) printf 'pcbox\n'; return 0 ;;
         esac
     fi
     if [ -r /proc/cmdline ]; then
         for tok in $(cat /proc/cmdline); do
             case "$tok" in
-                btv.mode=desktop|btv.mode=linuxtv)
-                    printf '%s\n' "${tok#btv.mode=}"
-                    return 0
-                    ;;
+                linuxbox.mode=linuxtv|btv.mode=linuxtv) printf 'linuxtv\n'; return 0 ;;
+                linuxbox.mode=pcbox|linuxbox.mode=desktop|btv.mode=desktop) printf 'pcbox\n'; return 0 ;;
             esac
         done
     fi
-    if [ -r /etc/btv/default-mode ]; then
-        m="$(tr -d ' \t\r\n' < /etc/btv/default-mode)"
+    if [ -r /etc/linuxbox/default-mode ]; then
+        m="$(tr -d ' \t\r\n' < /etc/linuxbox/default-mode)"
         case "$m" in
-            desktop|linuxtv) printf '%s\n' "$m"; return 0 ;;
+            linuxtv) printf 'linuxtv\n'; return 0 ;;
+            pcbox|desktop) printf 'pcbox\n'; return 0 ;;
         esac
     fi
-    printf 'desktop\n'
+    case "${LINUXBOX_DEFAULT_MODE:-linuxtv}" in
+        pcbox|desktop) printf 'pcbox\n' ;;
+        *) printf 'linuxtv\n' ;;
+    esac
 }
 
-BTV_MODE="$(resolve_btv_mode)"
+SESSION_MODE="$(resolve_linuxbox_mode)"
 if [ "$(id -u)" -eq 0 ]; then
     mkdir -p /run 2>/dev/null || true
-    printf '%s\n' "$BTV_MODE" > /run/btv-session-mode 2>/dev/null || true
+    printf '%s\n' "$SESSION_MODE" > /run/linuxbox-session-mode 2>/dev/null || true
 else
-    sudo -n sh -c "mkdir -p /run && printf '%s\n' '$BTV_MODE' > /run/btv-session-mode" 2>/dev/null || true
+    sudo -n sh -c "mkdir -p /run && printf '%s\n' '$SESSION_MODE' > /run/linuxbox-session-mode" 2>/dev/null || true
 fi
 
-if [ "$BTV_MODE" = "linuxtv" ] && [ -x /usr/local/bin/btv-start-linuxtv ]; then
-    exec /usr/local/bin/btv-start-linuxtv
+if [ "$SESSION_MODE" = "linuxtv" ] && [ -x /usr/local/bin/start-linuxtv ]; then
+    exec /usr/local/bin/start-linuxtv
 fi
 
 XINITRC="$HOME/.xinitrc"
-if [ ! -f "$XINITRC" ] && [ -f /etc/btv/xinitrc ]; then
-    XINITRC="/etc/btv/xinitrc"
+if [ ! -f "$XINITRC" ] && [ -f /etc/linuxbox/xinitrc ]; then
+    XINITRC="/etc/linuxbox/xinitrc"
 fi
 
 if [ -x /usr/bin/startx ]; then
@@ -67,7 +70,7 @@ fi
 
 for xbin in /usr/libexec/Xorg /usr/lib/xorg/Xorg /usr/bin/Xorg /usr/bin/X; do
     if [ -x "$xbin" ]; then
-        "$xbin" :0 vt1 -keeptty -nolisten tcp -noreset >/tmp/btv_xorg_direct.log 2>&1 &
+        "$xbin" :0 vt1 -keeptty -nolisten tcp -noreset >/tmp/linuxbox_xorg_direct.log 2>&1 &
         XPID=$!
         i=0
         while [ "$i" -lt 25 ]; do
@@ -86,4 +89,4 @@ for xbin in /usr/libexec/Xorg /usr/lib/xorg/Xorg /usr/bin/Xorg /usr/bin/X; do
     fi
 done
 
-echo "[btv-desktop] Aviso: Xorg/startx nao encontrado neste rootfs. Execute 'btv ota' ou instale xorg-server + xinit + e16."
+echo "[linuxbox] Aviso: Xorg/startx nao encontrado neste rootfs. Use 'linuxbox ota' ou edicao PCBox/Fusion."

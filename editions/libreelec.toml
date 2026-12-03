@@ -1,0 +1,9 @@
+id = "libreelec"
+name = "LinuxBox LibreELEC"
+description = "Upstream LibreELEC image patched with LinuxBox board SSOT DTB, IR keymap, and hardware LED calibration."
+default_mode = "libreelec"
+rootfs_layers = ["libreelec"]
+base_profiles = []
+supports_mode_switch = false
+builder_target = "libreelec"
+estimated_ram_mb = 300

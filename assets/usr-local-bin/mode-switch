@@ -2,17 +2,27 @@
 set -eu
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-SESSION_FILE="/run/btv-session-mode"
-DEFAULT_FILE="/etc/btv/default-mode"
+[ -f /etc/linuxbox/runtime.env ] && . /etc/linuxbox/runtime.env
+SESSION_FILE="/run/linuxbox-session-mode"
+DEFAULT_FILE="/etc/linuxbox/default-mode"
 
 usage() {
     cat <<'EOF'
-Uso: btv-mode-switch <comando>
-  status                   Exibe modo ativo, modo padrao e PIDs Xorg/Kodi
-  desktop                  Alterna sessao ativa em tty1 para AlpineBox Desktop (E16)
+Uso: mode-switch <comando>
+  status                   Exibe modo ativo, modo padrao e PIDs Kodi/Xorg
   linuxtv                  Alterna sessao ativa em tty1 para LinuxTV (Kodi GBM)
-  --default desktop|linuxtv  Define modo padrao no boot (/etc/btv/default-mode e extlinux)
+  pcbox                    Alterna sessao ativa em tty1 para PCBox (Desktop E16 + Web Hub)
+  desktop                  Alias de pcbox
+  --default linuxtv|pcbox  Define modo padrao no boot (/etc/linuxbox/default-mode e extlinux)
 EOF
+}
+
+normalize_mode() {
+    case "${1:-}" in
+        linuxtv) printf 'linuxtv\n' ;;
+        pcbox|desktop) printf 'pcbox\n' ;;
+        *) return 1 ;;
+    esac
 }
 
 read_mode_file() {
@@ -26,8 +36,12 @@ cmdline_mode() {
     if [ -r /proc/cmdline ]; then
         for tok in $(cat /proc/cmdline); do
             case "$tok" in
+                linuxbox.mode=linuxtv|linuxbox.mode=pcbox|linuxbox.mode=desktop)
+                    normalize_mode "${tok#linuxbox.mode=}"
+                    return 0
+                    ;;
                 btv.mode=desktop|btv.mode=linuxtv)
-                    printf '%s\n' "${tok#btv.mode=}"
+                    normalize_mode "${tok#btv.mode=}"
                     return 0
                     ;;
             esac
@@ -54,43 +68,34 @@ current_active_mode() {
         return 0
     fi
     smode="$(read_mode_file "$SESSION_FILE")"
-    case "$smode" in
-        desktop|linuxtv)
-            printf '%s\n' "$smode"
-            return 0
-            ;;
-    esac
-    cmode="$(cmdline_mode)"
-    case "$cmode" in
-        desktop|linuxtv)
-            printf '%s\n' "$cmode"
-            return 0
-            ;;
-    esac
-    dmode="$(read_mode_file "$DEFAULT_FILE")"
-    case "$dmode" in
-        desktop|linuxtv)
-            printf '%s\n' "$dmode"
-            return 0
-            ;;
-    esac
-    printf 'desktop\n'
+    if norm="$(normalize_mode "$smode" 2>/dev/null)"; then
+        printf '%s\n' "$norm"
+        return 0
+    fi
+    cmode="$(cmdline_mode || true)"
+    if norm="$(normalize_mode "$cmode" 2>/dev/null)"; then
+        printf '%s\n' "$norm"
+        return 0
+    fi
+    current_default_mode
 }
 
 current_default_mode() {
     dmode="$(read_mode_file "$DEFAULT_FILE")"
-    case "$dmode" in
-        desktop|linuxtv)
-            printf '%s\n' "$dmode"
-            return 0
-            ;;
-    esac
-    printf 'desktop\n'
+    if norm="$(normalize_mode "$dmode" 2>/dev/null)"; then
+        printf '%s\n' "$norm"
+        return 0
+    fi
+    if norm="$(normalize_mode "${LINUXBOX_DEFAULT_MODE:-linuxtv}" 2>/dev/null)"; then
+        printf '%s\n' "$norm"
+        return 0
+    fi
+    printf 'linuxtv\n'
 }
 
 ensure_root() {
     if [ "$(id -u)" -ne 0 ]; then
-        exec sudo -n /usr/local/bin/btv-mode-switch "$@"
+        exec sudo -n /usr/local/bin/mode-switch "$@"
     fi
 }
 
@@ -98,11 +103,17 @@ update_extlinux_default() {
     label="$1"
     for cfg in /extlinux/extlinux.conf /boot/extlinux/extlinux.conf; do
         [ -f "$cfg" ] || continue
-        if grep -q "^LABEL $label\$" "$cfg" || grep -q "^label $label\$" "$cfg"; then
-            tmp="${cfg}.tmp.$$"
-            sed -E "s/^(DEFAULT|default)[[:space:]]+.*/DEFAULT $label/" "$cfg" > "$tmp"
-            mv "$tmp" "$cfg"
+        eff_label="$label"
+        if ! grep -q "^LABEL $eff_label\$" "$cfg" && ! grep -q "^label $eff_label\$" "$cfg"; then
+            if [ "$label" = "PCBox_Desktop" ] && { grep -q "^LABEL AlpineBox_Desktop\$" "$cfg" || grep -q "^label AlpineBox_Desktop\$" "$cfg"; }; then
+                eff_label="AlpineBox_Desktop"
+            else
+                continue
+            fi
         fi
+        tmp="${cfg}.tmp.$$"
+        sed -E "s/^(DEFAULT|default)[[:space:]]+.*/DEFAULT $eff_label/" "$cfg" > "$tmp"
+        mv "$tmp" "$cfg"
     done
 }
 
@@ -131,7 +142,7 @@ stop_pids_gracefully() {
 
 find_tty1_shells() {
     ps -eo pid=,tty=,comm= 2>/dev/null \
-        | awk -v me="$$" '$1 != me && $2 == "tty1" && ($3 == "bash" || $3 == "sh" || $3 == "ash" || $3 == "btv-autologin" || $3 == "su-exec") {print $1}' \
+        | awk -v me="$$" '$1 != me && $2 == "tty1" && ($3 == "bash" || $3 == "sh" || $3 == "ash" || $3 == "autologin" || $3 == "btv-autologin" || $3 == "su-exec") {print $1}' \
         | tr '\n' ' ' | sed 's/ *$//'
 }
 
@@ -151,24 +162,24 @@ case "$cmd" in
         exit 0
         ;;
     --default)
-        target="${2:-}"
+        target="$(normalize_mode "${2:-}" 2>/dev/null || true)"
         case "$target" in
-            desktop) label="AlpineBox_Desktop" ;;
+            pcbox) label="PCBox_Desktop" ;;
             linuxtv) label="LinuxTV_Kodi" ;;
             *)
-                echo "ERR: use --default desktop|linuxtv" >&2
+                echo "ERR: use --default linuxtv|pcbox" >&2
                 exit 2
                 ;;
         esac
         ensure_root "$@"
-        mkdir -p /etc/btv
+        mkdir -p /etc/linuxbox
         printf '%s\n' "$target" > "$DEFAULT_FILE"
         update_extlinux_default "$label"
         printf 'OK: modo padrao definido para %s (%s)\n' "$target" "$label"
         exit 0
         ;;
-    desktop|linuxtv)
-        target="$cmd"
+    desktop|pcbox|linuxtv)
+        target="$(normalize_mode "$cmd")"
         ensure_root "$@"
         trap '' HUP
         mkdir -p /run
@@ -206,7 +217,7 @@ case "$cmd" in
                 t1_pids="$(find_tty1_shells)"
                 [ -n "$t1_pids" ] && stop_pids_gracefully "$t1_pids"
             fi
-            printf 'OK: alternando tty1 para modo desktop\n'
+            printf 'OK: alternando tty1 para modo pcbox\n'
         fi
         exit 0
         ;;

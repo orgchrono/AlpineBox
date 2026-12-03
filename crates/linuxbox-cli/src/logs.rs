@@ -27,7 +27,7 @@ pub fn capture_logs_with_options(
     };
 
     let diag_inner = r#"
-echo "=== BTV DIAGNOSTIC ($(date)) ==="
+echo "=== LINUXBOX DIAGNOSTIC ($(date)) ==="
 uname -a
 cat /proc/cmdline 2>/dev/null || true
 printf "Model: "; tr -d '\0' < /sys/firmware/devicetree/base/model 2>/dev/null || echo N/A
@@ -38,11 +38,11 @@ rc-status --all 2>/dev/null || true
 echo "=== DRM / HDMI ==="
 ls -la /sys/class/drm /dev/fb* /sys/class/leds 2>/dev/null || true
 head -n 5 /sys/class/drm/card*-HDMI-A-*/status /sys/class/drm/card*-HDMI-A-*/modes 2>/dev/null || true
-echo "=== BROWSER LOG (/tmp/btv-browser.log) ==="
-cat /tmp/btv-browser.log 2>/dev/null || echo "(vazio)"
+echo "=== BROWSER LOG (/tmp/linuxbox-browser.log) ==="
+cat /tmp/linuxbox-browser.log 2>/dev/null || cat /tmp/btv-browser.log 2>/dev/null || echo "(vazio)"
 echo "=== RUNTIME ENV & LEDS ==="
-cat /etc/btv/runtime.env 2>/dev/null || true
-/usr/bin/python3 /usr/local/bin/btv-led-ctl --status 2>/dev/null || true
+cat /etc/linuxbox/runtime.env 2>/dev/null || cat /etc/btv/runtime.env 2>/dev/null || true
+/usr/bin/python3 /usr/local/bin/led-ctl --status 2>/dev/null || true
 echo "=== DMESG ERRORS ==="
 dmesg 2>/dev/null | grep -iE "error|warn|fail|oops|panic|vop|hdmi|drm|zram|gpio" || true
 echo "=== DMESG FULL ==="

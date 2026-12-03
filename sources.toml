@@ -1,10 +1,10 @@
 # ==============================================================================
-# AlpineBox — Manifesto SSOT de Fontes Externas, Imagens Base & Checksums
+# LinuxBox — SSOT Manifest of External Sources, Base Images & 3-Layer Rootfs
 # ==============================================================================
-# Organiza as referencias completas dos 3 pilares do projeto (Armbian, Nura/Alpine
-# e Kodi/LibreELEC) + ferramentas Rockchip para que qualquer fork seja 100%
-# reproduzivel. Veja tambem: docs/UPSTREAM-REFERENCES.md
-version = "0.1.0"
+# Organizes all upstream pillars of LinuxBox (Armbian BSP, Nura/Alpine 3-layer
+# rootfs, Kodi/LibreELEC VPU, and Rockchip rkbin) so every build is 100%
+# reproducible. See also: docs/UPSTREAM-REFERENCES.md
+version = "0.2.0"
 
 [rkbin]
 loader_name = "rk322x_miniloader_at_v2.56.bin"
@@ -13,7 +13,7 @@ loader_sha256 = "54e18337680fa2c566e073bf3b67793d63b2476e2ae09363cca478ab4597518
 repo_url = "https://github.com/rockchip-linux/rkbin.git"
 alt_loader_url = "https://github.com/ilmich/rkbin/raw/refs/heads/le/rk32/rk322x_loader_v1.10.256.bin"
 rkdeveloptool_url = "https://github.com/rockchip-linux/rkdeveloptool"
-notes = "Miniloader Rockchip para inicializacao USB Maskrom (VID 2207 / PID 320b) via rkdeveloptool db."
+notes = "Rockchip miniloader for USB Maskrom (VID 2207 / PID 320b) initialization via rkdeveloptool db."
 
 [nura]
 home_url = "https://nura.eco/"
@@ -23,15 +23,22 @@ pmaports_repo = "https://gitlab.nura.eco/nura/pmaports.git"
 device_target = "rockchip-rk322x"
 repo_mirror = "https://mirror.nura.eco/postmarketos/main"
 images_url = "https://images.nura.eco/bpo/edge/"
-notes = "Nura (ex-postmarketOS) e a base historica do rootfs OpenRC/Alpine rockchip-rk322x; no target fusion o builder aceita chroot/imagem pmbootstrap local ou faz bootstrap autonomo via Alpine armv7 minirootfs."
+notes = "Historical Nura / postmarketOS rockchip-rk322x upstream origin; LinuxBox builds autonomously from neutral minirootfs into layered core-rootfs, tv-rootfs, and pc-rootfs."
 
-[alpine]
+[rootfs]
+provider = "alpine"
+arch = "armv7"
 branch = "edge"
 mirror = "https://dl-cdn.alpinelinux.org/alpine"
 repos = ["main", "community", "testing"]
 pmbootstrap_repo = "https://gitlab.nura.eco/nura/pmbootstrap.git"
 minirootfs_url = "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/armv7/alpine-minirootfs-3.24.4-armv7.tar.gz"
 minirootfs_sha256 = "2054061dafea7fe4cd38015701ee77119e780dd0382d0c32fad56986fe31b699"
+
+[rootfs.layers]
+core = "core-rootfs"
+tv = "tv-rootfs"
+pc = "pc-rootfs"
 
 [images.armbian]
 filename = "Armbian_community_26.11.0-trunk.137_Rk322x-box_trixie_current_6.18.64_minimal.img.xz"
@@ -42,7 +49,7 @@ releases_url = "https://github.com/armbian/community/releases"
 releases_api_url = "https://api.github.com/repos/armbian/community/releases?per_page=10"
 asset_contains = ["Rk322x-box", "trixie_current", "_minimal.img.xz"]
 repo_url = "https://github.com/paolosabatino/armbian-build"
-role = "Fornece U-Boot/SPL/idbloader, kernel Linux current-rockchip, /lib/modules, /lib/firmware, rk322x-box.dtb e overlays (.dtbo) para os targets fusion e armbian."
+role = "Provides U-Boot/SPL/idbloader, Linux kernel, /lib/modules, /lib/firmware, rk322x-box.dtb and overlays (.dtbo) for Fusion, TV, PCBox, Core, and Armbian builds."
 
 [images.libreelec]
 filename = "LibreELEC-RK322X.arm-12.2-nightly-20260311-1b9970a-rk322x.img.gz"
@@ -51,14 +58,14 @@ sha256 = "6d0a24f734387f409cfc0c5df44193f2af791a8bf740d4f978bd6e29602f2d29"
 page_url = "https://ilmich.libreelec.tv/"
 releases_url = "https://ilmich.libreelec.tv/libreelec-12/"
 repo_url = "https://github.com/ilmich/LibreELEC.tv"
-role = "Imagem dedicada Kodi/LibreELEC RK322x (target libreelec) e referencia das permissoes VPU/RGA/DRM/DMA-Heap/HDMI-CEC usadas no LinuxTV."
+role = "Dedicated LibreELEC image (LinuxBox LibreELEC edition) and upstream reference for V4L2-Request VPU/RGA/DRM/DMA-Heap/HDMI-CEC permissions in LinuxTV."
 
 [images.multitool]
 filename = "multitool.img.xz"
 url = ""
 sha256 = ""
 page_url = "https://forum.armbian.com/topic/12656-csc-armbian-for-rk322x-tv-boxes/"
-role = "Utilitario SD opcional (Armbian CSC / jock) para backup da eMMC/NAND original e gravacao via cartao SD."
+role = "Optional SD card utility (Armbian CSC / jock) for backing up stock eMMC/NAND and flashing via SD."
 
 [kodi]
 release_series = "21-omega"

@@ -1,14 +1,14 @@
 #!/sbin/openrc-run
-description="BTV E9 Boot Complete Signal (transitions LEDs from booting to online + live NET)"
+description="LinuxBox Boot Complete Signal (transitions LEDs from booting to online + live NET)"
 
 depend() {
-    need localmount btv-performance
-    after networking networkmanager wpa_supplicant sshd btv-ir-remote
+    need localmount box-performance
+    after networking networkmanager wpa_supplicant sshd ir-remote
 }
 
 start() {
-    ebegin "Finalizando boot BTV E9 (LEDs online + monitoramento de rede)"
-    printf "1\n" > /run/btv_boot_done 2>/dev/null || true
+    ebegin "Finalizando boot LinuxBox (LEDs online + monitoramento de rede)"
+    printf "1\n" > /run/linuxbox_boot_done 2>/dev/null || true
     if command -v nmcli >/dev/null 2>&1 && pidof NetworkManager >/dev/null 2>&1; then
         nmcli connection reload >/dev/null 2>&1 || true
         if [ "$(cat /sys/class/net/eth0/carrier 2>/dev/null || echo 0)" = "1" ]; then
@@ -17,16 +17,16 @@ start() {
             fi
         fi
     fi
-    if [ -x /usr/bin/python3 ] && [ -x /usr/local/bin/btv-led-ctl ]; then
-        CUR_STATE=$(cat /run/btv_power_state 2>/dev/null || true)
+    if [ -x /usr/bin/python3 ] && [ -x /usr/local/bin/led-ctl ]; then
+        CUR_STATE=$(cat /run/linuxbox_power_state 2>/dev/null || true)
         if [ -z "$CUR_STATE" ] || [ "$CUR_STATE" = "booting" ] || [ "$CUR_STATE" = "busy" ]; then
-            /usr/bin/python3 /usr/local/bin/btv-led-ctl --online >/dev/null 2>&1 || true
+            /usr/bin/python3 /usr/local/bin/led-ctl --online >/dev/null 2>&1 || true
         fi
     fi
     eend 0
 }
 
 stop() {
-    rm -f /run/btv_boot_done 2>/dev/null || true
+    rm -f /run/linuxbox_boot_done 2>/dev/null || true
     eend 0
 }

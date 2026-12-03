@@ -5,7 +5,11 @@ use crate::board::{LedSemanticsSpec, XorgDriver};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct UserConfig {
+    #[serde(default = "default_edition")]
+    pub edition: String,
     pub board: String,
+    #[serde(default)]
+    pub remote: Option<String>,
     #[serde(default)]
     pub profiles: Vec<String>,
     pub device: DeviceConfig,
@@ -17,6 +21,10 @@ pub struct UserConfig {
     pub desktop: DesktopConfig,
     #[serde(default)]
     pub memory: MemoryOverride,
+}
+
+fn default_edition() -> String {
+    "fusion".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -532,7 +540,8 @@ pub struct SourcesManifest {
     pub rkbin: RkbinSource,
     #[serde(default)]
     pub nura: NuraSource,
-    pub alpine: AlpineSource,
+    #[serde(alias = "alpine")]
+    pub rootfs: RootfsSource,
     pub images: ImagesManifest,
     #[serde(default)]
     pub kodi: KodiSource,
@@ -573,18 +582,57 @@ pub struct NuraSource {
     pub notes: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct RootfsLayers {
+    #[serde(default = "default_core_layer")]
+    pub core: String,
+    #[serde(default = "default_tv_layer")]
+    pub tv: String,
+    #[serde(default = "default_pc_layer")]
+    pub pc: String,
+}
+
+fn default_core_layer() -> String {
+    "core-rootfs".to_string()
+}
+
+fn default_tv_layer() -> String {
+    "tv-rootfs".to_string()
+}
+
+fn default_pc_layer() -> String {
+    "pc-rootfs".to_string()
+}
+
+fn default_rootfs_provider() -> String {
+    "alpine".to_string()
+}
+
+fn default_rootfs_arch() -> String {
+    "armv7".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct AlpineSource {
+pub struct RootfsSource {
+    #[serde(default = "default_rootfs_provider")]
+    pub provider: String,
+    #[serde(default = "default_rootfs_arch")]
+    pub arch: String,
     pub branch: String,
     pub mirror: String,
     #[serde(default)]
     pub repos: Vec<String>,
+    #[serde(default)]
     pub pmbootstrap_repo: String,
     #[serde(default)]
     pub minirootfs_url: String,
     #[serde(default)]
     pub minirootfs_sha256: String,
+    #[serde(default)]
+    pub layers: RootfsLayers,
 }
+
+pub type AlpineSource = RootfsSource;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ImagesManifest {

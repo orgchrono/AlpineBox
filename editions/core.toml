@@ -1,0 +1,9 @@
+id = "core"
+name = "LinuxBox Core"
+description = "Ultra-lean headless OpenRC appliance (<80 MiB RAM) for NAS, IoT, Print/AirPlay, or custom embedded stacks without GUI."
+default_mode = "headless"
+rootfs_layers = ["minirootfs", "core-rootfs"]
+base_profiles = []
+supports_mode_switch = false
+builder_target = "core"
+estimated_ram_mb = 75

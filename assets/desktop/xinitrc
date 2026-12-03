@@ -1,30 +1,30 @@
 #!/bin/sh
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-[ -f /etc/btv/runtime.env ] && . /etc/btv/runtime.env
+[ -f /etc/linuxbox/runtime.env ] && . /etc/linuxbox/runtime.env
 
-export LANG="${BTV_LOCALE:-pt_BR.UTF-8}"
+export LANG="${LINUXBOX_LOCALE:-pt_BR.UTF-8}"
 UID_NOW=$(id -u)
-export XDG_RUNTIME_DIR="/tmp/btv-runtime-$UID_NOW"
+export XDG_RUNTIME_DIR="/tmp/linuxbox-runtime-$UID_NOW"
 mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 export MOZ_LEGACY_PROFILES=1
 export MOZ_DISABLE_GMP_SANDBOX=1
 export MOZ_DISABLE_CONTENT_SANDBOX=1
 export MOZ_WEBRENDER=0
-if [ "${BTV_XORG_DRIVER:-fbdev}" = "fbdev" ]; then
+if [ "${LINUXBOX_XORG_DRIVER:-fbdev}" = "fbdev" ]; then
     export LIBGL_ALWAYS_SOFTWARE=1
 fi
 
-if [ "${BTV_IN_DBUS:-0}" != "1" ]; then
+if [ "${LINUXBOX_IN_DBUS:-0}" != "1" ]; then
     if command -v dbus-run-session >/dev/null 2>&1; then
-        exec dbus-run-session -- env BTV_IN_DBUS=1 /bin/sh "$0"
+        exec dbus-run-session -- env LINUXBOX_IN_DBUS=1 /bin/sh "$0"
     elif command -v dbus-launch >/dev/null 2>&1; then
         eval "$(dbus-launch --sh-syntax --exit-with-session)"
     fi
 fi
 
 UID_NOW=$(id -u)
-export XDG_RUNTIME_DIR="/tmp/btv-runtime-$UID_NOW"
+export XDG_RUNTIME_DIR="/tmp/linuxbox-runtime-$UID_NOW"
 mkdir -p "$XDG_RUNTIME_DIR" "$HOME/Desktop" "$HOME/.cache" "$HOME/.config/pcmanfm/default" 2>/dev/null || true
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 if [ ! -s "$HOME/.config/user-dirs.dirs" ]; then
@@ -32,9 +32,9 @@ if [ ! -s "$HOME/.config/user-dirs.dirs" ]; then
 fi
 
 if [ "$UID_NOW" -eq 0 ]; then
-    /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
+    /usr/local/bin/hdmi-init >/dev/null 2>&1 || true
 else
-    sudo -n /usr/local/bin/btv-hdmi-init >/dev/null 2>&1 || true
+    sudo -n /usr/local/bin/hdmi-init >/dev/null 2>&1 || true
 fi
 xset s off -dpms >/dev/null 2>&1 || true
 
@@ -48,13 +48,13 @@ xset s off -dpms >/dev/null 2>&1 || true
             i=$((i + 1))
         done
     fi
-    if [ -f /usr/share/backgrounds/nura_cyber_hd.ppm ] && command -v feh >/dev/null 2>&1; then
-        feh --bg-scale /usr/share/backgrounds/nura_cyber_hd.ppm >/dev/null 2>&1 &
+    if [ -f /usr/share/backgrounds/linuxbox_cyber_hd.ppm ] && command -v feh >/dev/null 2>&1; then
+        feh --bg-scale /usr/share/backgrounds/linuxbox_cyber_hd.ppm >/dev/null 2>&1 &
     fi
-    if [ "${BTV_AUDIO_OUTPUT:-hdmi}" = "hdmi" ] && command -v pactl >/dev/null 2>&1; then
+    if [ "${LINUXBOX_AUDIO_OUTPUT:-hdmi}" = "hdmi" ] && command -v pactl >/dev/null 2>&1; then
         pactl set-default-sink alsa_output.platform-hdmi-sound.stereo-fallback >/dev/null 2>&1 || true
     fi
-    /usr/local/bin/btv-theme-switcher >/dev/null 2>&1 || true
+    /usr/local/bin/theme-switcher >/dev/null 2>&1 || true
     sleep 1
     if command -v timeout >/dev/null 2>&1 && command -v eesh >/dev/null 2>&1; then
         i=0
@@ -64,26 +64,26 @@ xset s off -dpms >/dev/null 2>&1 || true
             i=$((i + 1))
         done
     fi
-    if [ -f /usr/share/backgrounds/nura_cyber_hd.ppm ] && command -v feh >/dev/null 2>&1; then
-        feh --bg-scale /usr/share/backgrounds/nura_cyber_hd.ppm >/dev/null 2>&1 &
+    if [ -f /usr/share/backgrounds/linuxbox_cyber_hd.ppm ] && command -v feh >/dev/null 2>&1; then
+        feh --bg-scale /usr/share/backgrounds/linuxbox_cyber_hd.ppm >/dev/null 2>&1 &
     fi
     if command -v pcmanfm >/dev/null 2>&1; then
-        nohup pcmanfm --desktop --profile default </dev/null >/tmp/btv-pcmanfm.log 2>&1 &
+        nohup pcmanfm --desktop --profile default </dev/null >/tmp/linuxbox-pcmanfm.log 2>&1 &
     fi
     if command -v tint2 >/dev/null 2>&1; then
         nohup tint2 </dev/null >/dev/null 2>&1 &
     fi
     sleep 1
     if command -v volumeicon >/dev/null 2>&1; then
-        nohup volumeicon </dev/null >/tmp/btv-volumeicon.log 2>&1 &
+        nohup volumeicon </dev/null >/tmp/linuxbox-volumeicon.log 2>&1 &
     fi
     if command -v nm-applet >/dev/null 2>&1; then
-        nohup nm-applet </dev/null >/tmp/btv-nm-applet.log 2>&1 &
+        nohup nm-applet </dev/null >/tmp/linuxbox-nm-applet.log 2>&1 &
     fi
     if command -v blueman-applet >/dev/null 2>&1 && ls /sys/class/bluetooth/hci* >/dev/null 2>&1; then
-        nohup blueman-applet </dev/null >/tmp/btv-blueman-applet.log 2>&1 &
+        nohup blueman-applet </dev/null >/tmp/linuxbox-blueman-applet.log 2>&1 &
     fi
 ) >/dev/null 2>&1 &
 
-/usr/local/bin/btv-streaming-validator >/dev/null 2>&1 &
+/usr/local/bin/streaming-validator >/dev/null 2>&1 &
 exec e16

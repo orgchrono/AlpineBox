@@ -355,6 +355,8 @@ pub struct ButtonSpec {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct IrSpec {
+    #[serde(default)]
+    pub remote: Option<String>,
     pub keymap: String,
     pub protocol: String,
     #[serde(default)]

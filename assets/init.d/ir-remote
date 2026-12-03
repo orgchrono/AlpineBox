@@ -1,9 +1,9 @@
 #!/sbin/openrc-run
-description="BTV E9 Infrared Remote Control Soft-Standby/Wake & X11 Mouse Service"
+description="LinuxBox Infrared Remote Semantic Dispatcher, Soft-Standby & PCBox Mouse Service"
 command="/usr/bin/python3"
-command_args="/usr/local/bin/btv-ir-mouse-daemon"
+command_args="/usr/local/bin/ir-mouse-daemon"
 command_background="yes"
-pidfile="/run/btv-ir-mouse.pid"
+pidfile="/run/linuxbox-ir-mouse.pid"
 
 depend() {
     need localmount
@@ -11,6 +11,7 @@ depend() {
 }
 
 start_pre() {
+    [ -f /etc/linuxbox/runtime.env ] && . /etc/linuxbox/runtime.env
     modprobe rockchip_ir 2>/dev/null || true
     [ ! -e /sys/class/rc/rc0 ] && modprobe gpio_ir_recv 2>/dev/null || true
     modprobe ir_nec_decoder 2>/dev/null || true
@@ -18,9 +19,10 @@ start_pre() {
     for proto in /sys/class/rc/rc*/protocols; do
         [ -e "$proto" ] && echo "+nec +rc-5 +rc-6 +sony +jvc" > "$proto" 2>/dev/null || true
     done
-    if [ -f /etc/rc_keymaps/btv_e9.toml ] && [ -x /usr/bin/python3 ] && [ -f /usr/local/bin/btv-ir-mouse-daemon ]; then
-        /usr/bin/python3 /usr/local/bin/btv-ir-mouse-daemon --load-keymap /etc/rc_keymaps/btv_e9.toml >/dev/null 2>&1 || true
-    elif command -v ir-keytable >/dev/null 2>&1 && [ -e /sys/class/rc/rc0 ] && [ -f /etc/rc_keymaps/btv_e9.toml ]; then
-        ir-keytable -s rc0 -p nec -w /etc/rc_keymaps/btv_e9.toml 2>/dev/null || true
+    KEYMAP="${LINUXBOX_IR_KEYMAP:-/etc/rc_keymaps/btv_e9.toml}"
+    if [ -f "$KEYMAP" ] && [ -x /usr/bin/python3 ] && [ -f /usr/local/bin/ir-mouse-daemon ]; then
+        /usr/bin/python3 /usr/local/bin/ir-mouse-daemon --load-keymap "$KEYMAP" >/dev/null 2>&1 || true
+    elif command -v ir-keytable >/dev/null 2>&1 && [ -e /sys/class/rc/rc0 ] && [ -f "$KEYMAP" ]; then
+        ir-keytable -s rc0 -p nec -w "$KEYMAP" 2>/dev/null || true
     fi
 }

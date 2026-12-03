@@ -28,6 +28,6 @@ debian_optional = [
 [openrc]
 sysinit = []
 boot = []
-default = ["avahi-daemon", "dnsmasq", "shairport-sync", "mosquitto"]
+default = ["avahi-daemon", "dnsmasq"]
 
 hub_links = []

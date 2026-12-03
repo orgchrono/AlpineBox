@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Idempotent bootstrap of Kodi GBM userdata, AlpineBox TV skin, and localization."""
+"""Idempotent bootstrap of Kodi GBM userdata, LinuxBox TV skin, and localization."""
 
 from __future__ import annotations
 
@@ -13,19 +13,24 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
-ALPINEBOX_SKIN_REV = "9"
-ALPINEBOX_ACCOUNTS_ADDON_REV = "2"
-ALPINEBOX_YTFREE_ADDON_REV = "1"
-RUNTIME_ENV_DEFAULT_PATH = Path("/etc/btv/runtime.env")
+LINUXBOX_SKIN_REV = "10"
+LINUXBOX_ACCOUNTS_ADDON_REV = "3"
+LINUXBOX_YTFREE_ADDON_REV = "2"
+RUNTIME_ENV_DEFAULT_PATH = Path("/etc/linuxbox/runtime.env")
 
 
 def _load_runtime_env(runtime_env_path: Path = RUNTIME_ENV_DEFAULT_PATH) -> dict[str, str]:
-    """Load key/value pairs from /etc/btv/runtime.env (SSOT) when present."""
+    """Load key/value pairs from /etc/linuxbox/runtime.env (SSOT) with legacy fallback."""
+    target = runtime_env_path
+    if not target.is_file() and target == Path("/etc/linuxbox/runtime.env"):
+        legacy = Path("/etc/btv/runtime.env")
+        if legacy.is_file():
+            target = legacy
     parsed: dict[str, str] = {}
-    if not runtime_env_path.is_file():
+    if not target.is_file():
         return parsed
     try:
-        for raw in runtime_env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        for raw in target.read_text(encoding="utf-8", errors="ignore").splitlines():
             line = raw.split("#", 1)[0].strip()
             if "=" not in line:
                 continue
@@ -45,11 +50,19 @@ def _get_runtime_var(
     runtime_env_path: Path = RUNTIME_ENV_DEFAULT_PATH,
 ) -> str:
     """Resolve runtime setting from process env first, then SSOT runtime.env, then default."""
-    env_val = os.environ.get(name, "").strip()
-    if env_val:
-        return env_val
-    file_val = _load_runtime_env(runtime_env_path).get(name, "").strip()
-    return file_val if file_val else default
+    candidates = [name]
+    if name.startswith("LINUXBOX_"):
+        candidates.append("BTV_" + name[len("LINUXBOX_") :])
+    for cand in candidates:
+        env_val = os.environ.get(cand, "").strip()
+        if env_val:
+            return env_val
+    runtime_vals = _load_runtime_env(runtime_env_path)
+    for cand in candidates:
+        file_val = runtime_vals.get(cand, "").strip()
+        if file_val:
+            return file_val
+    return default
 
 
 def _get_runtime_int(
@@ -113,11 +126,11 @@ FAVOURITE_ADDONS: tuple[tuple[str, str, str], ...] = (
 )
 
 # (msg_id, en_gb, pt_br, es_es)
-ALPINEBOX_SKIN_STRINGS: tuple[tuple[int, str, str, str], ...] = (
+LINUXBOX_SKIN_STRINGS: tuple[tuple[int, str, str, str], ...] = (
     (32001, "Home", "Início", "Inicio"),
     (32002, "Files & USB", "Arquivos e USB", "Archivos y USB"),
     (32003, "Files & USB (/mnt)", "Arquivos e USB (/mnt)", "Archivos y USB (/mnt)"),
-    (32004, "Back to Desktop", "Voltar ao Desktop", "Volver al Escritorio"),
+    (32004, "PCBox (Desktop)", "PCBox (Desktop)", "PCBox (Escritorio)"),
     (32005, "TV • FULL HD", "TV • FULL HD", "TV • FULL HD"),
     (32006, "Parent folder", "Pasta anterior", "Carpeta anterior"),
     (32007, "items", "itens", "elementos"),
@@ -128,7 +141,7 @@ ALPINEBOX_SKIN_STRINGS: tuple[tuple[int, str, str, str], ...] = (
         "OK para abrir ou reproduzir  •  Menu para opções e legenda  •  Voltar para retornar",
         "OK para abrir o reproducir  •  Menú para opciones y subtítulos  •  Atrás para volver",
     ),
-    (32010, "AlpineBox TV • Full HD Cinema", "AlpineBox TV • Cinema Full HD", "AlpineBox TV • Cine Full HD"),
+    (32010, "LinuxBox TV • Full HD Cinema", "LinuxBox TV • Cinema Full HD", "LinuxBox TV • Cine Full HD"),
     (
         32011,
         "1080p 60 Hz • Hardware VPU • Widevine L3 • 48 kHz HDMI Audio",
@@ -229,17 +242,17 @@ ALPINEBOX_SKIN_STRINGS: tuple[tuple[int, str, str, str], ...] = (
     (32068, "Open Files", "Abrir Arquivos", "Abrir Archivos"),
     (
         32069,
-        "Switch to AlpineBox Desktop Mode (E16 + Hub)",
-        "Alternar para o modo Desktop AlpineBox (E16 + Hub)",
-        "Cambiar al modo Escritorio AlpineBox (E16 + Hub)",
+        "Switch to LinuxBox PCBox Mode (E16 + Hub)",
+        "Alternar para o modo PCBox (E16 + Hub)",
+        "Cambiar al modo PCBox (E16 + Hub)",
     ),
     (
         32070,
-        "Browser, AlpineBox Web Hub (:8080), AdBlock, Jukebox & Terminal",
-        "Navegador, AlpineBox Web Hub (:8080), AdBlock, Jukebox e Terminal",
-        "Navegador, AlpineBox Web Hub (:8080), AdBlock, Jukebox y Terminal",
+        "Browser, LinuxBox Web Hub (:8080), AdBlock, Jukebox & Terminal",
+        "Navegador, LinuxBox Web Hub (:8080), AdBlock, Jukebox e Terminal",
+        "Navegador, LinuxBox Web Hub (:8080), AdBlock, Jukebox y Terminal",
     ),
-    (32071, "Return to AlpineBox Desktop (E16)", "Voltar ao Desktop AlpineBox (E16)", "Volver al Escritorio AlpineBox (E16)"),
+    (32071, "Open PCBox (Desktop E16)", "Abrir PCBox (Desktop E16)", "Abrir PCBox (Escritorio E16)"),
     (32072, "Accounts", "Contas", "Cuentas"),
     (32073, "Streaming Accounts & QR Login", "Contas de Streaming e Login QR", "Cuentas de Streaming y Login QR"),
     (
@@ -338,7 +351,14 @@ REMOTE_KEYMAP_XML = """<keymap>
       <backspace>Back</backspace>
       <escape>Back</escape>
       <menu>ContextMenu</menu>
-      <config>ActivateWindow(Settings)</config>
+      <config>noop</config>
+      <tv>noop</tv>
+      <video>noop</video>
+      <f1>noop</f1>
+      <f2>noop</f2>
+      <f3>noop</f3>
+      <f4>noop</f4>
+      <f6>noop</f6>
       <info>Info</info>
       <f7>ActivateWindow(Settings)</f7>
       <f12>Info</f12>
@@ -349,6 +369,7 @@ REMOTE_KEYMAP_XML = """<keymap>
     </keyboard>
     <remote>
       <power>noop</power>
+      <tv>noop</tv>
       <back>Back</back>
       <menu>ContextMenu</menu>
       <play>PlayPause</play>
@@ -398,7 +419,7 @@ ESTUARY_HIDE_EMPTY_SETTINGS: tuple[str, ...] = (
     "home_no_categories_widget",
 )
 
-ALPINEBOX_COLORS_DEFAULTS_XML = """<?xml version="1.0" encoding="UTF-8"?>
+LINUXBOX_COLORS_DEFAULTS_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <colors>
 \t<color name="primary_background">FF070A10</color>
 \t<color name="secondary_background">33121A2B</color>
@@ -429,7 +450,7 @@ ALPINEBOX_COLORS_DEFAULTS_XML = """<?xml version="1.0" encoding="UTF-8"?>
 </colors>
 """
 
-ALPINE_CARD_THUMB_VAR_XML = """\t<variable name="AlpineCardThumbVar">
+LINUXBOX_CARD_THUMB_VAR_XML = """\t<variable name="LinuxBoxCardThumbVar">
 \t\t<value condition="ListItem.IsParentFolder">DefaultFolderBack.png</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Art(landscape))">$INFO[ListItem.Art(landscape)]</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Art(thumb))">$INFO[ListItem.Art(thumb)]</value>
@@ -438,19 +459,19 @@ ALPINE_CARD_THUMB_VAR_XML = """\t<variable name="AlpineCardThumbVar">
 \t\t<value condition="!String.IsEmpty(ListItem.Art(icon))">$INFO[ListItem.Art(icon)]</value>
 \t\t<value>$INFO[ListItem.Icon]</value>
 \t</variable>
-\t<variable name="AlpineIconThumbVar">
+\t<variable name="LinuxBoxIconThumbVar">
 \t\t<value condition="!String.IsEmpty(ListItem.Art(thumb))">$INFO[ListItem.Art(thumb)]</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Art(icon))">$INFO[ListItem.Art(icon)]</value>
 \t\t<value>$INFO[ListItem.Icon]</value>
 \t</variable>
-\t<variable name="AlpineCardSubVar">
+\t<variable name="LinuxBoxCardSubVar">
 \t\t<value condition="ListItem.IsParentFolder">$LOCALIZE[32006]</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Year) + !String.IsEmpty(ListItem.Rating)">$INFO[ListItem.Year] • ★ $INFO[ListItem.Rating]</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Year)">$INFO[ListItem.Year]</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Rating)">★ $INFO[ListItem.Rating]</value>
 \t\t<value>$INFO[ListItem.Label2]</value>
 \t</variable>
-\t<variable name="AlpineHeroMetaVar">
+\t<variable name="LinuxBoxHeroMetaVar">
 \t\t<value condition="!String.IsEmpty(ListItem.Year) + !String.IsEmpty(ListItem.Genre) + !String.IsEmpty(ListItem.Rating)">$INFO[ListItem.Year]  •  ★ $INFO[ListItem.Rating]  •  $INFO[ListItem.Genre]</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Year) + !String.IsEmpty(ListItem.Genre)">$INFO[ListItem.Year]  •  $INFO[ListItem.Genre]</value>
 \t\t<value condition="!String.IsEmpty(ListItem.Genre)">$INFO[ListItem.Genre]</value>
@@ -458,9 +479,9 @@ ALPINE_CARD_THUMB_VAR_XML = """\t<variable name="AlpineCardThumbVar">
 \t\t<value>$INFO[Container.FolderName,,  •  ]$INFO[Container.NumItems] $LOCALIZE[32007]</value>
 \t</variable>"""
 
-ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
+LINUXBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <includes>
-\t<include name="AlpineStreamingCardLayout">
+\t<include name="LinuxBoxStreamingCardLayout">
 \t\t<param name="focused">false</param>
 \t\t<definition>
 \t\t\t<control type="image">
@@ -536,7 +557,7 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<top>15</top>
 \t\t\t\t<width>416</width>
 \t\t\t\t<height>234</height>
-\t\t\t\t<texture fallback="DefaultVideo.png" background="true">$VAR[AlpineCardThumbVar]</texture>
+\t\t\t\t<texture fallback="DefaultVideo.png" background="true">$VAR[LinuxBoxCardThumbVar]</texture>
 \t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t<visible>!ListItem.IsParentFolder + !String.Contains(ListItem.Art(thumb),/addons/) + !String.Contains(ListItem.Art(thumb),Default) + !String.Contains(ListItem.Art(landscape),/addons/) + ![String.IsEmpty(ListItem.Art(thumb)) + String.IsEmpty(ListItem.Art(landscape)) + String.IsEmpty(ListItem.Art(poster))] + !String.Contains(Container.PluginName,pluto) + !String.Contains(Container.PluginName,samsung) + !String.Contains(Container.PluginName,plex)</visible>
 \t\t\t</control>
@@ -545,7 +566,7 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<top>39</top>
 \t\t\t\t<width>352</width>
 \t\t\t\t<height>186</height>
-\t\t\t\t<texture fallback="DefaultTVShows.png" background="true">$VAR[AlpineCardThumbVar]</texture>
+\t\t\t\t<texture fallback="DefaultTVShows.png" background="true">$VAR[LinuxBoxCardThumbVar]</texture>
 \t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t<visible>!ListItem.IsParentFolder + !String.Contains(ListItem.Art(thumb),/addons/) + !String.Contains(ListItem.Art(thumb),Default) + !String.Contains(ListItem.Art(landscape),/addons/) + ![String.IsEmpty(ListItem.Art(thumb)) + String.IsEmpty(ListItem.Art(landscape)) + String.IsEmpty(ListItem.Art(poster))] + [String.Contains(Container.PluginName,pluto) | String.Contains(Container.PluginName,samsung) | String.Contains(Container.PluginName,plex)]</visible>
 \t\t\t</control>
@@ -554,7 +575,7 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<top>43</top>
 \t\t\t\t<width>330</width>
 \t\t\t\t<height>178</height>
-\t\t\t\t<texture fallback="DefaultFolder.png" background="true">$VAR[AlpineCardThumbVar]</texture>
+\t\t\t\t<texture fallback="DefaultFolder.png" background="true">$VAR[LinuxBoxCardThumbVar]</texture>
 \t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t<visible>!ListItem.IsParentFolder + [String.Contains(ListItem.Art(thumb),/addons/) | String.Contains(ListItem.Art(thumb),Default) | String.Contains(ListItem.Art(landscape),/addons/) | [String.IsEmpty(ListItem.Art(thumb)) + String.IsEmpty(ListItem.Art(landscape)) + String.IsEmpty(ListItem.Art(poster))]]</visible>
 \t\t\t</control>
@@ -632,7 +653,7 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<textcolor>grey</textcolor>
 \t\t\t\t<align>center</align>
 \t\t\t\t<aligny>center</aligny>
-\t\t\t\t<label>$VAR[AlpineCardSubVar]</label>
+\t\t\t\t<label>$VAR[LinuxBoxCardSubVar]</label>
 \t\t\t</control>
 \t\t</definition>
 \t</include>
@@ -746,7 +767,7 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<font>font12</font>
 \t\t\t\t\t<textcolor>blue</textcolor>
 \t\t\t\t\t<aligny>center</aligny>
-\t\t\t\t\t<label>$VAR[AlpineHeroMetaVar]</label>
+\t\t\t\t\t<label>$VAR[LinuxBoxHeroMetaVar]</label>
 \t\t\t\t</control>
 \t\t\t\t<control type="textbox">
 \t\t\t\t\t<left>24</left>
@@ -787,7 +808,7 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<itemlayout height="356" width="446" condition="!Container.Content(artists) + !Container.Content(albums) + !Container.Content(addons) + !Container.Content(favourites) + !Container.Content(images)">
 \t\t\t\t\t<control type="group">
 \t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t<include content="AlpineStreamingCardLayout">
+\t\t\t\t\t\t<include content="LinuxBoxStreamingCardLayout">
 \t\t\t\t\t\t\t<param name="focused" value="false" />
 \t\t\t\t\t\t</include>
 \t\t\t\t\t</control>
@@ -798,7 +819,7 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t<animation effect="zoom" start="100" end="104" time="120" tween="sine" easing="inout" center="223,178">Focus</animation>
 \t\t\t\t\t\t<animation effect="zoom" start="104" end="100" time="120" tween="sine" easing="inout" center="223,178">UnFocus</animation>
 \t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t<include content="AlpineStreamingCardLayout">
+\t\t\t\t\t\t<include content="LinuxBoxStreamingCardLayout">
 \t\t\t\t\t\t\t<param name="focused" value="true" />
 \t\t\t\t\t\t</include>
 \t\t\t\t\t</control>
@@ -806,7 +827,7 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<itemlayout height="356" width="446" condition="Container.Content(images)">
 \t\t\t\t\t<control type="group">
 \t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t<include content="AlpineStreamingCardLayout">
+\t\t\t\t\t\t<include content="LinuxBoxStreamingCardLayout">
 \t\t\t\t\t\t\t<param name="focused" value="false" />
 \t\t\t\t\t\t</include>
 \t\t\t\t\t</control>
@@ -817,7 +838,7 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t<animation effect="zoom" start="100" end="104" time="120" tween="sine" easing="inout" center="223,178">Focus</animation>
 \t\t\t\t\t\t<animation effect="zoom" start="104" end="100" time="120" tween="sine" easing="inout" center="223,178">UnFocus</animation>
 \t\t\t\t\t\t<top>0</top>
-\t\t\t\t\t\t<include content="AlpineStreamingCardLayout">
+\t\t\t\t\t\t<include content="LinuxBoxStreamingCardLayout">
 \t\t\t\t\t\t\t<param name="focused" value="true" />
 \t\t\t\t\t\t</include>
 \t\t\t\t\t</control>
@@ -888,7 +909,7 @@ ALPINEBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 </includes>
 """
 
-ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
+LINUXBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <window>
 \t<defaultcontrol>9000</defaultcontrol>
 \t<backgroundcolor>background</backgroundcolor>
@@ -1026,7 +1047,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t\t\t<width>144</width>
 \t\t\t\t\t\t\t\t\t\t<height>120</height>
 \t\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t\t\t\t\t\t\t<texture fallback="DefaultAddon.png" background="true">$VAR[AlpineIconThumbVar]</texture>
+\t\t\t\t\t\t\t\t\t\t<texture fallback="DefaultAddon.png" background="true">$VAR[LinuxBoxIconThumbVar]</texture>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t\t\t\t<left>16</left>
@@ -1065,7 +1086,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t\t\t<width>144</width>
 \t\t\t\t\t\t\t\t\t\t<height>120</height>
 \t\t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t\t\t\t\t\t\t<texture fallback="DefaultAddon.png" background="true">$VAR[AlpineIconThumbVar]</texture>
+\t\t\t\t\t\t\t\t\t\t<texture fallback="DefaultAddon.png" background="true">$VAR[LinuxBoxIconThumbVar]</texture>
 \t\t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t\t\t\t<left>16</left>
@@ -1963,7 +1984,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t<content>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32090]</label>
-\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.alpinebox.ytfree/&quot;,return)</onclick>
+\t\t\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.linuxbox.ytfree/&quot;,return)</onclick>
 \t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.youtube/resources/media/icon.png</thumb>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32091]</property>
 \t\t\t\t\t\t\t</item>
@@ -1975,7 +1996,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32093]</label>
-\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,connect,youtube)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,connect,youtube)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/settings.png</thumb>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32094]</property>
 \t\t\t\t\t\t\t</item>
@@ -2025,7 +2046,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<width>186</width>
 \t\t\t\t\t\t\t<height>186</height>
 \t\t\t\t\t\t\t<texture colordiffuse="white">colors/white.png</texture>
-\t\t\t\t\t\t\t<visible>!String.IsEmpty(Window(Home).Property(AlpineHub.QR))</visible>
+\t\t\t\t\t\t\t<visible>!String.IsEmpty(Window(Home).Property(LinuxBoxHub.QR))</visible>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
 \t\t\t\t\t\t\t<left>28</left>
@@ -2033,8 +2054,8 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<width>174</width>
 \t\t\t\t\t\t\t<height>174</height>
 \t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t\t\t\t<texture background="true">$INFO[Window(Home).Property(AlpineHub.QR)]</texture>
-\t\t\t\t\t\t\t<visible>!String.IsEmpty(Window(Home).Property(AlpineHub.QR))</visible>
+\t\t\t\t\t\t\t<texture background="true">$INFO[Window(Home).Property(LinuxBoxHub.QR)]</texture>
+\t\t\t\t\t\t\t<visible>!String.IsEmpty(Window(Home).Property(LinuxBoxHub.QR))</visible>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
 \t\t\t\t\t\t\t<left>44</left>
@@ -2043,7 +2064,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<height>142</height>
 \t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
 \t\t\t\t\t\t\t<texture>icons/settings.png</texture>
-\t\t\t\t\t\t\t<visible>String.IsEmpty(Window(Home).Property(AlpineHub.QR))</visible>
+\t\t\t\t\t\t\t<visible>String.IsEmpty(Window(Home).Property(LinuxBoxHub.QR))</visible>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
 \t\t\t\t\t\t\t<left>236</left>
@@ -2070,7 +2091,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t<height>40</height>
 \t\t\t\t\t\t\t<font>font25_title</font>
 \t\t\t\t\t\t\t<textcolor>button_focus</textcolor>
-\t\t\t\t\t\t\t<label>$INFO[Window(Home).Property(AlpineHub.Url)]</label>
+\t\t\t\t\t\t\t<label>$INFO[Window(Home).Property(LinuxBoxHub.Url)]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="panel" id="19410">
@@ -2208,58 +2229,58 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t<content>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32077]</label>
-\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,status)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,status)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/settings.png</thumb>
-\t\t\t\t\t\t\t\t<property name="brand">alpine</property>
+\t\t\t\t\t\t\t\t<property name="brand">linuxbox</property>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32078]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32079]</label>
-\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,connect,youtube)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,connect,youtube)</onclick>
 \t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.youtube/resources/media/icon.png</thumb>
 \t\t\t\t\t\t\t\t<property name="brand">youtube</property>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32080]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32081]</label>
-\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,connect,disney)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,connect,disney)</onclick>
 \t\t\t\t\t\t\t\t<thumb>special://home/addons/slyguy.disney.plus/icon.png</thumb>
 \t\t\t\t\t\t\t\t<property name="brand">disney</property>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32082]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32083]</label>
-\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,connect,netflix)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,connect,netflix)</onclick>
 \t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.netflix/resources/media/icon.png</thumb>
 \t\t\t\t\t\t\t\t<property name="brand">netflix</property>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32084]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32085]</label>
-\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,connect,prime)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,connect,prime)</onclick>
 \t\t\t\t\t\t\t\t<thumb>special://home/addons/plugin.video.amazon-test/icon.png</thumb>
-\t\t\t\t\t\t\t\t<property name="brand">alpine</property>
+\t\t\t\t\t\t\t\t<property name="brand">linuxbox</property>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32086]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32087]</label>
-\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,connect,max)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,connect,max)</onclick>
 \t\t\t\t\t\t\t\t<thumb>special://home/addons/slyguy.max/icon.png</thumb>
-\t\t\t\t\t\t\t\t<property name="brand">alpine</property>
+\t\t\t\t\t\t\t\t<property name="brand">linuxbox</property>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32082]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32088]</label>
-\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,connect,paramount)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,connect,paramount)</onclick>
 \t\t\t\t\t\t\t\t<thumb>special://home/addons/slyguy.paramount.plus/icon.png</thumb>
-\t\t\t\t\t\t\t\t<property name="brand">alpine</property>
+\t\t\t\t\t\t\t\t<property name="brand">linuxbox</property>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32082]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t\t<label>$LOCALIZE[32089]</label>
-\t\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,add_account)</onclick>
+\t\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,add_account)</onclick>
 \t\t\t\t\t\t\t\t<thumb>icons/sidemenu/favourites.png</thumb>
-\t\t\t\t\t\t\t\t<property name="brand">alpine</property>
+\t\t\t\t\t\t\t\t<property name="brand">linuxbox</property>
 \t\t\t\t\t\t\t\t<property name="sub">$LOCALIZE[32074]</property>
 \t\t\t\t\t\t\t</item>
 \t\t\t\t\t\t</content>
@@ -2314,7 +2335,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t\t<width>180</width>
 \t\t\t\t\t\t\t\t\t<height>180</height>
 \t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFavourites.png" background="true">$VAR[AlpineIconThumbVar]</texture>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFavourites.png" background="true">$VAR[LinuxBoxIconThumbVar]</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="textbox">
 \t\t\t\t\t\t\t\t\t<left>22</left>
@@ -2353,7 +2374,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t\t<width>180</width>
 \t\t\t\t\t\t\t\t\t<height>180</height>
 \t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFavourites.png" background="true">$VAR[AlpineIconThumbVar]</texture>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFavourites.png" background="true">$VAR[LinuxBoxIconThumbVar]</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="textbox">
 \t\t\t\t\t\t\t\t\t<left>22</left>
@@ -2429,7 +2450,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t\t<width>140</width>
 \t\t\t\t\t\t\t\t\t<height>130</height>
 \t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFolder.png" background="true">$VAR[AlpineIconThumbVar]</texture>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFolder.png" background="true">$VAR[LinuxBoxIconThumbVar]</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="textbox">
 \t\t\t\t\t\t\t\t\t<left>22</left>
@@ -2468,7 +2489,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t\t\t\t<width>140</width>
 \t\t\t\t\t\t\t\t\t<height>130</height>
 \t\t\t\t\t\t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFolder.png" background="true">$VAR[AlpineIconThumbVar]</texture>
+\t\t\t\t\t\t\t\t\t<texture fallback="DefaultFolder.png" background="true">$VAR[LinuxBoxIconThumbVar]</texture>
 \t\t\t\t\t\t\t\t</control>
 \t\t\t\t\t\t\t\t<control type="textbox">
 \t\t\t\t\t\t\t\t\t<left>22</left>
@@ -2602,7 +2623,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<height>34</height>
 \t\t\t\t\t<font>font25_title</font>
 \t\t\t\t\t<textcolor>white</textcolor>
-\t\t\t\t\t<label>ALPINEBOX</label>
+\t\t\t\t\t<label>LINUXBOX</label>
 \t\t\t\t</control>
 \t\t\t\t<control type="label">
 \t\t\t\t\t<left>64</left>
@@ -2731,7 +2752,7 @@ ALPINEBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t</item>
 \t\t\t\t\t\t<item>
 \t\t\t\t\t\t\t<label>$LOCALIZE[32072]</label>
-\t\t\t\t\t\t\t<onclick>RunScript(service.alpinebox.accounts,status)</onclick>
+\t\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,status)</onclick>
 \t\t\t\t\t\t\t<property name="menu_id">$NUMBER[19400]</property>
 \t\t\t\t\t\t\t<thumb>icons/settings.png</thumb>
 \t\t\t\t\t\t\t<property name="id">accounts</property>
@@ -2961,10 +2982,10 @@ def build_sources_xml(home_dir: Path) -> str:
 
 
 def resolve_default_home() -> Path:
-    """Resolve diretorio HOME padrao a partir de BTV_USER ou ambiente."""
-    btv_user = os.environ.get("BTV_USER", "").strip()
-    if btv_user:
-        return Path("/home") / btv_user
+    """Resolve diretorio HOME padrao a partir de LINUXBOX_USER (ou BTV_USER) / ambiente."""
+    lb_user = (os.environ.get("LINUXBOX_USER", "") or os.environ.get("BTV_USER", "")).strip()
+    if lb_user:
+        return Path("/home") / lb_user
     env_home = os.environ.get("HOME", "").strip()
     if env_home:
         return Path(env_home)
@@ -3011,14 +3032,14 @@ def _copy_or_link_dir(src: Path, dst: Path) -> None:
 
 def _patch_estuary_variables_xml(xml_text: str) -> str:
     cleaned = re.sub(
-        r"\s*<variable name=\"Alpine(?:CardThumb|IconThumb|CardSub|HeroMeta)Var\">.*?</variable>\s*",
+        r"\s*<variable name=\"(?:LinuxBox|Alpine)(?:CardThumb|IconThumb|CardSub|HeroMeta)Var\">.*?</variable>\s*",
         "\n",
         xml_text,
         flags=re.DOTALL,
     )
     if "</includes>" not in cleaned:
         raise ValueError("Variables.xml sem tag </includes>")
-    return cleaned.replace("</includes>", f"\n{ALPINE_CARD_THUMB_VAR_XML}\n</includes>", 1)
+    return cleaned.replace("</includes>", f"\n{LINUXBOX_CARD_THUMB_VAR_XML}\n</includes>", 1)
 
 
 def _patch_myvideonav_xml(xml_text: str) -> str:
@@ -3048,7 +3069,7 @@ def _patch_view54_infowall_xml(xml_text: str) -> str:
         if m_end != -1:
             ep_block = (
                 out[m_start:m_end]
-                .replace("$VAR[InfoWallThumbVar]", "$VAR[AlpineCardThumbVar]")
+                .replace("$VAR[InfoWallThumbVar]", "$VAR[LinuxBoxCardThumbVar]")
                 .replace("<aspectratio>scale</aspectratio>", "<aspectratio>keep</aspectratio>")
             )
             out = out[:m_start] + ep_block + out[m_end:]
@@ -3090,8 +3111,8 @@ def _patch_dialog_seekbar_xml(xml_text: str) -> str:
     return out
 
 
-ALPINEBOX_DIALOG_QR_PANEL_XML = """\t\t<control type="group" id="9950">
-\t\t\t<visible>!String.IsEmpty(Window(Home).Property(AlpineQR.Image))</visible>
+LINUXBOX_DIALOG_QR_PANEL_XML = """\t\t<control type="group" id="9950">
+\t\t\t<visible>!String.IsEmpty(Window(Home).Property(LinuxBoxQR.Image))</visible>
 \t\t\t<centertop>50%</centertop>
 \t\t\t<centerleft>50%</centerleft>
 \t\t\t<width>340</width>
@@ -3131,7 +3152,7 @@ ALPINEBOX_DIALOG_QR_PANEL_XML = """\t\t<control type="group" id="9950">
 \t\t\t\t<width>228</width>
 \t\t\t\t<height>228</height>
 \t\t\t\t<aspectratio>keep</aspectratio>
-\t\t\t\t<texture>$INFO[Window(Home).Property(AlpineQR.Image)]</texture>
+\t\t\t\t<texture>$INFO[Window(Home).Property(LinuxBoxQR.Image)]</texture>
 \t\t\t</control>
 \t\t\t<control type="label">
 \t\t\t\t<left>16</left>
@@ -3151,7 +3172,7 @@ ALPINEBOX_DIALOG_QR_PANEL_XML = """\t\t<control type="group" id="9950">
 \t\t\t\t<font>font25_title</font>
 \t\t\t\t<textcolor>button_focus</textcolor>
 \t\t\t\t<align>center</align>
-\t\t\t\t<label>$INFO[Window(Home).Property(AlpineQR.Code)]</label>
+\t\t\t\t<label>$INFO[Window(Home).Property(LinuxBoxQR.Code)]</label>
 \t\t\t</control>
 \t\t\t<control type="label">
 \t\t\t\t<left>16</left>
@@ -3161,7 +3182,7 @@ ALPINEBOX_DIALOG_QR_PANEL_XML = """\t\t<control type="group" id="9950">
 \t\t\t\t<font>font10</font>
 \t\t\t\t<textcolor>grey</textcolor>
 \t\t\t\t<align>center</align>
-\t\t\t\t<label>$INFO[Window(Home).Property(AlpineQR.Url)]</label>
+\t\t\t\t<label>$INFO[Window(Home).Property(LinuxBoxQR.Url)]</label>
 \t\t\t</control>
 \t\t\t<control type="label">
 \t\t\t\t<left>14</left>
@@ -3171,7 +3192,7 @@ ALPINEBOX_DIALOG_QR_PANEL_XML = """\t\t<control type="group" id="9950">
 \t\t\t\t<font>font10</font>
 \t\t\t\t<textcolor>button_focus</textcolor>
 \t\t\t\t<align>center</align>
-\t\t\t\t<label>$INFO[Window(Home).Property(AlpineQR.Hint)]</label>
+\t\t\t\t<label>$INFO[Window(Home).Property(LinuxBoxQR.Hint)]</label>
 \t\t\t</control>
 \t\t</control>"""
 
@@ -3185,13 +3206,13 @@ def _patch_dialog_confirm_xml(xml_text: str) -> str:
         flags=re.DOTALL,
     )
     out = re.sub(
-        r'\s*<animation\b[^>]*AlpineQR\.Image[^>]*>Conditional</animation>',
+        r'\s*<animation\b[^>]*(?:LinuxBoxQR|AlpineQR)\.Image[^>]*>Conditional</animation>',
         "",
         out,
     )
     slide_anim = (
         '\n\t\t\t<animation effect="slide" end="-175,0" time="150" '
-        'condition="!String.IsEmpty(Window(Home).Property(AlpineQR.Image))">Conditional</animation>'
+        'condition="!String.IsEmpty(Window(Home).Property(LinuxBoxQR.Image))">Conditional</animation>'
     )
     out = re.sub(
         r'(<controls>\s*<control type="group"[^>]*>)',
@@ -3200,8 +3221,38 @@ def _patch_dialog_confirm_xml(xml_text: str) -> str:
         count=1,
     )
     if "</controls>" in out:
-        out = out.replace("</controls>", f"\n{ALPINEBOX_DIALOG_QR_PANEL_XML}\n\t</controls>", 1)
+        out = out.replace("</controls>", f"\n{LINUXBOX_DIALOG_QR_PANEL_XML}\n\t</controls>", 1)
     return out
+
+
+def _patch_dialog_button_menu_xml(xml_text: str) -> str:
+    """Inject PCBox (Desktop) and Accounts & QR entries into Kodi DialogButtonMenu.xml."""
+    out = re.sub(
+        r"\s*<!-- linuxbox-menu-begin -->.*?<!-- linuxbox-menu-end -->\s*",
+        "\n",
+        xml_text,
+        flags=re.DOTALL,
+    )
+    snippet = (
+        "\n\t\t\t\t\t<!-- linuxbox-menu-begin -->\n"
+        "\t\t\t\t\t<item>\n"
+        "\t\t\t\t\t\t<label>$LOCALIZE[32004]</label>\n"
+        "\t\t\t\t\t\t<onclick>Quit()</onclick>\n"
+        "\t\t\t\t\t</item>\n"
+        "\t\t\t\t\t<item>\n"
+        "\t\t\t\t\t\t<label>$LOCALIZE[32072]</label>\n"
+        "\t\t\t\t\t\t<onclick>Dialog.Close(shutdownmenu)</onclick>\n"
+        "\t\t\t\t\t\t<onclick>RunScript(service.linuxbox.accounts,status)</onclick>\n"
+        "\t\t\t\t\t</item>\n"
+        "\t\t\t\t\t<!-- linuxbox-menu-end -->"
+    )
+    return re.sub(
+        r'(<control\b[^>]*id="9000"[^>]*>.*?<content\b[^>]*>)',
+        r"\1" + snippet,
+        out,
+        count=1,
+        flags=re.DOTALL,
+    )
 
 
 def _escape_po(text: str) -> str:
@@ -3209,23 +3260,33 @@ def _escape_po(text: str) -> str:
 
 
 def _merge_po_catalog(existing_text: str, lang_tag: str, entries: list[tuple[int, str, str]]) -> str:
-    """Create or idempotently update AlpineBox skin strings inside a Kodi strings.po file."""
-    begin_marker = "# --- AlpineBox TV skin strings begin ---"
-    end_marker = "# --- AlpineBox TV skin strings end ---"
+    """Create or idempotently update LinuxBox skin strings inside a Kodi strings.po file."""
+    begin_marker = "# --- LinuxBox TV skin strings begin ---"
+    end_marker = "# --- LinuxBox TV skin strings end ---"
+    old_begin = "# --- AlpineBox TV skin strings begin ---"
+    old_end = "# --- AlpineBox TV skin strings end ---"
 
-    if begin_marker in existing_text and end_marker in existing_text:
-        head = existing_text[: existing_text.index(begin_marker)].rstrip("\n")
-        tail = existing_text[existing_text.index(end_marker) + len(end_marker) :].lstrip("\n")
+    cleaned = existing_text
+    if old_begin in cleaned and old_end in cleaned:
+        cleaned = (
+            cleaned[: cleaned.index(old_begin)].rstrip("\n")
+            + "\n"
+            + cleaned[cleaned.index(old_end) + len(old_end) :].lstrip("\n")
+        )
+
+    if begin_marker in cleaned and end_marker in cleaned:
+        head = cleaned[: cleaned.index(begin_marker)].rstrip("\n")
+        tail = cleaned[cleaned.index(end_marker) + len(end_marker) :].lstrip("\n")
     else:
-        head = existing_text.rstrip("\n")
+        head = cleaned.rstrip("\n")
         tail = ""
 
     if not head.strip():
         head = "\n".join(
             [
                 "# Kodi Media Center language file",
-                "# Addon Name: AlpineBox TV",
-                "# Addon id: skin.alpinebox",
+                "# Addon Name: LinuxBox TV",
+                "# Addon id: skin.linuxbox",
                 'msgid ""',
                 'msgstr ""',
                 '"MIME-Version: 1.0\\n"',
@@ -3251,7 +3312,7 @@ def _merge_po_catalog(existing_text: str, lang_tag: str, entries: list[tuple[int
 
 
 def sync_skin_languages(skin_dir: Path) -> None:
-    """Write/merge localized .po catalogs (en_gb, pt_br, es_es) for skin.alpinebox."""
+    """Write/merge localized .po catalogs (en_gb, pt_br, es_es) for skin.linuxbox."""
     lang_root = skin_dir / "language"
     lang_specs = (
         ("resource.language.en_gb", "en_GB", lambda en, _pt, _es: ""),
@@ -3263,23 +3324,23 @@ def sync_skin_languages(skin_dir: Path) -> None:
         po_dir.mkdir(parents=True, exist_ok=True)
         po_path = po_dir / "strings.po"
         existing = po_path.read_text(encoding="utf-8", errors="replace") if po_path.is_file() else ""
-        entries = [(mid, en, picker(en, pt, es)) for mid, en, pt, es in ALPINEBOX_SKIN_STRINGS]
+        entries = [(mid, en, picker(en, pt, es)) for mid, en, pt, es in LINUXBOX_SKIN_STRINGS]
         merged = _merge_po_catalog(existing, lang_tag, entries)
         po_path.write_text(merged, encoding="utf-8", newline="\n")
 
 
-def sync_alpinebox_skin(
+def sync_linuxbox_skin(
     home_dir: Path,
     base_skin_dir: Path = Path("/usr/share/kodi/addons/skin.estuary"),
     force: bool = False,
 ) -> str:
-    """Materialize the lightweight AlpineBox TV skin (skin.alpinebox) on top of skin.estuary."""
+    """Materialize the lightweight LinuxBox TV skin (skin.linuxbox) on top of skin.estuary."""
     base_addon_xml = base_skin_dir / "addon.xml"
     if not base_addon_xml.is_file():
         return "skipped_no_base"
 
-    skin_dir = home_dir / ".kodi" / "addons" / "skin.alpinebox"
-    rev_file = skin_dir / ".alpinebox_skin_rev"
+    skin_dir = home_dir / ".kodi" / "addons" / "skin.linuxbox"
+    rev_file = skin_dir / ".linuxbox_skin_rev"
     required_files = [
         skin_dir / "addon.xml",
         skin_dir / "colors" / "defaults.xml",
@@ -3293,13 +3354,13 @@ def sync_alpinebox_skin(
         skin_dir / "language" / "resource.language.pt_br" / "strings.po",
         skin_dir / "language" / "resource.language.es_es" / "strings.po",
     ]
-    for opt_name in ("VideoOSD.xml", "DialogSeekBar.xml", "DialogConfirm.xml"):
+    for opt_name in ("VideoOSD.xml", "DialogSeekBar.xml", "DialogConfirm.xml", "DialogButtonMenu.xml"):
         if (base_skin_dir / "xml" / opt_name).is_file():
             required_files.append(skin_dir / "xml" / opt_name)
     if (
         not force
         and rev_file.is_file()
-        and rev_file.read_text(encoding="utf-8", errors="ignore").strip() == ALPINEBOX_SKIN_REV
+        and rev_file.read_text(encoding="utf-8", errors="ignore").strip() == LINUXBOX_SKIN_REV
         and all(p.is_file() for p in required_files)
     ):
         return "kept"
@@ -3326,10 +3387,10 @@ def sync_alpinebox_skin(
 
     addon_tree = ET.parse(base_addon_xml)
     addon_root = addon_tree.getroot()
-    addon_root.attrib["id"] = "skin.alpinebox"
+    addon_root.attrib["id"] = "skin.linuxbox"
     addon_root.attrib["version"] = "1.0.0"
-    addon_root.attrib["name"] = "AlpineBox TV"
-    addon_root.attrib["provider-name"] = "AlpineBox"
+    addon_root.attrib["name"] = "LinuxBox TV"
+    addon_root.attrib["provider-name"] = "LinuxBox"
     addon_out = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(addon_root, encoding="unicode") + "\n"
     (skin_dir / "addon.xml").write_text(addon_out, encoding="utf-8", newline="\n")
 
@@ -3337,7 +3398,7 @@ def sync_alpinebox_skin(
     (skin_dir / "xml").mkdir(parents=True, exist_ok=True)
 
     colors_path = skin_dir / "colors" / "defaults.xml"
-    colors_path.write_text(ALPINEBOX_COLORS_DEFAULTS_XML, encoding="utf-8", newline="\n")
+    colors_path.write_text(LINUXBOX_COLORS_DEFAULTS_XML, encoding="utf-8", newline="\n")
 
     vars_path = skin_dir / "xml" / "Variables.xml"
     if vars_path.is_file():
@@ -3383,19 +3444,25 @@ def sync_alpinebox_skin(
         ET.fromstring(patched_confirm)
         confirm_path.write_text(patched_confirm, encoding="utf-8", newline="\n")
 
-    ET.fromstring(ALPINEBOX_VIEW_500_WALL_XML)
-    (skin_dir / "xml" / "View_500_Wall.xml").write_text(ALPINEBOX_VIEW_500_WALL_XML, encoding="utf-8", newline="\n")
+    btn_menu_path = skin_dir / "xml" / "DialogButtonMenu.xml"
+    if btn_menu_path.is_file():
+        patched_btn_menu = _patch_dialog_button_menu_xml(btn_menu_path.read_text(encoding="utf-8", errors="replace"))
+        ET.fromstring(patched_btn_menu)
+        btn_menu_path.write_text(patched_btn_menu, encoding="utf-8", newline="\n")
 
-    ET.fromstring(ALPINEBOX_HOME_XML)
-    (skin_dir / "xml" / "Home.xml").write_text(ALPINEBOX_HOME_XML, encoding="utf-8", newline="\n")
+    ET.fromstring(LINUXBOX_VIEW_500_WALL_XML)
+    (skin_dir / "xml" / "View_500_Wall.xml").write_text(LINUXBOX_VIEW_500_WALL_XML, encoding="utf-8", newline="\n")
+
+    ET.fromstring(LINUXBOX_HOME_XML)
+    (skin_dir / "xml" / "Home.xml").write_text(LINUXBOX_HOME_XML, encoding="utf-8", newline="\n")
 
     sync_skin_languages(skin_dir)
-    rev_file.write_text(f"{ALPINEBOX_SKIN_REV}\n", encoding="utf-8", newline="\n")
+    rev_file.write_text(f"{LINUXBOX_SKIN_REV}\n", encoding="utf-8", newline="\n")
     return "updated" if existed_before else "written"
 
 
-ALPINEBOX_ACCOUNTS_ADDON_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="service.alpinebox.accounts" name="AlpineBox Accounts &amp; QR" version="1.0.0" provider-name="AlpineBox">
+LINUXBOX_ACCOUNTS_ADDON_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="service.linuxbox.accounts" name="LinuxBox Accounts &amp; QR" version="1.0.0" provider-name="LinuxBox">
   <requires>
     <import addon="xbmc.python" version="3.0.1"/>
   </requires>
@@ -3408,7 +3475,7 @@ ALPINEBOX_ACCOUNTS_ADDON_XML = """<?xml version="1.0" encoding="UTF-8" standalon
 </addon>
 """
 
-ALPINEBOX_ACCOUNTS_SERVICE_PY = '''"""Background Kodi service for offline QR overlays, remote actions, and login autofill."""
+LINUXBOX_ACCOUNTS_SERVICE_PY = '''"""Background Kodi service for offline QR overlays, remote actions, and login autofill."""
 
 import importlib.machinery
 import importlib.util
@@ -3420,7 +3487,7 @@ import time
 import xbmc
 import xbmcgui
 
-HUB_MODULE_PATH = Path("/usr/local/bin/btv-account-hub")
+HUB_MODULE_PATH = Path("/usr/local/bin/account-hub")
 
 _EMAIL_PROMPT_KEYS = (
     "email",
@@ -3440,8 +3507,8 @@ _OTP_GUARD_KEYS = ("otp", "2fa", "captcha", "code", "código", "codigo", "pin")
 def _load_hub():
     if not HUB_MODULE_PATH.is_file():
         return None
-    loader = importlib.machinery.SourceFileLoader("btv_account_hub", str(HUB_MODULE_PATH))
-    spec = importlib.util.spec_from_loader("btv_account_hub", loader)
+    loader = importlib.machinery.SourceFileLoader("linuxbox_account_hub", str(HUB_MODULE_PATH))
+    spec = importlib.util.spec_from_loader("linuxbox_account_hub", loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
@@ -3456,12 +3523,12 @@ def _set_home_prop(win, key, val):
 
 def _clear_qr_props(win):
     for key in (
-        "AlpineQR.Image",
-        "AlpineQR.Url",
-        "AlpineQR.Code",
-        "AlpineQR.Heading",
-        "AlpineQR.Hint",
-        "AlpineQR.Kind",
+        "LinuxBoxQR.Image",
+        "LinuxBoxQR.Url",
+        "LinuxBoxQR.Code",
+        "LinuxBoxQR.Heading",
+        "LinuxBoxQR.Hint",
+        "LinuxBoxQR.Kind",
     ):
         win.clearProperty(key)
 
@@ -3469,7 +3536,7 @@ def _clear_qr_props(win):
 def main():
     hub = _load_hub()
     if hub is None:
-        xbmc.log("[service.alpinebox.accounts] btv-account-hub not found", xbmc.LOGWARNING)
+        xbmc.log("[service.linuxbox.accounts] account-hub not found", xbmc.LOGWARNING)
         return
 
     home_dir = hub.resolve_default_home()
@@ -3486,13 +3553,13 @@ def main():
             if now - last_hub_refresh >= 30.0 or not last_hub_url:
                 last_hub_refresh = now
                 hub_url = f"http://{hub.detect_lan_ip()}:8080/accounts"
-                if hub_url != last_hub_url or not home_win.getProperty("AlpineHub.QR"):
-                    qr_path = hub.write_qr_png(hub_url, prefix="btv-qr-webhub-", box_size=8)
-                    _set_home_prop(home_win, "AlpineHub.Url", hub_url)
-                    _set_home_prop(home_win, "AlpineHub.QR", str(qr_path))
+                if hub_url != last_hub_url or not home_win.getProperty("LinuxBoxHub.QR"):
+                    qr_path = hub.write_qr_png(hub_url, prefix="linuxbox-qr-webhub-", box_size=8)
+                    _set_home_prop(home_win, "LinuxBoxHub.Url", hub_url)
+                    _set_home_prop(home_win, "LinuxBoxHub.QR", str(qr_path))
                     last_hub_url = hub_url
         except Exception as exc:
-            xbmc.log(f"[service.alpinebox.accounts] hub QR error: {exc}", xbmc.LOGWARNING)
+            xbmc.log(f"[service.linuxbox.accounts] hub QR error: {exc}", xbmc.LOGWARNING)
 
         try:
             dialog_active = xbmc.getCondVisibility(
@@ -3506,13 +3573,13 @@ def main():
                 if parsed is not None:
                     cur_key = (parsed["qr_url"], parsed["code"], parsed.get("hint", ""))
                     if cur_key != last_qr_key:
-                        qr_img = hub.write_qr_png(parsed["qr_url"], prefix="btv-qr-login-", box_size=8)
-                        _set_home_prop(home_win, "AlpineQR.Image", str(qr_img))
-                        _set_home_prop(home_win, "AlpineQR.Url", parsed["url"])
-                        _set_home_prop(home_win, "AlpineQR.Code", parsed["code"])
-                        _set_home_prop(home_win, "AlpineQR.Heading", parsed["heading"])
-                        _set_home_prop(home_win, "AlpineQR.Hint", parsed.get("hint", ""))
-                        _set_home_prop(home_win, "AlpineQR.Kind", parsed.get("kind", ""))
+                        qr_img = hub.write_qr_png(parsed["qr_url"], prefix="linuxbox-qr-login-", box_size=8)
+                        _set_home_prop(home_win, "LinuxBoxQR.Image", str(qr_img))
+                        _set_home_prop(home_win, "LinuxBoxQR.Url", parsed["url"])
+                        _set_home_prop(home_win, "LinuxBoxQR.Code", parsed["code"])
+                        _set_home_prop(home_win, "LinuxBoxQR.Heading", parsed["heading"])
+                        _set_home_prop(home_win, "LinuxBoxQR.Hint", parsed.get("hint", ""))
+                        _set_home_prop(home_win, "LinuxBoxQR.Kind", parsed.get("kind", ""))
                         hub.write_active_qr(
                             {
                                 "active": True,
@@ -3535,7 +3602,7 @@ def main():
                 hub.write_active_qr(None)
                 last_qr_key = None
         except Exception as exc:
-            xbmc.log(f"[service.alpinebox.accounts] QR monitor error: {exc}", xbmc.LOGWARNING)
+            xbmc.log(f"[service.linuxbox.accounts] QR monitor error: {exc}", xbmc.LOGWARNING)
 
         try:
             if hub.KODI_ACTION_FILE.is_file():
@@ -3554,13 +3621,13 @@ def main():
                 msg = str(act.get("label", "")).strip()
                 if seq:
                     if msg:
-                        xbmcgui.Dialog().notification("AlpineBox Contas", msg, xbmcgui.NOTIFICATION_INFO, 2500)
+                        xbmcgui.Dialog().notification("LinuxBox Contas", msg, xbmcgui.NOTIFICATION_INFO, 2500)
                     for idx, cmd_builtin in enumerate(seq):
                         xbmc.executebuiltin(cmd_builtin)
                         if idx + 1 < len(seq) and monitor.waitForAbort(0.8):
                             break
         except Exception as exc:
-            xbmc.log(f"[service.alpinebox.accounts] action dispatch error: {exc}", xbmc.LOGWARNING)
+            xbmc.log(f"[service.linuxbox.accounts] action dispatch error: {exc}", xbmc.LOGWARNING)
 
         try:
             kb_active = xbmc.getCondVisibility("Window.IsActive(virtualkeyboard)")
@@ -3593,7 +3660,7 @@ def main():
             elif not kb_active:
                 last_kb_prompt = None
         except Exception as exc:
-            xbmc.log(f"[service.alpinebox.accounts] autofill error: {exc}", xbmc.LOGWARNING)
+            xbmc.log(f"[service.linuxbox.accounts] autofill error: {exc}", xbmc.LOGWARNING)
 
         if monitor.waitForAbort(0.35):
             break
@@ -3603,7 +3670,7 @@ if __name__ == "__main__":
     main()
 '''
 
-ALPINEBOX_ACCOUNTS_MANAGER_PY = '''"""Kodi RunScript handler for streaming account status, saved profiles, and logins."""
+LINUXBOX_ACCOUNTS_MANAGER_PY = '''"""Kodi RunScript handler for streaming account status, saved profiles, and logins."""
 
 import importlib.machinery
 import importlib.util
@@ -3613,14 +3680,14 @@ import sys
 import xbmc
 import xbmcgui
 
-HUB_MODULE_PATH = Path("/usr/local/bin/btv-account-hub")
+HUB_MODULE_PATH = Path("/usr/local/bin/account-hub")
 
 
 def _load_hub():
     if not HUB_MODULE_PATH.is_file():
         return None
-    loader = importlib.machinery.SourceFileLoader("btv_account_hub", str(HUB_MODULE_PATH))
-    spec = importlib.util.spec_from_loader("btv_account_hub", loader)
+    loader = importlib.machinery.SourceFileLoader("linuxbox_account_hub", str(HUB_MODULE_PATH))
+    spec = importlib.util.spec_from_loader("linuxbox_account_hub", loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
@@ -3678,7 +3745,7 @@ def run_connect(hub, home_dir, service_id):
             if choice < 0:
                 return
             if choice == 0:
-                xbmc.executebuiltin('ActivateWindow(10025,"plugin://plugin.video.alpinebox.ytfree/",return)')
+                xbmc.executebuiltin('ActivateWindow(10025,"plugin://plugin.video.linuxbox.ytfree/",return)')
                 return
             if choice == 1:
                 nl = chr(10)
@@ -3707,7 +3774,7 @@ def run_connect(hub, home_dir, service_id):
         af = hub.arm_autofill(home_dir, pid, service_id)
         if af.get("email"):
             xbmcgui.Dialog().notification(
-                "AlpineBox Contas",
+                "LinuxBox Contas",
                 f"{svc['name']}: {af['email']}",
                 xbmcgui.NOTIFICATION_INFO,
                 2500,
@@ -3733,7 +3800,7 @@ def run_add_account(hub, home_dir):
             "set_default": True,
         },
     )
-    dlg.notification("AlpineBox Contas", f"Conta salva: {label}", xbmcgui.NOTIFICATION_INFO, 3000)
+    dlg.notification("LinuxBox Contas", f"Conta salva: {label}", xbmcgui.NOTIFICATION_INFO, 3000)
 
 
 def run_status(hub, home_dir):
@@ -3775,7 +3842,7 @@ def run_status(hub, home_dir):
 def main():
     hub = _load_hub()
     if hub is None:
-        xbmcgui.Dialog().ok("AlpineBox", "Helper /usr/local/bin/btv-account-hub not found.")
+        xbmcgui.Dialog().ok("LinuxBox", "Helper /usr/local/bin/account-hub not found.")
         return
     home_dir = hub.resolve_default_home()
     args = sys.argv[1:]
@@ -3793,34 +3860,34 @@ if __name__ == "__main__":
 '''
 
 
-def sync_alpinebox_accounts_addon(home_dir: Path, force: bool = False) -> str:
-    """Install/update the Kodi service.alpinebox.accounts QR & saved-account helper add-on."""
-    addon_dir = home_dir / ".kodi" / "addons" / "service.alpinebox.accounts"
-    rev_file = addon_dir / ".alpinebox_accounts_rev"
+def sync_linuxbox_accounts_addon(home_dir: Path, force: bool = False) -> str:
+    """Install/update the Kodi service.linuxbox.accounts QR & saved-account helper add-on."""
+    addon_dir = home_dir / ".kodi" / "addons" / "service.linuxbox.accounts"
+    rev_file = addon_dir / ".linuxbox_accounts_rev"
     targets = {
-        addon_dir / "addon.xml": ALPINEBOX_ACCOUNTS_ADDON_XML,
-        addon_dir / "service.py": ALPINEBOX_ACCOUNTS_SERVICE_PY,
-        addon_dir / "manager.py": ALPINEBOX_ACCOUNTS_MANAGER_PY,
+        addon_dir / "addon.xml": LINUXBOX_ACCOUNTS_ADDON_XML,
+        addon_dir / "service.py": LINUXBOX_ACCOUNTS_SERVICE_PY,
+        addon_dir / "manager.py": LINUXBOX_ACCOUNTS_MANAGER_PY,
     }
     if (
         not force
         and rev_file.is_file()
-        and rev_file.read_text(encoding="utf-8", errors="ignore").strip() == ALPINEBOX_ACCOUNTS_ADDON_REV
+        and rev_file.read_text(encoding="utf-8", errors="ignore").strip() == LINUXBOX_ACCOUNTS_ADDON_REV
         and all(p.is_file() for p in targets)
     ):
         return "kept"
 
     existed = (addon_dir / "addon.xml").is_file()
     addon_dir.mkdir(parents=True, exist_ok=True)
-    ET.fromstring(ALPINEBOX_ACCOUNTS_ADDON_XML)
+    ET.fromstring(LINUXBOX_ACCOUNTS_ADDON_XML)
     for dst, content in targets.items():
         dst.write_text(content, encoding="utf-8", newline="\n")
-    rev_file.write_text(f"{ALPINEBOX_ACCOUNTS_ADDON_REV}\n", encoding="utf-8", newline="\n")
+    rev_file.write_text(f"{LINUXBOX_ACCOUNTS_ADDON_REV}\n", encoding="utf-8", newline="\n")
     return "updated" if existed else "written"
 
 
-ALPINEBOX_YTFREE_ADDON_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.alpinebox.ytfree" name="YouTube Livre (Sem API)" version="1.0.0" provider-name="AlpineBox">
+LINUXBOX_YTFREE_ADDON_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="plugin.video.linuxbox.ytfree" name="YouTube Livre (Sem API)" version="1.0.0" provider-name="LinuxBox">
   <requires>
     <import addon="xbmc.python" version="3.0.1"/>
   </requires>
@@ -3836,7 +3903,7 @@ ALPINEBOX_YTFREE_ADDON_XML = """<?xml version="1.0" encoding="UTF-8" standalone=
 </addon>
 """
 
-ALPINEBOX_YTFREE_DEFAULT_PY = '''"""Zero-API-key YouTube browse/search Kodi video plugin backed by btv-account-hub."""
+LINUXBOX_YTFREE_DEFAULT_PY = '''"""Zero-API-key YouTube browse/search Kodi video plugin backed by account-hub."""
 
 import importlib.machinery
 import importlib.util
@@ -3848,14 +3915,14 @@ import xbmc
 import xbmcgui
 import xbmcplugin
 
-HUB_MODULE_PATH = Path("/usr/local/bin/btv-account-hub")
+HUB_MODULE_PATH = Path("/usr/local/bin/account-hub")
 
 
 def _load_hub():
     if not HUB_MODULE_PATH.is_file():
         return None
-    loader = importlib.machinery.SourceFileLoader("btv_account_hub", str(HUB_MODULE_PATH))
-    spec = importlib.util.spec_from_loader("btv_account_hub", loader)
+    loader = importlib.machinery.SourceFileLoader("linuxbox_account_hub", str(HUB_MODULE_PATH))
+    spec = importlib.util.spec_from_loader("linuxbox_account_hub", loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
@@ -4021,28 +4088,28 @@ if __name__ == "__main__":
 '''
 
 
-def sync_alpinebox_ytfree_addon(home_dir: Path, force: bool = False) -> str:
-    """Install/update zero-API-key plugin.video.alpinebox.ytfree add-on."""
-    addon_dir = home_dir / ".kodi" / "addons" / "plugin.video.alpinebox.ytfree"
-    rev_file = addon_dir / ".alpinebox_ytfree_rev"
+def sync_linuxbox_ytfree_addon(home_dir: Path, force: bool = False) -> str:
+    """Install/update zero-API-key plugin.video.linuxbox.ytfree add-on."""
+    addon_dir = home_dir / ".kodi" / "addons" / "plugin.video.linuxbox.ytfree"
+    rev_file = addon_dir / ".linuxbox_ytfree_rev"
     targets = {
-        addon_dir / "addon.xml": ALPINEBOX_YTFREE_ADDON_XML,
-        addon_dir / "default.py": ALPINEBOX_YTFREE_DEFAULT_PY,
+        addon_dir / "addon.xml": LINUXBOX_YTFREE_ADDON_XML,
+        addon_dir / "default.py": LINUXBOX_YTFREE_DEFAULT_PY,
     }
     if (
         not force
         and rev_file.is_file()
-        and rev_file.read_text(encoding="utf-8", errors="ignore").strip() == ALPINEBOX_YTFREE_ADDON_REV
+        and rev_file.read_text(encoding="utf-8", errors="ignore").strip() == LINUXBOX_YTFREE_ADDON_REV
         and all(p.is_file() for p in targets)
     ):
         return "kept"
 
     existed = (addon_dir / "addon.xml").is_file()
     addon_dir.mkdir(parents=True, exist_ok=True)
-    ET.fromstring(ALPINEBOX_YTFREE_ADDON_XML)
+    ET.fromstring(LINUXBOX_YTFREE_ADDON_XML)
     for dst, content in targets.items():
         dst.write_text(content, encoding="utf-8", newline="\n")
-    rev_file.write_text(f"{ALPINEBOX_YTFREE_ADDON_REV}\n", encoding="utf-8", newline="\n")
+    rev_file.write_text(f"{LINUXBOX_YTFREE_ADDON_REV}\n", encoding="utf-8", newline="\n")
     return "updated" if existed else "written"
 
 
@@ -4082,16 +4149,27 @@ def sync_estuary_fallback_settings(home_dir: Path) -> str:
     return "kept"
 
 
+def _resolve_vpu_lib_dir(vpu_lib_dir: Path) -> Path:
+    """Resolve VPU ffmpeg shared library dir, falling back to legacy btv path if present."""
+    if (vpu_lib_dir / "libavcodec.so.60").is_file():
+        return vpu_lib_dir
+    legacy = Path("/usr/local/lib/btv-ffmpeg-v4l2request")
+    if vpu_lib_dir == Path("/usr/local/lib/linuxbox-ffmpeg-v4l2request") and (legacy / "libavcodec.so.60").is_file():
+        return legacy
+    return vpu_lib_dir
+
+
 def sync_slyguy_settings(
     home_dir: Path,
-    vpu_lib_dir: Path = Path("/usr/local/lib/btv-ffmpeg-v4l2request"),
+    vpu_lib_dir: Path = Path("/usr/local/lib/linuxbox-ffmpeg-v4l2request"),
 ) -> str:
     """Aplica defaults seguros de streaming (1080p/HEVC com VPU ou 720p fallback) no SlyGuy sem tocar em tokens de login."""
     db_path = home_dir / ".kodi" / "userdata" / "addon_data" / "script.module.slyguy" / "settings.db"
     if not db_path.is_file():
         return "absent"
 
-    vpu_ready = (vpu_lib_dir / "libavcodec.so.60").is_file()
+    eff_vpu = _resolve_vpu_lib_dir(vpu_lib_dir)
+    vpu_ready = (eff_vpu / "libavcodec.so.60").is_file()
     if vpu_ready:
         defaults = (
             ("script.module.slyguy", "max_height", "1080"),
@@ -4158,7 +4236,7 @@ NETFLIX_VIEWMODE_KEYS: tuple[str, ...] = (
 
 def sync_netflix_settings(
     home_dir: Path,
-    vpu_lib_dir: Path = Path("/usr/local/lib/btv-ffmpeg-v4l2request"),
+    vpu_lib_dir: Path = Path("/usr/local/lib/linuxbox-ffmpeg-v4l2request"),
 ) -> str:
     """Ativa viewmode Wall 500 e perfis VPU no plugin.video.netflix sem tocar no banco/sessao."""
     settings_path = home_dir / ".kodi" / "userdata" / "addon_data" / "plugin.video.netflix" / "settings.xml"
@@ -4177,7 +4255,8 @@ def sync_netflix_settings(
     }
     for vm_key in NETFLIX_VIEWMODE_KEYS:
         desired[vm_key] = "500"
-    if (vpu_lib_dir / "libavcodec.so.60").is_file():
+    eff_vpu = _resolve_vpu_lib_dir(vpu_lib_dir)
+    if (eff_vpu / "libavcodec.so.60").is_file():
         desired["enable_hevc_profiles"] = "true"
 
     changed = False
@@ -4385,8 +4464,8 @@ def _is_legacy_capture_sink(
 
 
 def _read_runtime_hdmi_mode(runtime_env_path: Path = RUNTIME_ENV_DEFAULT_PATH) -> str:
-    """Read optional BTV_HDMI_MODE override (auto|720p60|1080p30|1080p60)."""
-    return _get_runtime_var("BTV_HDMI_MODE", "auto", runtime_env_path).lower()
+    """Read optional LINUXBOX_HDMI_MODE override (auto|720p60|1080p30|1080p60)."""
+    return _get_runtime_var("LINUXBOX_HDMI_MODE", "auto", runtime_env_path).lower()
 
 
 def _select_kodi_screenmode(
@@ -4409,7 +4488,7 @@ def _select_kodi_screenmode(
         return (NATIVE_1080P_SCREENMODE, "override_1080p60")
 
     max_pclk_khz = _get_runtime_int(
-        "BTV_LEGACY_CAPTURE_MAX_PCLK_KHZ",
+        "LINUXBOX_LEGACY_CAPTURE_MAX_PCLK_KHZ",
         LEGACY_CAPTURE_MAX_DTD_PCLK_KHZ,
         10000,
         600000,
@@ -4463,14 +4542,14 @@ def _resolve_kodi_locale(
     home_dir: Path,
     runtime_env_path: Path = RUNTIME_ENV_DEFAULT_PATH,
 ) -> tuple[str | None, str]:
-    """Resolve Kodi locale.language and locale.country from SSOT BTV_LOCALE + installed addons."""
+    """Resolve Kodi locale.language and locale.country from SSOT LINUXBOX_LOCALE + installed addons."""
     def _addon_installed(aid: str) -> bool:
         return (
             (home_dir / ".kodi" / "addons" / aid / "addon.xml").is_file()
             or (Path("/usr/share/kodi/addons") / aid / "addon.xml").is_file()
         )
 
-    raw_loc = _get_runtime_var("BTV_LOCALE", "", runtime_env_path).lower()
+    raw_loc = _get_runtime_var("LINUXBOX_LOCALE", "", runtime_env_path).lower()
     if raw_loc:
         if raw_loc.startswith("pt"):
             lang = "resource.language.pt_br" if _addon_installed("resource.language.pt_br") else "resource.language.en_gb"
@@ -4510,8 +4589,8 @@ def patch_guisettings(
             pass
         return "too_small"
 
-    alsa_device = _get_runtime_var("BTV_ALSA_HDMI_DEVICE", ALSA_HDMI_DEFAULT_DEVICE, runtime_env_path)
-    sample_rate = str(_get_runtime_int("BTV_AUDIO_SAMPLE_RATE", 48000, 44100, 192000, runtime_env_path))
+    alsa_device = _get_runtime_var("LINUXBOX_ALSA_HDMI_DEVICE", ALSA_HDMI_DEFAULT_DEVICE, runtime_env_path)
+    sample_rate = str(_get_runtime_int("LINUXBOX_AUDIO_SAMPLE_RATE", 48000, 44100, 192000, runtime_env_path))
     kodi_lang, kodi_country = _resolve_kodi_locale(home_dir, runtime_env_path)
 
     desired: dict[str, str] = {
@@ -4538,9 +4617,9 @@ def patch_guisettings(
     if kodi_lang:
         desired["locale.language"] = kodi_lang
 
-    alpine_skin = home_dir / ".kodi" / "addons" / "skin.alpinebox" / "addon.xml"
-    if alpine_skin.is_file():
-        desired["lookandfeel.skin"] = "skin.alpinebox"
+    linuxbox_skin = home_dir / ".kodi" / "addons" / "skin.linuxbox" / "addon.xml"
+    if linuxbox_skin.is_file():
+        desired["lookandfeel.skin"] = "skin.linuxbox"
 
     target_screenmode, _ = _select_kodi_screenmode(
         drm_modes_paths=drm_modes_paths,
@@ -4616,6 +4695,7 @@ def patch_guisettings(
 
 def sync_addons_db(home_dir: Path) -> str:
     """Habilita add-ons binarios de sistema e add-ons instalados em Addons33.db."""
+    obsolete_addons = ("skin.alpinebox", "service.alpinebox.accounts", "plugin.video.alpinebox.ytfree")
     db_path = home_dir / ".kodi" / "userdata" / "Database" / "Addons33.db"
     if not db_path.is_file():
         return "absent"
@@ -4630,7 +4710,12 @@ def sync_addons_db(home_dir: Path) -> str:
     user_addons_dir = home_dir / ".kodi" / "addons"
     if user_addons_dir.is_dir():
         for entry in sorted(user_addons_dir.iterdir()):
-            if entry.is_dir() and (entry / "addon.xml").is_file() and entry.name not in target_ids:
+            if (
+                entry.is_dir()
+                and entry.name not in obsolete_addons
+                and (entry / "addon.xml").is_file()
+                and entry.name not in target_ids
+            ):
                 target_ids.append(entry.name)
 
     if not target_ids:
@@ -4642,6 +4727,10 @@ def sync_addons_db(home_dir: Path) -> str:
     con = sqlite3.connect(str(db_path))
     try:
         cur = con.cursor()
+        cur.executemany(
+            "DELETE FROM installed WHERE addonID=?",
+            [(old_aid,) for old_aid in obsolete_addons],
+        )
         existing = {
             row[0]: (row[1], row[2])
             for row in cur.execute("SELECT addonID, enabled, disabledReason FROM installed").fetchall()
@@ -4691,9 +4780,14 @@ def _should_upgrade_existing(target: Path, userdata: Path, key: str, home_dir: P
         )
     if key == "inputstream.adaptive/settings.xml":
         return ">720p<" in txt
-    if key == "keymaps/btv_remote.xml":
+    if key == "keymaps/linuxbox_remote.xml":
         kb_match = re.search(r"<keyboard>(.*?)</keyboard>", txt, re.DOTALL)
         has_kb_back = bool(kb_match and "<back>" in kb_match.group(1))
+        has_tv_noop = bool(kb_match and "<tv>noop</tv>" in kb_match.group(1))
+        if has_kb_back or not has_tv_noop:
+            return True
+    if key == "keymaps/btv_remote.xml":
+        return True
         return (
             "<home>" not in txt
             or has_kb_back
@@ -4710,11 +4804,11 @@ def init_userdata(
     home_dir: Path,
     force: bool = False,
     base_skin_dir: Path = Path("/usr/share/kodi/addons/skin.estuary"),
-    vpu_lib_dir: Path = Path("/usr/local/lib/btv-ffmpeg-v4l2request"),
+    vpu_lib_dir: Path = Path("/usr/local/lib/linuxbox-ffmpeg-v4l2request"),
     drm_modes_paths: list[Path] | None = None,
     runtime_env_path: Path = RUNTIME_ENV_DEFAULT_PATH,
 ) -> dict[str, str]:
-    """Create and synchronize Kodi userdata XML, AlpineBox TV skin, SlyGuy, guisettings, and Addons33.db."""
+    """Create and synchronize Kodi userdata XML, LinuxBox TV skin, SlyGuy, guisettings, and Addons33.db."""
     userdata = home_dir / ".kodi" / "userdata"
     cdm_dir = home_dir / ".kodi" / "cdm"
     keymaps_dir = userdata / "keymaps"
@@ -4725,16 +4819,22 @@ def init_userdata(
     for directory in (userdata, cdm_dir, keymaps_dir, ia_dir, yt_dir, videos_dir, music_dir):
         directory.mkdir(parents=True, exist_ok=True)
 
-    cache_mb = _get_runtime_int("BTV_KODI_CACHE_MB", 40, 16, 128, runtime_env_path)
+    cache_mb = _get_runtime_int("LINUXBOX_KODI_CACHE_MB", 40, 16, 128, runtime_env_path)
     fav_target = userdata / "favourites.xml"
     files: dict[Path, str] = {
         userdata / "advancedsettings.xml": build_advanced_settings_xml(cache_mb),
         fav_target: build_favourites_xml(home_dir),
         userdata / "sources.xml": build_sources_xml(home_dir),
-        keymaps_dir / "btv_remote.xml": REMOTE_KEYMAP_XML,
+        keymaps_dir / "linuxbox_remote.xml": REMOTE_KEYMAP_XML,
         ia_dir / "settings.xml": INPUTSTREAM_ADAPTIVE_SETTINGS_XML,
         yt_dir / "settings.xml": YOUTUBE_SETTINGS_XML,
     }
+    legacy_keymap = keymaps_dir / "btv_remote.xml"
+    if legacy_keymap.exists() or legacy_keymap.is_symlink():
+        try:
+            legacy_keymap.unlink()
+        except OSError:
+            pass
 
     status: dict[str, str] = {}
     for target, content in files.items():
@@ -4745,9 +4845,20 @@ def init_userdata(
         target.write_text(content, encoding="utf-8", newline="\n")
         status[key] = "written"
 
-    status["skin"] = sync_alpinebox_skin(home_dir, base_skin_dir=base_skin_dir, force=force)
-    status["accounts_addon"] = sync_alpinebox_accounts_addon(home_dir, force=force)
-    status["ytfree_addon"] = sync_alpinebox_ytfree_addon(home_dir, force=force)
+    for old_addon_id in ("skin.alpinebox", "service.alpinebox.accounts", "plugin.video.alpinebox.ytfree"):
+        old_addon_dir = home_dir / ".kodi" / "addons" / old_addon_id
+        if old_addon_dir.is_dir() or old_addon_dir.is_symlink():
+            try:
+                if old_addon_dir.is_symlink():
+                    old_addon_dir.unlink()
+                else:
+                    shutil.rmtree(old_addon_dir, ignore_errors=True)
+            except OSError:
+                pass
+
+    status["skin"] = sync_linuxbox_skin(home_dir, base_skin_dir=base_skin_dir, force=force)
+    status["accounts_addon"] = sync_linuxbox_accounts_addon(home_dir, force=force)
+    status["ytfree_addon"] = sync_linuxbox_ytfree_addon(home_dir, force=force)
     status["estuary_settings"] = sync_estuary_fallback_settings(home_dir)
     status["slyguy_settings"] = sync_slyguy_settings(home_dir, vpu_lib_dir=vpu_lib_dir)
     status["netflix_settings"] = sync_netflix_settings(home_dir, vpu_lib_dir=vpu_lib_dir)
@@ -4788,7 +4899,7 @@ def _set_cma_in_append(line: str, cma_mb: int) -> str:
     if not replaced:
         insert_idx = None
         for idx, tok in enumerate(out_tokens):
-            if tok.startswith("fbcon=") or tok.startswith("btv.mode="):
+            if tok.startswith("fbcon=") or tok.startswith("btv.mode=") or tok.startswith("linuxbox.mode="):
                 insert_idx = idx
                 break
         if insert_idx is None:
@@ -4798,13 +4909,16 @@ def _set_cma_in_append(line: str, cma_mb: int) -> str:
     return prefix + " ".join(out_tokens)
 
 
-def _strip_btv_mode_in_append(line: str) -> str:
-    """Remove btv.mode=... antigo de uma linha append mantendo os demais tokens."""
+def _strip_boot_mode_in_append(line: str) -> str:
+    """Remove tokens antigos linuxbox.mode= / btv.mode= mantendo os demais tokens."""
     m = re.match(r"^(\s*append\s+)(.*)$", line, re.IGNORECASE)
     if not m:
         return line
     prefix, rest = m.group(1), m.group(2).strip()
-    tokens = [tok for tok in rest.split() if tok and not tok.startswith("btv.mode=")]
+    tokens = [
+        tok for tok in rest.split()
+        if tok and not tok.startswith("btv.mode=") and not tok.startswith("linuxbox.mode=")
+    ]
     return prefix + " ".join(tokens)
 
 
@@ -4835,7 +4949,7 @@ def sync_extlinux_boot_menu(
     paths: list[Path] | None = None,
     cma_mb: int = 128,
     include_linuxtv: bool = True,
-    default_mode_file: Path = Path("/etc/btv/default-mode"),
+    default_mode_file: Path = Path("/etc/linuxbox/default-mode"),
     timeout_ds: int | None = None,
     runtime_env_path: Path = RUNTIME_ENV_DEFAULT_PATH,
 ) -> dict[str, str]:
@@ -4846,7 +4960,7 @@ def sync_extlinux_boot_menu(
     eff_timeout = (
         int(timeout_ds)
         if timeout_ds is not None
-        else _get_runtime_int("BTV_BOOT_TIMEOUT_DS", 10, 1, 100, runtime_env_path)
+        else _get_runtime_int("LINUXBOX_BOOT_TIMEOUT_DS", 10, 1, 100, runtime_env_path)
     )
 
     results: dict[str, str] = {}
@@ -4866,7 +4980,12 @@ def sync_extlinux_boot_menu(
             continue
 
         has_linuxtv_label = any(re.match(r"^\s*label\s+LinuxTV_Kodi\b", ln, re.IGNORECASE) for ln in lines)
-        if has_linuxtv_label or not include_linuxtv:
+        has_linuxbox_menu = (
+            "LinuxBox / LinuxTV Boot Menu" in raw
+            and "LABEL PCBox_Desktop" in raw
+            and "linuxbox.mode=" in raw
+        )
+        if (has_linuxtv_label and has_linuxbox_menu) or not include_linuxtv:
             updated_lines = [
                 _normalize_hdmi_mode_in_append(_set_cma_in_append(ln, cma_mb))
                 if re.match(r"^\s*append\s+", ln, re.IGNORECASE)
@@ -4907,17 +5026,25 @@ def sync_extlinux_boot_menu(
             )
             initrd_val = primary.get("initrd", "/initramfs")
             base_append_full = _normalize_hdmi_mode_in_append(
-                _set_cma_in_append(_strip_btv_mode_in_append("append " + primary.get("append", "")), cma_mb)
+                _set_cma_in_append(_strip_boot_mode_in_append("append " + primary.get("append", "")), cma_mb)
             )
             base_append = base_append_full[len("append "):]
 
-            default_label = "AlpineBox_Desktop"
-            if default_mode_file.is_file():
-                try:
-                    if default_mode_file.read_text(encoding="utf-8", errors="ignore").strip() == "linuxtv":
-                        default_label = "LinuxTV_Kodi"
-                except OSError:
-                    pass
+            default_label = "LinuxTV_Kodi"
+            mode_candidates = [default_mode_file]
+            if default_mode_file == Path("/etc/linuxbox/default-mode"):
+                mode_candidates.append(Path("/etc/btv/default-mode"))
+            for mf in mode_candidates:
+                if mf.is_file():
+                    try:
+                        mode_txt = mf.read_text(encoding="utf-8", errors="ignore").strip().lower()
+                        if mode_txt in ("pcbox", "desktop"):
+                            default_label = "PCBox_Desktop"
+                        elif mode_txt == "linuxtv":
+                            default_label = "LinuxTV_Kodi"
+                        break
+                    except OSError:
+                        pass
 
             def _fmt_entry(label: str, menu_label: str, fdt_val: str, mode_val: str) -> list[str]:
                 blk = [
@@ -4929,20 +5056,20 @@ def sync_extlinux_boot_menu(
                     blk.append(f"\tfdt {fdt_val}")
                 if initrd_val:
                     blk.append(f"\tinitrd {initrd_val}")
-                blk.append(f"\tappend {base_append} btv.mode={mode_val}")
+                blk.append(f"\tappend {base_append} linuxbox.mode={mode_val}")
                 return blk
 
             out_lines = [
-                "MENU TITLE AlpineBox / LinuxTV Boot Menu",
+                "MENU TITLE LinuxBox / LinuxTV Boot Menu",
                 "PROMPT 1",
                 f"TIMEOUT {eff_timeout}",
                 f"DEFAULT {default_label}",
                 "",
-                *_fmt_entry("AlpineBox_Desktop", "AlpineBox Desktop (E16 + Hub)", primary_fdt, "desktop"),
-                "",
                 *_fmt_entry("LinuxTV_Kodi", "LinuxTV (Kodi GBM + Mali-400)", primary_fdt, "linuxtv"),
                 "",
-                *_fmt_entry("AlpineBox_Recovery", "AlpineBox Recovery (Fallback DTB)", fallback_fdt, "desktop"),
+                *_fmt_entry("PCBox_Desktop", "PCBox Desktop (E16 + Hub)", primary_fdt, "pcbox"),
+                "",
+                *_fmt_entry("LinuxBox_Recovery", "LinuxBox Recovery (Fallback DTB)", fallback_fdt, "linuxtv"),
             ]
             new_raw = "\n".join(out_lines) + "\n"
 

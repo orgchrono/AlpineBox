@@ -3,7 +3,7 @@ set -u
 
 ACTION="${1:-status}"
 RAW_PROFILE="${2:-}"
-PROFILES_JSON="/etc/btv/profiles.json"
+PROFILES_JSON="/etc/linuxbox/profiles.json"
 
 if [ "$ACTION" = "install" ] && [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
     exec sudo -n "$0" "$@"
@@ -145,7 +145,7 @@ apply_post_hook() {
     case "$1" in
         hub-sala)
             mkdir -p /etc/dnsmasq.d
-            cat << 'EOF_ADBLOCK' > /etc/dnsmasq.d/btv-adblock.conf
+            cat << 'EOF_ADBLOCK' > /etc/dnsmasq.d/linuxbox-adblock.conf
 domain-needed
 bogus-priv
 cache-size=2000
@@ -155,6 +155,7 @@ address=/googleadservices.com/
 address=/adservice.google.com/
 address=/pagead2.googlesyndication.com/
 EOF_ADBLOCK
+            rm -f /etc/dnsmasq.d/btv-adblock.conf 2>/dev/null || true
             ;;
         jukebox)
             mkdir -p /var/lib/mpd/music /var/lib/mpd/playlists /home/box/Music
@@ -164,7 +165,7 @@ EOF_ADBLOCK
 
 case "$ACTION" in
     status)
-        echo "=== BTV Appliance Status ==="
+        echo "=== LinuxBox Appliance Status ==="
         if command -v rc-status >/dev/null 2>&1; then
             rc-status 2>/dev/null || true
         fi

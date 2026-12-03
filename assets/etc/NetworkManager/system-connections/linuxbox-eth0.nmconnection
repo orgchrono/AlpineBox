@@ -1,5 +1,5 @@
 [connection]
-id=btv-eth0
+id=linuxbox-eth0
 uuid=4b7f2c10-8e3a-4d5b-9a1f-00000000e700
 type=ethernet
 interface-name=eth0

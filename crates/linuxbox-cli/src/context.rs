@@ -3,9 +3,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use btv_schema::{
-    load_board, load_profiles, load_toml, validate_all, validate_sources, BoardSpec, ProfileSpec,
-    ResolvedPlan, RuntimeState, SourcesManifest, UserConfig,
+use linuxbox_schema::{
+    load_board, load_edition, load_profiles, load_remote, load_toml, validate_all,
+    validate_edition, validate_remote, validate_sources, BoardSpec, EditionSpec, ProfileSpec,
+    RemoteSpec, ResolvedPlan, RuntimeState, SourcesManifest, UserConfig,
 };
 
 #[derive(Debug, Clone)]
@@ -15,6 +16,8 @@ pub struct AppContext {
     pub config: UserConfig,
     pub board: BoardSpec,
     pub profiles: Vec<ProfileSpec>,
+    pub edition: Option<EditionSpec>,
+    pub remote: Option<RemoteSpec>,
     pub sources: SourcesManifest,
     pub plan: ResolvedPlan,
     pub state_path: PathBuf,
@@ -39,9 +42,48 @@ impl AppContext {
         validate_sources(&sources)
             .map_err(|e| anyhow::anyhow!("SSOT sources.toml validation failed: {e}"))?;
 
-        let plan = ResolvedPlan::resolve(&config, &board, &profiles);
-        let state_path = root.join(".btv").join("state.json");
-        let state = load_state(&state_path);
+        let editions_dir = root.join("editions");
+        let edition = if editions_dir.is_dir() {
+            let ed = load_edition(&editions_dir, &config.edition)
+                .with_context(|| format!("Failed to load edition '{}'", config.edition))?;
+            validate_edition(&ed)
+                .map_err(|e| anyhow::anyhow!("SSOT edition '{}' invalid: {e}", config.edition))?;
+            Some(ed)
+        } else {
+            None
+        };
+
+        let remotes_dir = root.join("remotes");
+        let effective_remote_id = config
+            .remote
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or(board.ir.remote.as_deref())
+            .unwrap_or("");
+        let remote = if remotes_dir.is_dir() && !effective_remote_id.trim().is_empty() {
+            let rem = load_remote(&remotes_dir, effective_remote_id)
+                .with_context(|| format!("Failed to load remote '{effective_remote_id}'"))?;
+            validate_remote(&rem)
+                .map_err(|e| anyhow::anyhow!("SSOT remote '{effective_remote_id}' invalid: {e}"))?;
+            Some(rem)
+        } else {
+            None
+        };
+
+        let plan = ResolvedPlan::resolve_with_ssot(
+            &config,
+            &board,
+            &profiles,
+            edition.clone(),
+            remote.clone(),
+        );
+        let state_path = root.join(".linuxbox").join("state.json");
+        let legacy_state = root.join(".btv").join("state.json");
+        let state = if state_path.is_file() {
+            load_state(&state_path)
+        } else {
+            load_state(&legacy_state)
+        };
 
         Ok(Self {
             root,
@@ -49,6 +91,8 @@ impl AppContext {
             config,
             board,
             profiles,
+            edition,
+            remote,
             sources,
             plan,
             state_path,
@@ -66,7 +110,7 @@ impl AppContext {
     }
 
     pub fn logs_dir(&self) -> PathBuf {
-        self.root.join(".btv").join("logs")
+        self.root.join(".linuxbox").join("logs")
     }
 }
 
@@ -95,7 +139,7 @@ pub fn resolve_repo_root(root_opt: Option<&Path>) -> Result<PathBuf> {
             return Ok(cand);
         }
     }
-    bail!("Could not locate AlpineBox repository root (expected boards/, profiles/, assets/)");
+    bail!("Could not locate LinuxBox repository root (expected boards/, profiles/, assets/)");
 }
 
 fn is_repo_root(p: &Path) -> bool {
@@ -120,15 +164,15 @@ fn resolve_config_path(root: &Path, config_opt: Option<&Path>) -> Result<PathBuf
         return Ok(joined);
     }
 
-    let user_cfg = root.join("btv.toml");
+    let user_cfg = root.join("linuxbox.toml");
     if user_cfg.is_file() {
         return Ok(user_cfg);
     }
-    let example_cfg = root.join("btv.example.toml");
+    let example_cfg = root.join("linuxbox.example.toml");
     if example_cfg.is_file() {
         return Ok(example_cfg);
     }
-    bail!("Neither btv.toml nor btv.example.toml found in '{}'", root.display());
+    bail!("Neither linuxbox.toml nor linuxbox.example.toml found in '{}'", root.display());
 }
 
 fn load_state(path: &Path) -> RuntimeState {

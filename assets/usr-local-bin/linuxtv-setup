@@ -22,13 +22,14 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 USER_AGENT = "Kodi/21.3 (Linux; armv7l)"
-WV_COMPAT_SO = Path("/usr/local/lib/libbtv-wvcompat.so")
+WV_COMPAT_SO = Path("/usr/local/lib/liblinuxbox-wvcompat.so")
+LEGACY_WV_COMPAT_SO = Path("/usr/local/lib/libbtv-wvcompat.so")
 LIBGCOMPAT_SO = Path("/lib/libgcompat.so.0")
 LIBGCC_CANDIDATES = (Path("/lib/libgcc_s.so.1"), Path("/usr/lib/libgcc_s.so.1"))
 
 SLYGUY_MODULES_URL = "https://slyguy.uk/.decryptmodules/modules.json.gz"
 SLYGUY_WV_BASE = "https://slyguy.uk/.decryptmodules/widevine/"
-DEFAULT_SOURCES_JSON = Path("/etc/btv/sources.json")
+DEFAULT_SOURCES_JSON = Path("/etc/linuxbox/sources.json")
 
 REPO_SOURCES = (
     (
@@ -63,7 +64,7 @@ DIRECT_ZIP_FALLBACKS = {
 def load_kodi_sources(
     sources_json: Path = DEFAULT_SOURCES_JSON,
 ) -> tuple[str, str, tuple[tuple[str, str, str], ...], dict[str, str]]:
-    """Carrega repositorios Kodi e URLs Widevine de /etc/btv/sources.json com fallback seguro."""
+    """Carrega repositorios Kodi e URLs Widevine de /etc/linuxbox/sources.json com fallback seguro."""
     wv_modules = SLYGUY_MODULES_URL
     wv_base = SLYGUY_WV_BASE
     repos = REPO_SOURCES
@@ -169,8 +170,8 @@ def build_shim_addon_xml(addon_id: str, name: str, version: str, provider: str) 
 def ensure_system_python_shims(addons_dir: Path) -> list[str]:
     """Cria shims para pycryptodome e PIL apoiados nos pacotes compilados do Alpine."""
     shims = (
-        ("script.module.pycryptodome", "PyCryptodome (System)", "3.24.1", "AlpineBox"),
-        ("script.module.pil", "Pillow / PIL (System)", "13.0.0", "AlpineBox"),
+        ("script.module.pycryptodome", "PyCryptodome (System)", "3.24.1", "LinuxBox"),
+        ("script.module.pil", "Pillow / PIL (System)", "13.0.0", "LinuxBox"),
     )
     created: list[str] = []
     for aid, name, ver, provider in shims:
@@ -185,9 +186,9 @@ def ensure_system_python_shims(addons_dir: Path) -> list[str]:
 
 
 def resolve_default_home() -> Path:
-    btv_user = os.environ.get("BTV_USER", "").strip()
-    if btv_user:
-        return Path("/home") / btv_user
+    lb_user = (os.environ.get("LINUXBOX_USER", "") or os.environ.get("BTV_USER", "")).strip()
+    if lb_user:
+        return Path("/home") / lb_user
     env_home = os.environ.get("HOME", "").strip()
     if env_home:
         return Path(env_home)
@@ -244,20 +245,22 @@ def _run_as_root(cmd: list[str]) -> None:
 
 
 def ensure_wvcompat_shim(force: bool = False) -> Path:
-    """Compila /usr/local/lib/libbtv-wvcompat.so se ausente (limpando deps de build depois)."""
+    """Compila /usr/local/lib/liblinuxbox-wvcompat.so se ausente (limpando deps de build depois)."""
     if WV_COMPAT_SO.is_file() and not force:
         return WV_COMPAT_SO
-    with tempfile.TemporaryDirectory(prefix="btv_wvcompat_") as tmpd:
+    if LEGACY_WV_COMPAT_SO.is_file() and not force:
+        return LEGACY_WV_COMPAT_SO
+    with tempfile.TemporaryDirectory(prefix="linuxbox_wvcompat_") as tmpd:
         tmp_path = Path(tmpd)
         c_file = tmp_path / "wvcompat.c"
-        so_tmp = tmp_path / "libbtv-wvcompat.so"
+        so_tmp = tmp_path / "liblinuxbox-wvcompat.so"
         c_file.write_text(WV_COMPAT_C, encoding="utf-8", newline="\n")
 
         have_gcc = shutil.which("gcc") is not None and Path("/usr/include/fcntl.h").is_file()
         installed_virtual = False
         try:
             if not have_gcc:
-                _run_as_root(["apk", "add", "--no-cache", "--virtual", ".btv-wv-build", "gcc", "musl-dev"])
+                _run_as_root(["apk", "add", "--no-cache", "--virtual", ".linuxbox-wv-build", "gcc", "musl-dev"])
                 installed_virtual = True
             subprocess.run(
                 ["gcc", "-shared", "-fPIC", "-O2", "-Wall", "-o", str(so_tmp), str(c_file)],
@@ -270,7 +273,7 @@ def ensure_wvcompat_shim(force: bool = False) -> Path:
         finally:
             if installed_virtual:
                 subprocess.run(
-                    (["apk", "del", ".btv-wv-build"] if _is_root() else ["sudo", "-n", "apk", "del", ".btv-wv-build"]),
+                    (["apk", "del", ".linuxbox-wv-build"] if _is_root() else ["sudo", "-n", "apk", "del", ".linuxbox-wv-build"]),
                     check=False,
                 )
     return WV_COMPAT_SO
@@ -279,10 +282,11 @@ def ensure_wvcompat_shim(force: bool = False) -> Path:
 def verify_widevine_dlopen(so_path: Path) -> str:
     """Valida em subprocesso isolado que libwidevinecdm.so carrega e inicializa sob LD_PRELOAD."""
     libgcc = _find_libgcc_s()
-    if not LIBGCOMPAT_SO.is_file() or not libgcc or not WV_COMPAT_SO.is_file():
-        raise RuntimeError("Bibliotecas de compatibilidade (libgcompat/libgcc_s/libbtv-wvcompat) ausentes")
+    wv_compat = WV_COMPAT_SO if WV_COMPAT_SO.is_file() else LEGACY_WV_COMPAT_SO
+    if not LIBGCOMPAT_SO.is_file() or not libgcc or not wv_compat.is_file():
+        raise RuntimeError("Bibliotecas de compatibilidade (libgcompat/libgcc_s/liblinuxbox-wvcompat) ausentes")
     env = os.environ.copy()
-    env["LD_PRELOAD"] = f"{LIBGCOMPAT_SO}:{libgcc}:{WV_COMPAT_SO}"
+    env["LD_PRELOAD"] = f"{LIBGCOMPAT_SO}:{libgcc}:{wv_compat}"
     probe_code = (
         "import ctypes, sys; "
         "lib = ctypes.CDLL(sys.argv[1]); "
@@ -567,7 +571,7 @@ def main(argv: list[str] | None = None) -> int:
             if addons_dir.is_dir():
                 compileall.compile_dir(str(addons_dir), quiet=2, force=False)
 
-    init_bin = Path("/usr/local/bin/btv-linuxtv-init")
+    init_bin = Path("/usr/local/bin/linuxtv-init")
     if init_bin.is_file():
         subprocess.run([sys.executable, str(init_bin), "--home", str(home_dir)], check=True)
 

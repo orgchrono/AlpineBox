@@ -1,8 +1,10 @@
 # ==============================================================================
-# AlpineBox — User Configuration (copy to btv.toml to customize)
+# LinuxBox — User Configuration (copy to linuxbox.toml to customize)
 # ==============================================================================
 
+edition = "fusion"
 board = "btv-e9-xt-mx5"
+remote = "btv-e9-nec"
 profiles = ["base-desktop", "hub-sala", "linuxtv"]
 
 [device]
@@ -24,9 +26,7 @@ usb_gadget_ip = "172.16.42.1"
 #   "diagnostic" -> Diagnostic: highlights busy, warning, net_degraded, and net_down with blink
 preset = "standard"
 # Legacy fallback mode when daemon runs without [[led_states]]:
-# power_mode: "green_pure" | "light_green_mix" | "lime" | "orange" | "red_weak" | "red_strong" | "breathe" | "red_standby" | "off"
 power_mode = "green_pure"
-# net_mode: "activity" | "activity_orange" | "solid_green" | "solid_lime" | "solid_orange" | "solid_red_weak" | "solid_red_strong" | "solid_red" | "off"
 net_mode = "activity"
 # Global perceptual dimmer in normal operation (5..=100%)
 intensity_pct = 100
@@ -37,24 +37,14 @@ effect = "solid"
 # Animation speed: "slow" | "normal" | "fast"
 effect_speed = "normal"
 
-# Optional per-role semantic overrides (takes precedence over `preset`):
-# Available states on btv-e9-xt-mx5:
-#   Power -> green | lime | orange | red_weak | red_strong | power_off | off (+ "blink:" prefix)
-#   Net   -> net_green | net_lime | net_orange | net_red_strong | net_off (+ "blink:" prefix)
 [leds.semantics]
+# Optional per-role semantic overrides (takes precedence over `preset`):
 # online = "green"
 # busy = "lime"
 # warning = "orange"
 # standby = "red_weak"
 # shutdown = "red_strong"
 # night = "off"
-# net_eth_idle = "net_green"
-# net_eth_txrx = "blink:net_green"
-# net_wifi_idle = "net_lime"
-# net_wifi_txrx = "blink:net_lime"
-# net_degraded = "net_orange"
-# net_down = "net_red_strong"
-# net_off = "net_off"
 
 [power]
 # IR remote Power button behavior:
@@ -62,20 +52,15 @@ effect_speed = "normal"
 #   "standby_toggle"        -> Always toggles Wake <-> Standby (never powers off via 3 taps)
 #   "poweroff"              -> 1 tap powers off immediately (/sbin/poweroff)
 button_action = "standby_3tap_poweroff"
-# Multi-tap window in ms for 3-tap shutdown confirmation (500..=10000 ms)
 triple_tap_window_ms = 2500
 
 [desktop]
-# Theme choices: "Nura-CyberDark" | "Nura-Nordic-Blue" | "Nura-MacOS-Glass" | "winter"
+# Theme choices for PCBox (E16): "Nura-CyberDark" | "Nura-Nordic-Blue" | "Nura-MacOS-Glass" | "winter"
 theme = "Nura-CyberDark"
-# Preferred web browser (falls back automatically to netsurf-gtk3 / dillo)
 browser = "firefox-esr"
-# "fbdev" (broad compatibility) or "modesetting" (experimental KMS + lima)
 xorg_driver = "fbdev"
-# Default ALSA output: "hdmi" (CARD=HDMI) | "analog" | "spdif"
 audio_output = "hdmi"
 web_hub_port = 8080
-# Keyboard & localization options: e.g. "us" / "en_US.UTF-8", "br-abnt2" / "br" / "pt_BR.UTF-8", "es" / "es_ES.UTF-8"
 keymap_console = "us"
 keymap_x11 = "us"
 locale = "en_US.UTF-8"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Portal Web Local BTV E9 Nura Hub (POST + Token CSRF + Painel de LEDs + Links LAN)."""
+"""Portal Web Local LinuxBox Hub (POST + Token CSRF + Painel de LEDs + Links LAN)."""
 
 import argparse
 import base64
@@ -25,9 +25,10 @@ try:
 except ImportError:
     pwd = None
 
-RUNTIME_ENV_PATH = "/etc/btv/runtime.env"
+RUNTIME_ENV_PATH = "/etc/linuxbox/runtime.env"
+LEGACY_RUNTIME_ENV_PATH = "/etc/btv/runtime.env"
 ASOUND_CONF_PATH = "/etc/asound.conf"
-AUDIO_PREV_VOL_FILE = "/run/btv-audio-prev-vol"
+AUDIO_PREV_VOL_FILE = "/run/linuxbox-audio-prev-vol"
 XORG_KBD_CONF_PATH = "/etc/X11/xorg.conf.d/00-keyboard.conf"
 
 AUDIO_CARDS = {"hdmi": "HDMI", "analog": "analog", "spdif": "SPDIF"}
@@ -52,8 +53,8 @@ ALLOWED_TIMEZONES = (
 )
 MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
 
-TOKEN_FILE = "/run/btv-web-hub.token"
-LED_CTL_CMD = ["/usr/bin/python3", "/usr/local/bin/btv-led-ctl"]
+TOKEN_FILE = "/run/linuxbox-web-hub.token"
+LED_CTL_CMD = ["/usr/bin/python3", "/usr/local/bin/led-ctl"]
 
 DEFAULT_LED_STATUS = {
     "version": "0.9.5",
@@ -120,8 +121,8 @@ DEFAULT_LED_STATUS = {
 
 
 def load_runtime_env():
-    env = {"BTV_WEB_HUB_PORT": "8080", "BTV_WEB_HUB_LINKS": "", "BTV_USER": "box"}
-    p = "/etc/btv/runtime.env"
+    env = {"LINUXBOX_WEB_HUB_PORT": "8080", "LINUXBOX_WEB_HUB_LINKS": "", "LINUXBOX_USER": "box", "BTV_WEB_HUB_PORT": "8080", "BTV_WEB_HUB_LINKS": "", "BTV_USER": "box"}
+    p = RUNTIME_ENV_PATH if os.path.exists(RUNTIME_ENV_PATH) else LEGACY_RUNTIME_ENV_PATH
     if os.path.exists(p):
         try:
             with open(p, "r", encoding="utf-8") as f:
@@ -137,8 +138,8 @@ def load_runtime_env():
 
 
 CFG = load_runtime_env()
-PORT = int(CFG["BTV_WEB_HUB_PORT"])
-BTV_USER = CFG["BTV_USER"]
+PORT = int(CFG.get("LINUXBOX_WEB_HUB_PORT") or CFG.get("BTV_WEB_HUB_PORT", "8080"))
+LINUXBOX_USER = (CFG.get("LINUXBOX_USER") or CFG.get("BTV_USER") or "box").strip() or "box"
 CSRF_TOKEN = secrets.token_hex(16)
 
 
@@ -189,7 +190,7 @@ def apply_leds_patch(patch):
             data = json.loads(res.stdout)
             if isinstance(data, dict):
                 return True, data
-        msg = (res.stderr or res.stdout or f"btv-led-ctl retornou codigo {res.returncode}").strip()
+        msg = (res.stderr or res.stdout or f"led-ctl retornou codigo {res.returncode}").strip()
         return False, msg
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         return False, f"Falha ao executar controlador de LEDs: {exc}"
@@ -246,8 +247,8 @@ def _update_runtime_env(updates):
 
 def render_asound_text(card_name):
     return (
-        "# Gerado automaticamente pelo AlpineBox btv-schema (SSOT)\n"
-        "pcm.btv_softvol {\n"
+        "# Gerado automaticamente pelo LinuxBox linuxbox-schema (SSOT)\n"
+        "pcm.linuxbox_softvol {\n"
         "    type softvol\n"
         f'    slave.pcm "plughw:CARD={card_name},DEV=0"\n'
         "    control {\n"
@@ -259,7 +260,7 @@ def render_asound_text(card_name):
         "}\n"
         "pcm.!default {\n"
         "    type plug\n"
-        '    slave.pcm "btv_softvol"\n'
+        '    slave.pcm "linuxbox_softvol"\n'
         "}\n"
         "ctl.!default {\n"
         "    type hw\n"
@@ -279,7 +280,7 @@ def _parse_active_audio_output():
                     return card_l
         except OSError:
             pass
-    cur = CFG.get("BTV_AUDIO_OUTPUT", "hdmi").lower()
+    cur = (CFG.get("LINUXBOX_AUDIO_OUTPUT") or CFG.get("BTV_AUDIO_OUTPUT") or "hdmi").lower()
     return cur if cur in AUDIO_CARDS else "hdmi"
 
 
@@ -345,7 +346,7 @@ def apply_audio_settings(output=None, volume_pct=None, muted=None, test_beep=Fal
             _atomic_write(ASOUND_CONF_PATH, render_asound_text(card_name), 0o644)
         except OSError as exc:
             return False, f"Falha ao gravar /etc/asound.conf: {exc}"
-        _update_runtime_env({"BTV_AUDIO_OUTPUT": out_k})
+        _update_runtime_env({"LINUXBOX_AUDIO_OUTPUT": out_k})
         _prime_softvol()
         cur_out = out_k
         if volume_pct is None and muted is None:
@@ -585,10 +586,10 @@ def apply_bluetooth_action(action=None, mac=""):
 
 def get_locale_status():
     env_now = load_runtime_env()
-    cur_loc = env_now.get("BTV_LOCALE", "pt_BR.UTF-8")
+    cur_loc = env_now.get("LINUXBOX_LOCALE") or env_now.get("BTV_LOCALE", "pt_BR.UTF-8")
     if cur_loc not in ALLOWED_LOCALES:
         cur_loc = "pt_BR.UTF-8"
-    cur_x11 = env_now.get("BTV_KEYMAP_X11", "br")
+    cur_x11 = env_now.get("LINUXBOX_KEYMAP_X11") or env_now.get("BTV_KEYMAP_X11", "br")
     if cur_x11 not in ALLOWED_KEYMAPS:
         cur_x11 = "br"
     cur_tz = "America/Sao_Paulo"
@@ -616,7 +617,7 @@ def apply_locale_settings(locale=None, keymap=None, timezone=None):
         loc = str(locale).strip()
         if loc not in ALLOWED_LOCALES:
             return False, f"Idioma nao suportado: {locale}"
-        updates["BTV_LOCALE"] = loc
+        updates["LINUXBOX_LOCALE"] = loc
         try:
             _atomic_write("/etc/locale.conf", f"LANG={loc}\n", 0o644)
         except OSError:
@@ -626,8 +627,8 @@ def apply_locale_settings(locale=None, keymap=None, timezone=None):
         if km not in ALLOWED_KEYMAPS:
             return False, f"Layout de teclado nao suportado: {keymap}"
         k_cons, _ = ALLOWED_KEYMAPS[km]
-        updates["BTV_KEYMAP_X11"] = km
-        updates["BTV_KEYMAP_CONSOLE"] = k_cons
+        updates["LINUXBOX_KEYMAP_X11"] = km
+        updates["LINUXBOX_KEYMAP_CONSOLE"] = k_cons
         try:
             _atomic_write("/etc/vconsole.conf", f'KEYMAP="{k_cons}"\n', 0o644)
             xorg_kbd = (
@@ -642,7 +643,7 @@ def apply_locale_settings(locale=None, keymap=None, timezone=None):
         except OSError:
             pass
         if shutil.which("setxkbmap"):
-            _run_cmd(["su-exec", BTV_USER, "env", "DISPLAY=:0", f"XAUTHORITY=/home/{BTV_USER}/.Xauthority", "setxkbmap", "-layout", km] if shutil.which("su-exec") else ["setxkbmap", "-layout", km], timeout=3)
+            _run_cmd(["su-exec", LINUXBOX_USER, "env", "DISPLAY=:0", f"XAUTHORITY=/home/{LINUXBOX_USER}/.Xauthority", "setxkbmap", "-layout", km] if shutil.which("su-exec") else ["setxkbmap", "-layout", km], timeout=3)
     if timezone is not None:
         tz = str(timezone).strip()
         if tz not in ALLOWED_TIMEZONES:
@@ -715,7 +716,7 @@ def apply_settings_patch(patch):
     return True, get_settings_status(scan_wifi=scan_wifi)
 
 
-BTV_ACCOUNTS_HOME = None
+LINUXBOX_ACCOUNTS_HOME = None
 _ACCOUNT_HUB_MOD = None
 
 
@@ -723,11 +724,11 @@ def _get_account_hub():
     global _ACCOUNT_HUB_MOD
     if _ACCOUNT_HUB_MOD is not None:
         return _ACCOUNT_HUB_MOD
-    here = Path(__file__).resolve().parent / "btv-account-hub"
-    for cand in (here, Path("/usr/local/bin/btv-account-hub")):
+    here = Path(__file__).resolve().parent / "account-hub"
+    for cand in (here, Path("/usr/local/bin/account-hub")):
         if cand.is_file():
-            loader = importlib.machinery.SourceFileLoader("btv_account_hub", str(cand))
-            spec = importlib.util.spec_from_loader("btv_account_hub", loader)
+            loader = importlib.machinery.SourceFileLoader("linuxbox_account_hub", str(cand))
+            spec = importlib.util.spec_from_loader("linuxbox_account_hub", loader)
             mod = importlib.util.module_from_spec(spec)
             loader.exec_module(mod)
             _ACCOUNT_HUB_MOD = mod
@@ -736,12 +737,12 @@ def _get_account_hub():
 
 
 def _resolve_accounts_home(hub=None):
-    override = (os.environ.get("BTV_ACCOUNTS_HOME", "") or "").strip()
+    override = (os.environ.get("LINUXBOX_ACCOUNTS_HOME", "") or os.environ.get("BTV_ACCOUNTS_HOME", "") or "").strip()
     if override:
         return Path(override)
-    if BTV_ACCOUNTS_HOME:
-        return Path(BTV_ACCOUNTS_HOME)
-    cand = Path(f"/home/{BTV_USER}")
+    if LINUXBOX_ACCOUNTS_HOME:
+        return Path(LINUXBOX_ACCOUNTS_HOME)
+    cand = Path(f"/home/{LINUXBOX_USER}")
     if cand.is_dir():
         return cand
     if hub is not None:
@@ -783,7 +784,7 @@ def apply_accounts_action(patch):
         return False, "Payload JSON invalido."
     hub = _get_account_hub()
     if hub is None:
-        return False, "Modulo btv-account-hub indisponivel."
+        return False, "Modulo account-hub indisponivel."
     home_dir = _resolve_accounts_home(hub)
     action = str(patch.get("action", "")).strip()
     extra_out = {}
@@ -892,7 +893,7 @@ def apply_accounts_action(patch):
                 else:
                     hub.ytfree_record_search(home_dir, q)
                     enc_q = urllib.parse.quote(q)
-                    builtin = f'ActivateWindow(10025,"plugin://plugin.video.alpinebox.ytfree/?action=search&q={enc_q}",return)'
+                    builtin = f'ActivateWindow(10025,"plugin://plugin.video.linuxbox.ytfree/?action=search&q={enc_q}",return)'
                     lbl = f"Buscando '{q}' no YouTube Livre"
             hub.queue_kodi_action(
                 home_dir,
@@ -1044,7 +1045,7 @@ def render_service_badges():
 
 
 def render_extra_links():
-    raw = CFG.get("BTV_WEB_HUB_LINKS", "")
+    raw = CFG.get("LINUXBOX_WEB_HUB_LINKS") or CFG.get("BTV_WEB_HUB_LINKS", "")
     items = []
     for entry in raw.split(";"):
         entry = entry.strip()
@@ -1061,14 +1062,14 @@ def render_extra_links():
 
 def build_gui_user_env():
     env = os.environ.copy()
-    uid, gid, home_dir = 10000, 10000, f"/home/{BTV_USER}"
+    uid, gid, home_dir = 10000, 10000, f"/home/{LINUXBOX_USER}"
     if pwd is not None:
         try:
-            pw = pwd.getpwnam(BTV_USER)
+            pw = pwd.getpwnam(LINUXBOX_USER)
             uid, gid, home_dir = pw.pw_uid, pw.pw_gid, pw.pw_dir
         except KeyError:
             pass
-    xrt = f"/tmp/btv-runtime-{uid}"
+    xrt = f"/tmp/linuxbox-runtime-{uid}"
     try:
         os.makedirs(xrt, mode=0o700, exist_ok=True)
         if hasattr(os, "chown") and hasattr(os, "geteuid") and os.geteuid() == 0:
@@ -1078,8 +1079,8 @@ def build_gui_user_env():
         pass
     env["DISPLAY"] = ":0"
     env["HOME"] = home_dir
-    env["USER"] = BTV_USER
-    env["LOGNAME"] = BTV_USER
+    env["USER"] = LINUXBOX_USER
+    env["LOGNAME"] = LINUXBOX_USER
     env["XAUTHORITY"] = f"{home_dir}/.Xauthority"
     env["XDG_RUNTIME_DIR"] = xrt
     return env
@@ -1088,7 +1089,7 @@ def build_gui_user_env():
 def run_gui_as_user(cmd):
     env = build_gui_user_env()
     su_exec = shutil.which("su-exec")
-    prefix = [su_exec, BTV_USER] if su_exec else []
+    prefix = [su_exec, LINUXBOX_USER] if su_exec else []
     subprocess.Popen(prefix + cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -1097,7 +1098,7 @@ HTML_DASH = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BTV E9 Nura Hub</title>
+<title>LinuxBox Hub</title>
 <style>
 :root{{--bg:#0d1117;--card:#161b22;--accent:#38bdf8;--green:#22c55e;--text:#e6edf3;--muted:#8b949e}}
 *{{box-sizing:border-box;margin:0;padding:0}}
@@ -1116,8 +1117,8 @@ form{{display:inline}}
 <body>
 <div class="header">
   <div>
-    <h1>BTV E9 Nura Appliance Hub</h1>
-    <p class="sub">Alpine Linux + OpenRC | Zero Swap em eMMC</p>
+    <h1>LinuxBox Appliance Hub</h1>
+    <p class="sub">LinuxTV + PCBox (Alpine Linux + OpenRC | Zero Swap em eMMC)</p>
   </div>
   <div>
     <a class="btn btn-sec" href="/accounts">Contas Streaming</a>
@@ -1126,7 +1127,7 @@ form{{display:inline}}
     <a class="btn btn-sec" href="/clock">Relogio Nixie</a>
     <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="theme_next"><button class="btn" type="submit">Trocar Tema E16</button></form>
     <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="mode_linuxtv"><button class="btn btn-sec" type="submit">Modo LinuxTV</button></form>
-    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="mode_desktop"><button class="btn" type="submit">Modo Desktop</button></form>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="mode_pcbox"><button class="btn" type="submit">Modo PCBox (Desktop)</button></form>
   </div>
 </div>
 
@@ -1182,7 +1183,7 @@ HTML_CLOCK = """<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>BTV E9 — Relogio Nixie</title>
+<title>LinuxBox — Relogio Nixie</title>
 <style>
 body{background:#05070a;color:#ff7b00;font-family:'Courier New',monospace;display:flex;flex-direction:column;justify-content:center;align-items:center;height:100vh;margin:0;overflow:hidden}
 .clock{font-size:15vw;font-weight:900;text-shadow:0 0 35px #ff5500,0 0 80px #ff2200;letter-spacing:6px}
@@ -1194,7 +1195,7 @@ a{color:#94a3b8;text-decoration:none;border:1px solid #334155;padding:6px 14px;b
 <body>
 <div class="clock" id="clk">00:00:00</div>
 <div class="date" id="dt">Carregando...</div>
-<div class="bar">BTV E9 RK3229 <a href="/">Voltar ao Hub</a></div>
+<div class="bar">LinuxBox Appliance <a href="/">Voltar ao Hub</a></div>
 <script>
 function tick(){
   var now=new Date();
@@ -1211,7 +1212,7 @@ HTML_LEDS = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Painel de LEDs Nura — BTV E9</title>
+<title>Painel de LEDs — LinuxBox</title>
 <style>
 :root{--bg:#0d1117;--card:#161b22;--card2:#1c232d;--border:#30363d;--accent:#38bdf8;--green:#22c55e;--text:#e6edf3;--muted:#8b949e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -1264,7 +1265,7 @@ select,input[type=number]{background:#0d1117;color:var(--text);border:1px solid 
 <body>
 <div class="header">
   <div>
-    <h1>Painel de LEDs Nura</h1>
+    <h1>Painel de LEDs</h1>
     <div class="badges" id="telemetryBadges">
       <span class="badge" id="bState">estado: ...</span>
       <span class="badge" id="bPreset">preset: ...</span>
@@ -1288,7 +1289,7 @@ select,input[type=number]{background:#0d1117;color:var(--text);border:1px solid 
   </div>
   <div style="flex:1;min-width:220px">
     <div style="font-weight:700;font-size:14px" id="simCaption">Pronto para ajustar intensidade, efeitos visuais e paleta</div>
-    <div class="sub" style="margin:4px 0 0 0">Aplicacao imediata em hardware via daemon PWM 100 Hz (gamma 2.0) e persistida em <code>/etc/btv/leds.conf</code>.</div>
+    <div class="sub" style="margin:4px 0 0 0">Aplicacao imediata em hardware via daemon PWM 100 Hz (gamma 2.0) e persistida em <code>/etc/linuxbox/leds.conf</code>.</div>
   </div>
   <button class="btn" type="button" onclick="applyPatch({preset:'standard',power_mode:'green_pure',net_mode:'activity',intensity_pct:100,standby_intensity_pct:null,effect:'solid',effect_speed:'normal',power_state:'wake'})">Restaurar Padrao</button>
 </div>
@@ -1618,7 +1619,7 @@ HTML_SETTINGS = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Configuracoes do Sistema — BTV E9</title>
+<title>Configuracoes do Sistema — LinuxBox</title>
 <style>
 :root{--bg:#0d1117;--card:#161b22;--card2:#1c232d;--border:#30363d;--accent:#38bdf8;--green:#22c55e;--text:#e6edf3;--muted:#8b949e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -1676,7 +1677,7 @@ form{display:inline}
 <div class="grid">
   <div class="card">
     <h2>Som (Saida e Volume)</h2>
-    <p class="sub">Selecione a saida ALSA padrao (<code>btv_softvol</code>) e ajuste o volume Master.</p>
+    <p class="sub">Selecione a saida ALSA padrao (<code>linuxbox_softvol</code>) e ajuste o volume Master.</p>
     <div class="row" id="audioOutputs"></div>
     <div class="slider-row">
       <span style="font-size:12px;width:72px">Volume</span>
@@ -1720,7 +1721,7 @@ form{display:inline}
 
   <div class="card">
     <h2>Idioma, Teclado e Fuso Horario</h2>
-    <p class="sub">Persiste em <code>/etc/btv/runtime.env</code>, <code>/etc/locale.conf</code> e X11.</p>
+    <p class="sub">Persiste em <code>/etc/linuxbox/runtime.env</code>, <code>/etc/locale.conf</code> e X11.</p>
     <div class="field">Idioma (LANG)<select id="selLocale"></select></div>
     <div class="field">Layout do Teclado<select id="selKeymap"></select></div>
     <div class="field">Fuso Horario<select id="selTz"></select></div>
@@ -1935,7 +1936,7 @@ HTML_ACCOUNTS = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Contas de Streaming &amp; QR Login — BTV E9</title>
+<title>Contas de Streaming &amp; QR Login — LinuxBox</title>
 <style>
 :root{--bg:#0d1117;--card:#161b22;--card2:#1c232d;--border:#30363d;--accent:#38bdf8;--green:#22c55e;--warn:#f59e0b;--red:#ef4444;--text:#e6edf3;--muted:#8b949e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -2064,7 +2065,7 @@ summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--accent)}
 <div class="grid">
   <div class="card">
     <h2>Cofre Local de Contas</h2>
-    <p class="sub">Salvo localmente na Box (<code>~/.config/btv/accounts.json</code>, permissao <code>0600</code>). Senhas nao sao exibidas de volta na API.</p>
+    <p class="sub">Salvo localmente na Box (<code>~/.config/linuxbox/accounts.json</code>, permissao <code>0600</code>). Senhas nao sao exibidas de volta na API.</p>
     <div id="discoveredBox" style="margin-bottom:10px"></div>
     <div id="profileList"></div>
     <hr style="border:none;border-top:1px solid var(--border);margin:12px 0">
@@ -2777,25 +2778,25 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
             return
         op = form.get("op", [""])[0]
         if op == "theme_cyber":
-            run_gui_as_user(["/usr/local/bin/btv-theme-switcher", "Nura-CyberDark"])
+            run_gui_as_user(["/usr/local/bin/theme-switcher", "Nura-CyberDark"])
         elif op == "theme_nordic":
-            run_gui_as_user(["/usr/local/bin/btv-theme-switcher", "Nura-Nordic-Blue"])
+            run_gui_as_user(["/usr/local/bin/theme-switcher", "Nura-Nordic-Blue"])
         elif op == "theme_macos":
-            run_gui_as_user(["/usr/local/bin/btv-theme-switcher", "Nura-MacOS-Glass"])
+            run_gui_as_user(["/usr/local/bin/theme-switcher", "Nura-MacOS-Glass"])
         elif op == "theme_next":
-            run_gui_as_user(["/usr/local/bin/btv-theme-switcher", "--next"])
+            run_gui_as_user(["/usr/local/bin/theme-switcher", "--next"])
         elif op == "photoframe":
             run_gui_as_user(["feh", "-F", "-Z", "-D", "8", "/usr/share/backgrounds"])
         elif op == "mode_linuxtv":
-            subprocess.Popen(["/usr/local/bin/btv-mode-switch", "linuxtv"])
-        elif op == "mode_desktop":
-            subprocess.Popen(["/usr/local/bin/btv-mode-switch", "desktop"])
+            subprocess.Popen(["/usr/local/bin/mode-switch", "linuxtv"])
+        elif op in ("mode_pcbox", "mode_desktop"):
+            subprocess.Popen(["/usr/local/bin/mode-switch", "pcbox"])
         elif op in ("nmtui", "alsamixer", "bluetoothctl"):
             run_gui_as_user(["xterm", "-fa", "DejaVu Sans Mono", "-fs", "11", "-e", op])
         elif op == "install":
             prof = form.get("profile", [""])[0]
             if prof in ALLOWED_PROFILES:
-                subprocess.Popen(["/usr/local/bin/btv-appliance-ctl", "install", prof])
+                subprocess.Popen(["/usr/local/bin/appliance-ctl", "install", prof])
         self.send_response(303)
         self.send_header("Location", "/")
         self.end_headers()
