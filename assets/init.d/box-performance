@@ -14,12 +14,21 @@ start() {
         date -u -s "2026-11-29 00:00:00" >/dev/null 2>&1 || true
     fi
 
-    if command -v mountpoint >/dev/null 2>&1 && ! mountpoint -q /dev/shm; then
-        mkdir -p /dev/shm 2>/dev/null || true
-        mount -t tmpfs -o rw,nosuid,nodev,size=128M tmpfs /dev/shm 2>/dev/null || true
+    if command -v mountpoint >/dev/null 2>&1; then
+        if mountpoint -q /dev/shm; then
+            mount -o remount,rw,nosuid,nodev,size=128M /dev/shm 2>/dev/null || true
+        else
+            mkdir -p /dev/shm 2>/dev/null || true
+            mount -t tmpfs -o rw,nosuid,nodev,size=128M tmpfs /dev/shm 2>/dev/null || true
+        fi
+        if mountpoint -q /tmp && grep -qE '^[^ ]+ /tmp tmpfs ' /proc/mounts 2>/dev/null; then
+            mount -o remount,rw,nosuid,nodev,size=192M /tmp 2>/dev/null || true
+        fi
     fi
 
-    for mod in ${LINUXBOX_BLACKLIST_MODULES:-ssv6051}; do
+    [ -w /sys/kernel/mm/lru_gen/enabled ] && echo 7 > /sys/kernel/mm/lru_gen/enabled 2>/dev/null || true
+
+    for mod in ${LINUXBOX_BLACKLIST_MODULES:-}; do
         rmmod "$mod" 2>/dev/null || modprobe -r "$mod" 2>/dev/null || true
     done
 
@@ -51,7 +60,7 @@ start() {
         done
     fi
 
-    if [ -x /usr/local/bin/led-ctl ]; then
+    if [ -x /usr/local/bin/linuxbox-daemon ] || [ -x /usr/local/bin/led-ctl ]; then
         if [ -f /run/linuxbox_boot_done ]; then
             printf "wake\n" > /run/linuxbox_power_state 2>/dev/null || true
         else
@@ -60,7 +69,7 @@ start() {
                 printf "booting\n" > /run/linuxbox_power_state 2>/dev/null || true
             fi
         fi
-        if ls /sys/class/leds/linuxbox:* /sys/class/leds/btv:* >/dev/null 2>&1; then
+        if ls /sys/class/leds/linuxbox:* /sys/class/leds/btv:* >/dev/null 2>&1 && [ -x /usr/local/bin/led-ctl ]; then
             if [ -f /run/linuxbox_boot_done ]; then
                 /usr/bin/python3 /usr/local/bin/led-ctl --wake >/dev/null 2>&1 || true
             else
@@ -69,8 +78,13 @@ start() {
         else
             LED_PID=$(cat /run/linuxbox-led-ctl.pid 2>/dev/null || true)
             if [ -z "$LED_PID" ] || ! kill -0 "$LED_PID" 2>/dev/null; then
-                start-stop-daemon --start --background --make-pidfile --pidfile /run/linuxbox-led-ctl.pid \
-                    --exec /usr/bin/python3 -- /usr/local/bin/led-ctl --daemon >/dev/null 2>&1 || true
+                if [ -x /usr/local/bin/linuxbox-daemon ]; then
+                    start-stop-daemon --start --background --make-pidfile --pidfile /run/linuxbox-led-ctl.pid \
+                        --exec /usr/local/bin/linuxbox-daemon -- led-daemon >/dev/null 2>&1 || true
+                elif [ -x /usr/local/bin/led-ctl ]; then
+                    start-stop-daemon --start --background --make-pidfile --pidfile /run/linuxbox-led-ctl.pid \
+                        --exec /usr/bin/python3 -- /usr/local/bin/led-ctl --daemon >/dev/null 2>&1 || true
+                fi
             fi
         fi
     fi
@@ -83,22 +97,30 @@ start() {
     done
     GPU_GOV="${LINUXBOX_GPU_GOVERNOR:-simple_ondemand}"
     GPU_POLL="${LINUXBOX_GPU_POLLING_MS:-50}"
-    for gpu_gov in /sys/class/devfreq/*gpu*/governor; do
+    for gpu_gov in /sys/class/devfreq/*gpu*/governor /sys/class/devfreq/*mali*/governor /sys/class/devfreq/*panfrost*/governor /sys/class/devfreq/*v3d*/governor; do
         [ -w "$gpu_gov" ] && echo "$GPU_GOV" > "$gpu_gov" 2>/dev/null || true
     done
-    for gpu_poll in /sys/class/devfreq/*gpu*/polling_interval; do
+    for gpu_poll in /sys/class/devfreq/*gpu*/polling_interval /sys/class/devfreq/*mali*/polling_interval /sys/class/devfreq/*panfrost*/polling_interval /sys/class/devfreq/*v3d*/polling_interval; do
         [ -w "$gpu_poll" ] && echo "$GPU_POLL" > "$gpu_poll" 2>/dev/null || true
     done
-    for q in /sys/block/mmcblk*/queue/scheduler; do
-        [ -f "$q" ] && echo "mq-deadline" > "$q" 2>/dev/null || true
+    for q in /sys/block/mmcblk*/queue /sys/block/nvme*/queue /sys/block/sd*/queue /sys/block/vd*/queue; do
+        [ -d "$q" ] || continue
+        [ "$(cat "$q/rotational" 2>/dev/null || echo 1)" = "0" ] || continue
+        [ -w "$q/scheduler" ] && echo "mq-deadline" > "$q/scheduler" 2>/dev/null || true
+        [ -w "$q/read_ahead_kb" ] && echo 256 > "$q/read_ahead_kb" 2>/dev/null || true
+        [ -w "$q/add_random" ] && echo 0 > "$q/add_random" 2>/dev/null || true
+        [ -w "$q/iosched/read_expire" ] && echo 150 > "$q/iosched/read_expire" 2>/dev/null || true
+        [ -w "$q/iosched/writes_starved" ] && echo 4 > "$q/iosched/writes_starved" 2>/dev/null || true
     done
+
+    [ -x /usr/local/bin/irq-balance ] && /usr/local/bin/irq-balance >/dev/null 2>&1 || true
 
     for bad_sw in $(awk 'NR>1 && $1 !~ /zram/ {print $1}' /proc/swaps 2>/dev/null); do
         swapoff "$bad_sw" 2>/dev/null || true
     done
     [ -f /etc/fstab ] && sed -i '/[[:space:]]swap[[:space:]]/d' /etc/fstab 2>/dev/null || true
 
-    ZRAM_MB="${LINUXBOX_ZRAM_SIZE_MB:-384}"
+    ZRAM_MB="${LINUXBOX_ZRAM_SIZE_MB:-512}"
     ZRAM_ALGO="${LINUXBOX_ZRAM_ALGO:-lz4}"
     ZRAM_BYTES=$((ZRAM_MB * 1024 * 1024))
     modprobe lz4_compress 2>/dev/null || true
@@ -115,27 +137,44 @@ start() {
         mkswap -L linuxbox_zram0 /dev/zram0 >/dev/null 2>&1 && swapon -p 32767 /dev/zram0 2>/dev/null || true
     fi
 
-    sysctl -w vm.swappiness="${LINUXBOX_SWAPPINESS:-35}" >/dev/null 2>&1 || true
+    sysctl -w vm.swappiness="${LINUXBOX_SWAPPINESS:-80}" >/dev/null 2>&1 || true
     sysctl -w vm.page-cluster=0 >/dev/null 2>&1 || true
-    sysctl -w vm.vfs_cache_pressure=100 >/dev/null 2>&1 || true
-    sysctl -w vm.dirty_background_ratio=3 >/dev/null 2>&1 || true
-    sysctl -w vm.dirty_ratio=8 >/dev/null 2>&1 || true
+    sysctl -w vm.vfs_cache_pressure=60 >/dev/null 2>&1 || true
+    sysctl -w vm.dirty_background_ratio=5 >/dev/null 2>&1 || true
+    sysctl -w vm.dirty_ratio=15 >/dev/null 2>&1 || true
     sysctl -w vm.min_free_kbytes=16384 >/dev/null 2>&1 || true
     sysctl -w vm.oom_kill_allocating_task=0 >/dev/null 2>&1 || true
 
-    if [ -x /usr/local/bin/web-hub ]; then
+    if [ -x /usr/local/bin/linuxbox-daemon ]; then
+        start-stop-daemon --start --background --make-pidfile --pidfile /run/linuxbox-web-hub.pid \
+            --exec /usr/local/bin/linuxbox-daemon -- web-hub >/dev/null 2>&1 || true
+    elif [ -x /usr/local/bin/web-hub ]; then
         start-stop-daemon --start --background --make-pidfile --pidfile /run/linuxbox-web-hub.pid \
             --exec /usr/bin/python3 -- /usr/local/bin/web-hub >/dev/null 2>&1 || true
     fi
 
-    if command -v aplay >/dev/null 2>&1 && command -v amixer >/dev/null 2>&1; then
-        if ! amixer sget 'Master' >/dev/null 2>&1; then
-            dd if=/dev/zero bs=4800 count=1 2>/dev/null | aplay -q -f S16_LE -r 48000 -c 2 -D default >/dev/null 2>&1 || true
+    (
+        if command -v aplay >/dev/null 2>&1 && command -v amixer >/dev/null 2>&1; then
+            if ! amixer sget 'Master' >/dev/null 2>&1; then
+                dd if=/dev/zero bs=4800 count=1 2>/dev/null | aplay -q -f S16_LE -r 48000 -c 2 -D default >/dev/null 2>&1 || true
+            fi
+            amixer sset 'Master' 90% unmute >/dev/null 2>&1 || amixer sset 'Master' 90% >/dev/null 2>&1 || true
+            amixer sset 'PCM' 90% unmute >/dev/null 2>&1 || true
         fi
-        amixer sset 'Master' 90% unmute >/dev/null 2>&1 || amixer sset 'Master' 90% >/dev/null 2>&1 || true
-        amixer sset 'PCM' 90% unmute >/dev/null 2>&1 || true
-    fi
-    ( sleep 5; chronyc makestep >/dev/null 2>&1 || ntpd -d -q -n -p pool.ntp.org >/dev/null 2>&1 || true ) &
+        if command -v fstrim >/dev/null 2>&1; then
+            NOW_EPOCH=$(date +%s 2>/dev/null || echo 0)
+            LAST_TRIM=0
+            [ -r /var/lib/linuxbox/last-fstrim ] && LAST_TRIM=$(cat /var/lib/linuxbox/last-fstrim 2>/dev/null || echo 0)
+            if [ "${NOW_EPOCH:-0}" -ge $(( ${LAST_TRIM:-0} + 604800 )) ]; then
+                mkdir -p /var/lib/linuxbox 2>/dev/null || true
+                if fstrim / >/dev/null 2>&1; then
+                    printf '%s\n' "$NOW_EPOCH" > /var/lib/linuxbox/last-fstrim 2>/dev/null || true
+                fi
+            fi
+        fi
+        sleep 5
+        chronyc makestep >/dev/null 2>&1 || ntpd -d -q -n -p pool.ntp.org >/dev/null 2>&1 || true
+    ) >/dev/null 2>&1 &
     eend 0
 }
 

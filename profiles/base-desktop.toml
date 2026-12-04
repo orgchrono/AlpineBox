@@ -136,6 +136,6 @@ debian_optional = [
 [openrc]
 sysinit = ["leds-early", "udev", "udev-trigger", "udev-settle", "swclock"]
 boot = ["modules", "dbus", "networking", "box-performance"]
-default = ["sshd", "chronyd", "polkit", "networkmanager", "bluetooth", "ir-remote", "boot-ready"]
+default = ["sshd", "chronyd", "polkit", "networkmanager", "ir-remote", "boot-ready"]
 
 hub_links = []

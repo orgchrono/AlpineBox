@@ -25,6 +25,7 @@ cma_mb = 256
 xorg_driver = "modesetting"
 uart_earlycon = "meson,0xff803000"
 uart_console = "ttyAML0,115200n8"
+kernel_modules = ["meson_drm", "meson_dw_hdmi", "lima", "panfrost", "meson_ir", "ir_nec_decoder", "cpufreq-dt", "uinput"]
 
 [audio]
 alsa_hdmi_device = "ALSA:default"
@@ -68,3 +69,4 @@ remote = "generic-android-tvbox"
 keymap = "linuxbox_remote.toml"
 protocol = "nec"
 power_scancodes = [0x140, 0x40404d]
+driver_modules = ["meson_ir", "ir_nec_decoder", "uinput"]

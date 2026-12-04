@@ -6,7 +6,15 @@ if [ "$YEAR" -lt 2026 ]; then
     ntpd -d -q -n -p pool.ntp.org 2>/dev/null || chronyc makestep 2>/dev/null || true
 fi
 
-update-ca-certificates 2>/dev/null || true
+NEED_CA=0
+if [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then
+    NEED_CA=1
+elif [ -f /etc/ca-certificates.conf ] && [ /etc/ca-certificates.conf -nt /etc/ssl/certs/ca-certificates.crt ]; then
+    NEED_CA=1
+elif [ -d /usr/local/share/ca-certificates ] && [ -n "$(find /usr/local/share/ca-certificates -type f -newer /etc/ssl/certs/ca-certificates.crt 2>/dev/null | head -n 1)" ]; then
+    NEED_CA=1
+fi
+[ "$NEED_CA" -eq 1 ] && update-ca-certificates 2>/dev/null || true
 
 if [ -n "${HOME:-}" ]; then
     mkdir -p "$HOME/.pki/nssdb" 2>/dev/null || true

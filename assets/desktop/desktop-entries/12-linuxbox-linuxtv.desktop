@@ -2,7 +2,7 @@
 Version=1.0
 Type=Application
 Name=LinuxTV
-Comment=Alternar para interface TV Kodi GBM (Mali-400 + VPU)
+Comment=Alternar para interface TV Kodi GBM (GPU + VPU)
 Exec=/usr/local/bin/mode-switch linuxtv
 Icon=/usr/share/pixmaps/linuxbox_linuxtv.svg
 Terminal=false

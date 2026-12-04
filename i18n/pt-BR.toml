@@ -250,3 +250,7 @@ s32095 = "Configurar API Google e acesso livre"
 s32096 = "Ver canais e todos os add-ons"
 s32097 = "Controle Remoto (Mapeamento)"
 s32098 = "Modo Desenvolvedor e Hardware"
+
+[splash]
+loading_pcbox = "Carregando PCBox"
+loading_linuxtv = "Carregando LinuxTV"

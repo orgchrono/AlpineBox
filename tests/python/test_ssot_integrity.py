@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 I18N_DIR = REPO_ROOT / "i18n"
 DEFAULTS_TOML = REPO_ROOT / "catalog" / "defaults.toml"
 LOCALES = ("en-US", "pt-BR", "es-ES")
-EXPECTED_SECTIONS = {"cli", "tui", "errors", "ir", "netflix", "webhub", "kodi"}
+EXPECTED_SECTIONS = {"cli", "tui", "errors", "ir", "netflix", "webhub", "kodi", "splash"}
 PLACEHOLDER_RE = re.compile(r"\{([A-Za-z0-9_]+)\}")
 
 

@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use linuxbox_schema::{
     export_json_schemas, load_board, load_edition, load_profiles, load_remote, load_toml,
     validate_all, validate_edition, validate_remote, validate_sources, BoardSpec, EditionSpec,
-    IrPowerAction, KodiRepoSource, LedBehaviorPreset, LedEffect, LedEffectSpeed, LedGroup,
-    LedPinDrive, LedRole, LedSemanticsSpec, LedSpec, LedStatePreset, PinDriveState, ProfileSpec,
-    RemoteSpec, ResolvedPlan, SchemaError, SourcesManifest, UserConfig,
+    IrPowerAction, IrqAffinityRule, IrqBalanceMode, KodiRepoSource, LedBehaviorPreset, LedEffect,
+    LedEffectSpeed, LedGroup, LedPinDrive, LedRole, LedSemanticsSpec, LedSpec, LedStatePreset,
+    PinDriveState, ProfileSpec, RemoteSpec, ResolvedPlan, SchemaError, SourcesManifest, UserConfig,
 };
 
 fn repo_root() -> PathBuf {
@@ -208,7 +208,7 @@ fn renders_runtime_configs_overlay_ir_and_schemas() {
     assert!(env_txt.contains("LINUXBOX_BOARD_SOC=\"RK3229\""));
     assert!(env_txt.contains("LINUXBOX_HOSTNAME=\"box\""));
     assert!(env_txt.contains("LINUXBOX_BROWSER=\"firefox-esr\""));
-    assert!(env_txt.contains("LINUXBOX_ZRAM_SIZE_MB=\"384\""));
+    assert!(env_txt.contains("LINUXBOX_ZRAM_SIZE_MB=\"512\""));
     assert!(env_txt.contains("LINUXBOX_AUDIO_OUTPUT=\"hdmi\""));
     assert!(env_txt.contains("LINUXBOX_ALSA_HDMI_DEVICE=\"ALSA:default|Default (HDMI 100c0000.i2s0-i2s-hifi i2s-hifi-0)\""));
     assert!(env_txt.contains("LINUXBOX_AUDIO_SAMPLE_RATE=\"48000\""));
@@ -229,7 +229,8 @@ fn renders_runtime_configs_overlay_ir_and_schemas() {
     let ir_actions = plan.render_ir_actions_json();
     let ir_val: serde_json::Value = serde_json::from_str(&ir_actions).unwrap();
     assert_eq!(ir_val["remote_id"], "btv-e9-nec");
-    assert_eq!(ir_val["linuxtv"]["BTN_MOUSE"], "mode:pcbox");
+    assert_eq!(ir_val["linuxtv"]["KEY_F6"], "mode:pcbox");
+    assert!(ir_val["linuxtv"].get("BTN_MOUSE").is_none());
     assert_eq!(ir_val["pcbox"]["KEY_TV"], "mode:linuxtv");
     assert_eq!(ir_val["pcbox"]["KEY_VIDEO"], "mode:linuxtv");
 
@@ -256,7 +257,7 @@ fn renders_runtime_configs_overlay_ir_and_schemas() {
 
     let sysctl = plan.render_sysctl_conf();
     assert!(sysctl.contains("vm.oom_kill_allocating_task=0"));
-    assert!(sysctl.contains("vm.swappiness=35"));
+    assert!(sysctl.contains("vm.swappiness=80"));
 
     let extlinux = plan.render_extlinux_conf("1111-2222", None);
     assert!(extlinux.contains("MENU TITLE LinuxBox / LinuxTV Boot Menu"));
@@ -530,4 +531,71 @@ fn rejects_invalid_sources_and_remotes() {
         .insert("KEY_TV".into(), "invalid_prefix:foo".into());
     let err = validate_remote(&bad_rem).unwrap_err();
     assert!(matches!(err, SchemaError::Validation(msg) if msg.contains("invalid action")));
+}
+
+#[test]
+fn renders_irq_policy_and_validates_board_irq_rules() {
+    let root = repo_root();
+    let cfg: UserConfig = load_toml(&root.join("linuxbox.example.toml")).unwrap();
+    let mut board = load_board(&root.join("boards"), &cfg.board).unwrap();
+    let profiles = load_profiles(&root.join("profiles"), &cfg.profiles).unwrap();
+
+    board.performance.irq_balance_mode = IrqBalanceMode::Custom;
+    board.performance.irq_rules = vec![IrqAffinityRule {
+        pattern: "nvme0q1".into(),
+        target: "2-3".into(),
+    }];
+    validate_all(&cfg, &board, &profiles).unwrap();
+
+    let plan = ResolvedPlan::resolve(&cfg, &board, &profiles);
+    let pol = plan.render_irq_policy_conf();
+    assert!(pol.contains("MODE=custom\n"));
+    assert!(pol.contains("NET="));
+    assert!(pol.contains("GPU_VPU="));
+    assert!(pol.contains("RULE\t2-3\tnvme0q1\n"));
+    let env_txt = plan.render_runtime_env();
+    assert!(env_txt.contains("LINUXBOX_IRQ_BALANCE_MODE=\"custom\""));
+    assert!(env_txt.contains("LINUXBOX_IRQ_POLICY_FILE=\"/etc/linuxbox/irq-policy.conf\""));
+
+    let mut bad_tgt = board.clone();
+    bad_tgt.performance.irq_rules[0].target = "cpu0".into();
+    assert!(validate_all(&cfg, &bad_tgt, &profiles).is_err());
+
+    let mut bad_pat = board;
+    bad_pat.performance.irq_rules[0].pattern = "foo\nbar".into();
+    assert!(validate_all(&cfg, &bad_pat, &profiles).is_err());
+}
+
+#[test]
+fn renders_multi_arch_modules_and_validates_module_names() {
+    let root = repo_root();
+    let cfg: UserConfig = load_toml(&root.join("linuxbox.example.toml")).unwrap();
+    let profiles = load_profiles(&root.join("profiles"), &cfg.profiles).unwrap();
+
+    for (board_id, exp_arch, exp_kern_mod, exp_ir_mod) in [
+        ("btv-e9-xt-mx5", "armv7", "lima", "rockchip_ir"),
+        ("amlogic-s905x3", "aarch64", "meson_drm", "meson_ir"),
+        ("h616-tvbox", "aarch64", "sun4i_drm", "sunxi_cir"),
+        ("rk3318-box", "aarch64", "panfrost", "gpio_ir_recv"),
+    ] {
+        let board = load_board(&root.join("boards"), board_id).unwrap();
+        validate_all(&cfg, &board, &profiles).unwrap();
+        let plan = ResolvedPlan::resolve(&cfg, &board, &profiles);
+        let mods_txt = plan.render_modules_load();
+        assert!(mods_txt.contains(exp_kern_mod), "{board_id} missing {exp_kern_mod}");
+        let env_txt = plan.render_runtime_env();
+        assert!(env_txt.contains(&format!("LINUXBOX_BOARD_ARCH=\"{exp_arch}\"")));
+        assert!(env_txt.contains(exp_kern_mod));
+        assert!(env_txt.contains(exp_ir_mod));
+        let ext_txt = plan.render_extlinux_conf("1111-2222", None);
+        assert!(ext_txt.contains("HW GPU/VPU"));
+    }
+
+    let mut bad_mod_board = load_board(&root.join("boards"), "amlogic-s905x3").unwrap();
+    bad_mod_board.boot.kernel_modules = vec!["bad;rm -rf /".into()];
+    assert!(validate_all(&cfg, &bad_mod_board, &profiles).is_err());
+
+    let mut bad_ir_board = load_board(&root.join("boards"), "amlogic-s905x3").unwrap();
+    bad_ir_board.ir.driver_modules = vec!["../evil".into()];
+    assert!(validate_all(&cfg, &bad_ir_board, &profiles).is_err());
 }

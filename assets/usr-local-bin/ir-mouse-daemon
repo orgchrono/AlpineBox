@@ -128,7 +128,6 @@ DEFAULT_IR_ACTIONS = {
         "KEY_POWER": "power:standby_3tap_poweroff",
         "KEY_SLEEP": "power:standby_3tap_poweroff",
         "KEY_WAKEUP": "power:standby_3tap_poweroff",
-        "BTN_MOUSE": "mode:pcbox",
         "KEY_F6": "mode:pcbox",
         "KEY_TV": "kodi:free_tv",
         "KEY_VIDEO": "kodi:search",
@@ -145,7 +144,6 @@ DEFAULT_IR_ACTIONS = {
         "KEY_POWER": "power:standby_3tap_poweroff",
         "KEY_SLEEP": "power:standby_3tap_poweroff",
         "KEY_WAKEUP": "power:standby_3tap_poweroff",
-        "BTN_MOUSE": "pcbox:toggle_mouse",
         "KEY_F6": "pcbox:toggle_mouse",
         "KEY_F12": "pcbox:toggle_mouse",
         "KEY_TV": "mode:linuxtv",
@@ -734,9 +732,23 @@ def find_rc_event_devices():
     return devs
 
 
+def _write_keymap_loaded_stamp(path_str: str) -> None:
+    try:
+        mtime = int(os.stat(path_str).st_mtime) if path_str and os.path.exists(path_str) else 0
+        os.makedirs("/run", exist_ok=True)
+        tmp = f"/run/linuxbox-ir-keymap.loaded.tmp.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(f"{path_str}:{mtime}\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, "/run/linuxbox-ir-keymap.loaded")
+    except OSError:
+        pass
+
+
 def load_ir_keymap(keymap_path=None, devices=None):
     """Loads kernel scancodes via EVIOCSKEYCODE_V2 ioctl without requiring ir-keytable."""
-    entries = parse_rc_keymap_toml(keymap_path or IR_KEYMAP_PATH)
+    eff_path = keymap_path or IR_KEYMAP_PATH
+    entries = parse_rc_keymap_toml(eff_path)
     MAPPED_KEYMAP_SCANCODES.clear()
     MAPPED_KEYMAP_SCANCODES.update(sc for sc, _ in entries)
     SCANCODE_TO_KEYCODE.clear()
@@ -773,6 +785,8 @@ def load_ir_keymap(keymap_path=None, devices=None):
             except OSError:
                 pass
         results[ev] = applied
+    if devices is None and sum(results.values()) > 0:
+        _write_keymap_loaded_stamp(str(eff_path))
     return results
 
 

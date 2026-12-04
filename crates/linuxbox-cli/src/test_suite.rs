@@ -446,10 +446,13 @@ def check_web_hub_csrf():
 
 def check_ir_daemon():
     ps_rows = get_ps_lines()
-    has_proc = any("ir-mouse-daemon" in args for _, _, args in ps_rows)
+    has_rust = any(("linuxbox-daemon" in args and "ir-daemon" in args) for _, _, args in ps_rows)
+    has_py = any("ir-mouse-daemon" in args for _, _, args in ps_rows)
+    has_proc = has_rust or has_py
+    engine = "rust" if has_rust else ("python" if has_py else "none")
     st = run_cmd(["rc-service", "ir-remote", "status"])
     ok = has_proc and st.returncode == 0
-    return ok, f"proc={{has_proc}} rc_status={{st.returncode}}"
+    return ok, f"proc={{has_proc}} engine={{engine}} rc_status={{st.returncode}}"
 
 
 def check_ir_actions_loaded():
@@ -462,7 +465,9 @@ def check_ir_actions_loaded():
         return False, f"invalid json: {{exc}}"
     has_modes = isinstance(data.get("linuxtv"), dict) and isinstance(data.get("pcbox"), dict)
     ps_rows = get_ps_lines()
-    has_proc = any("ir-mouse-daemon" in args for _, _, args in ps_rows)
+    has_rust = any(("linuxbox-daemon" in args and "ir-daemon" in args) for _, _, args in ps_rows)
+    has_py = any("ir-mouse-daemon" in args for _, _, args in ps_rows)
+    has_proc = has_rust or has_py
     ok = has_modes and has_proc
     return ok, f"modes_ok={{has_modes}} ir_proc={{has_proc}}"
 
@@ -513,7 +518,10 @@ def check_default_services_healthy():
 
 def check_led_daemon():
     ps_rows = get_ps_lines()
-    has_proc = any("led-ctl --daemon" in args for _, _, args in ps_rows)
+    has_rust = any(("linuxbox-daemon" in args and "led-daemon" in args) for _, _, args in ps_rows)
+    has_py = any("led-ctl --daemon" in args for _, _, args in ps_rows)
+    has_proc = has_rust or has_py
+    engine = "rust" if has_rust else ("python" if has_py else "none")
     pid_ok = False
     if os.path.exists("/run/linuxbox-led-ctl.pid"):
         pid_txt = read_text("/run/linuxbox-led-ctl.pid").strip()
@@ -523,7 +531,7 @@ def check_led_daemon():
     )
     kernel_working_unbound = has_lb_overlay or (not os.path.exists("/sys/bus/platform/drivers/leds-gpio/gpio-leds"))
     ok = has_proc and pid_ok and kernel_working_unbound
-    return ok, f"proc={{has_proc}} pidfile_alive={{pid_ok}} kernel_working_unbound={{kernel_working_unbound}}"
+    return ok, f"proc={{has_proc}} engine={{engine}} pidfile_alive={{pid_ok}} kernel_working_unbound={{kernel_working_unbound}}"
 
 
 def check_protected_gpios():
@@ -605,16 +613,35 @@ def check_cma_reserved():
     return ok, f"CmaTotal={{cma_kb}}kB req={{req_mb * 1024}}kB cmdline_cma={{has_cmd}}"
 
 
-def check_gpu_mali400_gbm():
+def check_gpu_hw_gbm():
     pw = pwd.getpwnam(SPEC["user"])
     log_path = os.path.join(pw.pw_dir, ".kodi", "temp", "kodi.log")
     if not os.path.exists(log_path):
         return False, f"missing {{log_path}}"
     txt = read_text(log_path)
     renderer_lines = [ln.strip() for ln in txt.splitlines() if "GL_RENDERER" in ln]
-    has_hw = any(("mali" in ln.lower()) or ("lima" in ln.lower()) for ln in renderer_lines)
+    hw_tokens = (
+        "mali",
+        "lima",
+        "panfrost",
+        "panthor",
+        "etnaviv",
+        "vc4",
+        "v3d",
+        "adreno",
+        "freedreno",
+        "iris",
+        "radeonsi",
+        "amd",
+        "intel",
+        "nvidia",
+        "virgl",
+        "zink",
+        "powervr",
+    )
+    has_hw = any(any(tok in ln.lower() for tok in hw_tokens) for ln in renderer_lines)
     low = txt.lower()
-    has_sw = ("llvmpipe" in low) or ("softpipe" in low)
+    has_sw = ("llvmpipe" in low) or ("softpipe" in low) or ("swrast" in low)
     ok = has_hw and (not has_sw)
     summary = renderer_lines[-1] if renderer_lines else "no GL_RENDERER in kodi.log"
     return ok, f"{{summary}} | sw_fallback={{has_sw}}"
@@ -702,7 +729,10 @@ def check_remote_keymap_and_ir():
     user_groups = {{g.gr_name for g in grp.getgrall() if (SPEC["user"] in g.gr_mem) or (g.gr_gid == pw.pw_gid)}}
     missing_groups = [g for g in ("video", "audio", "input") if g not in user_groups]
     ps_rows = get_ps_lines()
-    has_ir = any("ir-mouse-daemon" in args for _, _, args in ps_rows)
+    has_ir = any(
+        ("linuxbox-daemon" in args and "ir-daemon" in args) or ("ir-mouse-daemon" in args)
+        for _, _, args in ps_rows
+    )
     st = run_cmd(["rc-service", "ir-remote", "status"])
     ok = has_noop and (not missing_groups) and has_ir and (st.returncode == 0)
     return ok, f"keymap_noop={{has_noop}} missing_groups={{missing_groups}} ir_proc={{has_ir}} rc={{st.returncode}}"
@@ -760,7 +790,7 @@ SUITES = {{
     "linuxtv": [
         ("session_mode_linuxtv", check_session_mode_linuxtv),
         ("cma_reserved", check_cma_reserved),
-        ("gpu_mali400_gbm", check_gpu_mali400_gbm),
+        ("gpu_hw_gbm", check_gpu_hw_gbm),
         ("kodi_jsonrpc_alive", check_kodi_jsonrpc_alive),
         ("widevine_cdm_valid", check_widevine_cdm_valid),
         ("streaming_addons_ready", check_streaming_addons_ready),

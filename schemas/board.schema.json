@@ -121,6 +121,8 @@
         "cpu_governor": "schedutil",
         "gpu_governor": "simple_ondemand",
         "gpu_polling_ms": 50,
+        "irq_balance_mode": "auto",
+        "irq_rules": [],
         "kodi_cache_mb": 40,
         "thermal_warn_clear_c": 82,
         "thermal_warn_high_c": 88
@@ -233,6 +235,13 @@
         "hdmi_mode": {
           "type": "string"
         },
+        "kernel_modules": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "uart_console": {
           "type": "string"
         },
@@ -332,6 +341,13 @@
         "protocol"
       ],
       "properties": {
+        "driver_modules": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "keymap": {
           "type": "string"
         },
@@ -355,6 +371,50 @@
           ]
         }
       }
+    },
+    "IrqAffinityRule": {
+      "description": "Optional board-specific IRQ match pattern mapped to a logical class or CPU list.",
+      "type": "object",
+      "required": [
+        "pattern",
+        "target"
+      ],
+      "properties": {
+        "pattern": {
+          "description": "POSIX extended regex matched case-insensitively against `/proc/interrupts` lines.",
+          "type": "string"
+        },
+        "target": {
+          "description": "Target class (`net`, `storage`, `display`, `gpu_vpu`, `usb_dma`, `skip`, `big`, `little`, `last`) or CPU list (`1`, `2-3`, `1,3`).",
+          "type": "string"
+        }
+      }
+    },
+    "IrqBalanceMode": {
+      "description": "Policy mode for hardware interrupt affinity distribution at boot.",
+      "oneOf": [
+        {
+          "description": "Automatically classify IRQs using topology-aware core mapping plus optional board rules.",
+          "type": "string",
+          "enum": [
+            "auto"
+          ]
+        },
+        {
+          "description": "Apply only explicit `[[performance.irq_rules]]` declared on the board.",
+          "type": "string",
+          "enum": [
+            "custom"
+          ]
+        },
+        {
+          "description": "Disable LinuxBox IRQ pinning (leave kernel/irqbalance defaults).",
+          "type": "string",
+          "enum": [
+            "off"
+          ]
+        }
+      ]
     },
     "LedGroup": {
       "type": "string",
@@ -581,7 +641,7 @@
       }
     },
     "PerformanceSpec": {
-      "description": "CPU/GPU governor, thermal hysteresis, and streaming buffer defaults.",
+      "description": "CPU/GPU governor, thermal hysteresis, IRQ affinity, and streaming buffer defaults.",
       "type": "object",
       "properties": {
         "cpu_governor": {
@@ -600,6 +660,23 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0.0
+        },
+        "irq_balance_mode": {
+          "description": "Boot-time IRQ affinity distribution strategy.",
+          "default": "auto",
+          "allOf": [
+            {
+              "$ref": "#/definitions/IrqBalanceMode"
+            }
+          ]
+        },
+        "irq_rules": {
+          "description": "Optional ordered per-board IRQ routing overrides.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/IrqAffinityRule"
+          }
         },
         "kodi_cache_mb": {
           "description": "Kodi read-ahead streaming cache budget in MiB.",

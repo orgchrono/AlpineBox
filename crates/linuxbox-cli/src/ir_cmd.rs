@@ -262,7 +262,7 @@ out = {{
     "devices": [],
     "last_events": [],
 }}
-ps = subprocess.run(["pgrep", "-af", "ir-mouse-daemon"], capture_output=True, text=True)
+ps = subprocess.run(["pgrep", "-af", "ir-mouse-daemon|linuxbox-daemon ir-daemon"], capture_output=True, text=True)
 out["daemon_running"] = (ps.returncode == 0 and bool(ps.stdout.strip()))
 if out["ir_actions_exists"]:
     data = json.load(open(ACTIONS_PATH, encoding="utf-8"))
@@ -280,7 +280,7 @@ for ev in sorted(glob.glob("/dev/input/event*")):
     name_f = f"/sys/class/input/{{os.path.basename(ev)}}/device/name"
     real = os.path.realpath(f"/sys/class/input/{{os.path.basename(ev)}}/device").lower()
     nm = open(name_f, encoding="utf-8", errors="ignore").read().strip() if os.path.isfile(name_f) else ""
-    if "/rc/" in real or any(t in nm.lower() for t in ("ir", "rockchip", "gpio-keys", "adc-keys")):
+    if "/rc/" in real or any(t in nm.lower() for t in ("ir", "rockchip", "meson-ir", "sunxi-ir", "pwm-ir", "gpio-keys", "adc-keys")):
         out["devices"].append({{"event": ev, "name": nm}})
 print("LINUXBOX_IR_TEST_JSON:" + json.dumps(out))
 "#

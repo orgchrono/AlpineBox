@@ -169,31 +169,35 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(yt_settings["kodion.fanart.selection"], "3")
 
             adv = ET.parse(userdata / "advancedsettings.xml").getroot()
-            self.assertEqual(adv.findtext("./imageres"), "720")
-            self.assertEqual(adv.findtext("./fanartres"), "1080")
+            self.assertEqual(adv.findtext("./imageres"), "540")
+            self.assertEqual(adv.findtext("./fanartres"), "720")
             self.assertEqual(adv.findtext("./cache/memorysize"), "41943040")
-            self.assertEqual(adv.findtext("./cache/readfactor"), "6.0")
-            self.assertEqual(adv.findtext("./cache/chunksize"), "131072")
+            self.assertEqual(adv.findtext("./cache/readfactor"), "7.0")
+            self.assertEqual(adv.findtext("./cache/chunksize"), "262144")
             self.assertEqual(adv.findtext("./network/curlclienttimeout"), "20")
             self.assertEqual(adv.findtext("./network/curllowspeedtime"), "15")
             self.assertEqual(adv.findtext("./video/usetimeseeking"), "true")
             self.assertEqual(adv.findtext("./gui/algorithmdirtyregions"), "3")
+            self.assertEqual(adv.findtext("./gui/smartredraw"), "true")
             self.assertEqual(adv.findtext("./gui/nofliptimeout"), "1000")
+            self.assertEqual(adv.findtext("./splash"), "false")
 
-            # Legacy 31457280 (30 MB) or algorithmdirtyregions=1 upgrades automatically
+            # Legacy 720/1080/31457280/splash=true or algorithmdirtyregions=1 upgrades automatically
             (userdata / "advancedsettings.xml").write_text(
-                "<advancedsettings><imageres>540</imageres><fanartres>720</fanartres><cache><memorysize>31457280</memorysize></cache><gui><algorithmdirtyregions>1</algorithmdirtyregions></gui></advancedsettings>\n",
+                "<advancedsettings><imageres>720</imageres><fanartres>1080</fanartres><cache><memorysize>31457280</memorysize></cache><gui><algorithmdirtyregions>1</algorithmdirtyregions></gui><splash>true</splash></advancedsettings>\n",
                 encoding="utf-8",
             )
             adv_upgraded = mod.init_userdata(home, force=False)
             self.assertEqual(adv_upgraded["advancedsettings.xml"], "written")
             adv_after = ET.parse(userdata / "advancedsettings.xml").getroot()
-            self.assertEqual(adv_after.findtext("./imageres"), "720")
-            self.assertEqual(adv_after.findtext("./fanartres"), "1080")
+            self.assertEqual(adv_after.findtext("./imageres"), "540")
+            self.assertEqual(adv_after.findtext("./fanartres"), "720")
             self.assertEqual(adv_after.findtext("./cache/memorysize"), "41943040")
-            self.assertEqual(adv_after.findtext("./cache/chunksize"), "131072")
+            self.assertEqual(adv_after.findtext("./cache/chunksize"), "262144")
             self.assertEqual(adv_after.findtext("./gui/algorithmdirtyregions"), "3")
+            self.assertEqual(adv_after.findtext("./gui/smartredraw"), "true")
             self.assertEqual(adv_after.findtext("./gui/nofliptimeout"), "1000")
+            self.assertEqual(adv_after.findtext("./splash"), "false")
 
             fav = ET.parse(userdata / "favourites.xml").getroot()
             fav_texts = [el.text for el in fav.findall("./favourite")]
@@ -488,8 +492,9 @@ class TestLinuxTV(unittest.TestCase):
             self.assertIn("RunScript(service.linuxbox.accounts,remote_mapper)", btn_menu_txt)
             self.assertIn("$LOCALIZE[32098]", btn_menu_txt)
             self.assertIn("RunScript(service.linuxbox.accounts,dev_mode)", btn_menu_txt)
-            self.assertEqual(mod.LINUXBOX_SKIN_REV, "12")
+            self.assertEqual(mod.LINUXBOX_SKIN_REV, "14")
             self.assertEqual(mod.LINUXBOX_ACCOUNTS_ADDON_REV, "5")
+            self.assertIn("$LOCALIZE[32090]", btn_menu_txt)
 
             confirm_txt = (skin_dir / "xml" / "DialogConfirm.xml").read_text(encoding="utf-8")
             self.assertIn("LinuxBoxQR.Image", confirm_txt)
@@ -535,6 +540,13 @@ class TestLinuxTV(unittest.TestCase):
             self.assertEqual(setting_elems["audiooutput.streamsilence"].text, "1")
             self.assertEqual(setting_elems["audiooutput.guisoundmode"].text, "1")
             self.assertEqual(setting_elems["videoplayer.useprimerenderer"].text, "0")
+            self.assertEqual(setting_elems["videoplayer.hqscalers"].text, "100")
+            self.assertEqual(setting_elems["videoplayer.prefervaapirender"].text, "false")
+            self.assertEqual(setting_elems["videoplayer.usevaapi"].text, "false")
+            self.assertEqual(setting_elems["filecache.buffermode"].text, "1")
+            self.assertEqual(setting_elems["filecache.memorysize"].text, "48")
+            self.assertEqual(setting_elems["filecache.readfactor"].text, "700")
+            self.assertEqual(setting_elems["filecache.chunksize"].text, "262144")
             self.assertEqual(setting_elems["videoscreen.limitguisize"].text, "0")
             self.assertEqual(setting_elems["videoscreen.limitguisize"].attrib.get("default"), "true")
             self.assertEqual(gui_root.findtext(".//viewstates/videofiles/viewmode"), "66036")
@@ -845,9 +857,13 @@ class TestLinuxTV(unittest.TestCase):
         self.assertIn("/run/linuxbox-session-mode", text)
         self.assertIn("/usr/local/bin/linuxtv-init", text)
 
-        mods_txt = (REPO_ROOT / "assets" / "etc" / "modules-load.d" / "linuxbox-rk3229.conf").read_text(encoding="utf-8")
-        self.assertIn("cpufreq-dt", mods_txt)
+        board_txt = (REPO_ROOT / "boards" / "btv-e9-xt-mx5.toml").read_text(encoding="utf-8")
+        self.assertIn("cpufreq-dt", board_txt)
+        ir_init_txt = (REPO_ROOT / "assets" / "init.d" / "ir-remote").read_text(encoding="utf-8")
+        self.assertIn("LINUXBOX_IR_MODULES", ir_init_txt)
         hdmi_txt = (REPO_ROOT / "assets" / "usr-local-bin" / "hdmi-init").read_text(encoding="utf-8")
+        self.assertIn("LINUXBOX_KERNEL_MODULES", hdmi_txt)
+        self.assertIn("20-linuxbox-display.conf", hdmi_txt)
         self.assertIn("cpufreq-dt", hdmi_txt)
         self.assertIn("LINUXBOX_BLACKLIST_MODULES", hdmi_txt)
         self.assertIn("/etc/modprobe.d/blacklist-uio.conf", hdmi_txt)
@@ -1294,6 +1310,65 @@ class TestLinuxTV(unittest.TestCase):
                 vals_en = {el.attrib["id"]: el.text for el in ET.parse(userdata / "guisettings.xml").getroot().findall("./setting")}
                 self.assertEqual(vals_en["locale.language"], "resource.language.en_gb")
                 self.assertEqual(vals_en["locale.country"], "USA (12h)")
+
+    def test_linuxtv_setup_multi_arch_widevine_profiles(self) -> None:
+        import gzip
+        import hashlib
+        from unittest import mock
+
+        setup_mod = load_module("linuxbox_linuxtv_setup_multiarch", SETUP_SCRIPT)
+        self.assertEqual(setup_mod.detect_arch_profile("armv7"), ("armv7", "armv7l", ("Linuxarmv7",), True))
+        self.assertEqual(
+            setup_mod.detect_arch_profile("aarch64"),
+            ("aarch64", "aarch64", ("Linuxarm64", "Linuxaarch64"), False),
+        )
+        self.assertEqual(
+            setup_mod.detect_arch_profile("x86_64"),
+            ("x86_64", "x86_64", ("Linuxx86_64", "Linux64"), False),
+        )
+
+        payload_blob = b"\x7fELF-mock-widevine"
+        payload_md5 = hashlib.md5(payload_blob).hexdigest()
+        manifest_doc = {
+            "widevine": {
+                "platforms": {
+                    "Linuxarmv7": [{"ver": "4.10.2662.3", "md5": payload_md5, "src": "arm32.so"}],
+                    "Linuxarm64": [{"ver": "4.10.2710.0", "md5": payload_md5, "src": "arm64.so"}],
+                    "Linuxx86_64": [{"ver": "4.10.2710.0", "md5": payload_md5, "src": "x64.so"}],
+                }
+            }
+        }
+        manifest_gz = gzip.compress(json.dumps(manifest_doc).encode("utf-8"))
+
+        for arch, exp_plat, exp_src in (
+            ("armv7", "Linuxarmv7", "arm32.so"),
+            ("aarch64", "Linuxarm64", "arm64.so"),
+            ("x86_64", "Linuxx86_64", "x64.so"),
+        ):
+            fetched_urls: list[str] = []
+
+            def fake_fetch(url: str, timeout: int = 35, arch: str | None = None) -> bytes:
+                fetched_urls.append(url)
+                if url.endswith("modules.json.gz"):
+                    return manifest_gz
+                return payload_blob
+
+            with tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                with mock.patch.object(setup_mod, "fetch_bytes", side_effect=fake_fetch), \
+                     mock.patch.object(setup_mod, "verify_widevine_dlopen", return_value="CDM_VER=test|INIT_4=0"):
+                    ver, probe = setup_mod.install_widevine_cdm(
+                        home,
+                        force=True,
+                        sources_json=Path(tmp) / "missing_sources.json",
+                        arch=arch,
+                    )
+                self.assertTrue(ver)
+                self.assertIn("INIT_4=0", probe)
+                self.assertTrue(any(u.endswith(exp_src) for u in fetched_urls))
+                meta = json.loads((home / ".kodi" / "cdm" / "manifest.json").read_text(encoding="utf-8"))
+                self.assertEqual(meta["arch"], arch)
+                self.assertEqual(meta["platform"], exp_plat)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,40 @@
+#!/bin/sh
+# tty-splash: replace raw console output on tty1 with a minimal loading screen.
+# Usage: tty-splash start | stop
+# The screen shows only the brand name and a progress indicator (no localized prose).
+TTY="${LINUXBOX_SPLASH_TTY:-/dev/tty1}"
+[ -w "$TTY" ] || exit 0
+
+case "${1:-start}" in
+    start)
+        # Silence kernel console messages while the splash is visible.
+        if [ "$(id -u)" -eq 0 ]; then
+            dmesg -n 1 2>/dev/null || true
+        else
+            sudo -n dmesg -n 1 2>/dev/null || true
+        fi
+        size="$(stty -F "$TTY" size 2>/dev/null || echo "24 80")"
+        rows="${size% *}"
+        cols="${size#* }"
+        brand="LinuxBox"
+        dots=". . ."
+        top=$((rows / 2))
+        left_brand=$(((cols - ${#brand}) / 2))
+        left_dots=$(((cols - ${#dots}) / 2))
+        [ "$left_brand" -lt 0 ] && left_brand=0
+        [ "$left_dots" -lt 0 ] && left_dots=0
+        {
+            printf '\033[?25l\033[2J\033[H'
+            printf '\033[%d;%dH\033[1;36m%s\033[0m' "$top" "$((left_brand + 1))" "$brand"
+            printf '\033[%d;%dH\033[2;37m%s\033[0m' "$((top + 2))" "$((left_dots + 1))" "$dots"
+        } >"$TTY" 2>/dev/null || true
+        ;;
+    stop)
+        printf '\033[?25h\033[2J\033[H' >"$TTY" 2>/dev/null || true
+        ;;
+    *)
+        echo "usage: tty-splash start|stop" >&2
+        exit 2
+        ;;
+esac
+exit 0

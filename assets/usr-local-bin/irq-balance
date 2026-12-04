@@ -1,0 +1,323 @@
+#!/bin/sh
+# LinuxBox SSOT topology-aware IRQ affinity balancer (SMP + big.LITTLE, armv7/aarch64/x86_64/riscv64)
+set -u
+
+POLICY_FILE="${LINUXBOX_IRQ_POLICY_FILE:-/etc/linuxbox/irq-policy.conf}"
+INTERRUPTS_FILE="/proc/interrupts"
+CPU_ROOT="/sys/devices/system/cpu"
+IRQ_ROOT="/proc/irq"
+DRY_RUN=0
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --policy) POLICY_FILE="$2"; shift 2 ;;
+        --interrupts) INTERRUPTS_FILE="$2"; shift 2 ;;
+        --cpu-root) CPU_ROOT="$2"; shift 2 ;;
+        --irq-root) IRQ_ROOT="$2"; shift 2 ;;
+        --dry-run) DRY_RUN=1; shift 1 ;;
+        *) echo "Uso: irq-balance [--policy FILE] [--interrupts FILE] [--cpu-root DIR] [--irq-root DIR] [--dry-run]" >&2; exit 2 ;;
+    esac
+done
+
+[ -r "$POLICY_FILE" ] || exit 0
+[ -r "$INTERRUPTS_FILE" ] || exit 0
+
+MODE="${LINUXBOX_IRQ_BALANCE_MODE:-auto}"
+PAT_NET=""
+PAT_STORAGE=""
+PAT_DISPLAY=""
+PAT_GPU_VPU=""
+PAT_USB_DMA=""
+PAT_SKIP=""
+
+while IFS='=' read -r k v; do
+    case "$k" in
+        ''|\#*|RULE*) continue ;;
+        MODE) MODE="$v" ;;
+        NET) PAT_NET="$v" ;;
+        STORAGE) PAT_STORAGE="$v" ;;
+        DISPLAY) PAT_DISPLAY="$v" ;;
+        GPU_VPU) PAT_GPU_VPU="$v" ;;
+        USB_DMA) PAT_USB_DMA="$v" ;;
+        SKIP) PAT_SKIP="$v" ;;
+    esac
+done < "$POLICY_FILE"
+
+[ "$MODE" = "off" ] && exit 0
+
+expand_online_cpus() {
+    if [ -r "$CPU_ROOT/online" ]; then
+        awk -F',' '{
+            for (i = 1; i <= NF; i++) {
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i)
+                if ($i ~ /^[0-9]+-[0-9]+$/) {
+                    split($i, r, "-")
+                    for (c = int(r[1]); c <= int(r[2]); c++) print c
+                } else if ($i ~ /^[0-9]+$/) {
+                    print int($i)
+                }
+            }
+        }' "$CPU_ROOT/online" | sort -nu
+    else
+        for d in "$CPU_ROOT"/cpu[0-9]*; do
+            [ -d "$d" ] || continue
+            id="${d##*/cpu}"
+            case "$id" in
+                *[!0-9]*|'') continue ;;
+            esac
+            if [ ! -r "$d/online" ] || [ "$(cat "$d/online" 2>/dev/null || echo 1)" = "1" ]; then
+                echo "$id"
+            fi
+        done | sort -nu
+    fi
+}
+
+ONLINE_CPUS=$(expand_online_cpus | tr '\n' ' ')
+NUM_CPUS=$(printf '%s\n' "$ONLINE_CPUS" | wc -w | tr -d ' ')
+[ "${NUM_CPUS:-0}" -ge 2 ] || exit 0
+
+BOOT_CPU=""
+WORKER_CPUS=""
+WORKER_COUNT=0
+MIN_CAP=""
+MAX_CAP=""
+
+for cid in $ONLINE_CPUS; do
+    if [ -z "$BOOT_CPU" ]; then
+        BOOT_CPU="$cid"
+        continue
+    fi
+    cap=""
+    if [ -r "$CPU_ROOT/cpu${cid}/cpu_capacity" ]; then
+        cap=$(cat "$CPU_ROOT/cpu${cid}/cpu_capacity" 2>/dev/null || true)
+    elif [ -r "$CPU_ROOT/cpu${cid}/cpufreq/cpuinfo_max_freq" ]; then
+        cap=$(cat "$CPU_ROOT/cpu${cid}/cpufreq/cpuinfo_max_freq" 2>/dev/null || true)
+    fi
+    case "$cap" in
+        ''|*[!0-9]*) cap=0 ;;
+    esac
+    if [ "$cap" -gt 0 ]; then
+        if [ -z "$MIN_CAP" ] || [ "$cap" -lt "$MIN_CAP" ]; then
+            MIN_CAP="$cap"
+        fi
+        if [ -z "$MAX_CAP" ] || [ "$cap" -gt "$MAX_CAP" ]; then
+            MAX_CAP="$cap"
+        fi
+    fi
+    WORKER_CPUS="${WORKER_CPUS:+$WORKER_CPUS }${cid}:${cap}"
+    WORKER_COUNT=$((WORKER_COUNT + 1))
+done
+
+[ "$WORKER_COUNT" -ge 1 ] || exit 0
+
+get_worker_id() {
+    idx="$1"
+    i=0
+    last=""
+    for entry in $WORKER_CPUS; do
+        cid="${entry%%:*}"
+        last="$cid"
+        if [ "$i" -eq "$idx" ]; then
+            printf '%s\n' "$cid"
+            return 0
+        fi
+        i=$((i + 1))
+    done
+    printf '%s\n' "$last"
+}
+
+LAST_CPU=$(get_worker_id $((WORKER_COUNT - 1)))
+TGT_LAST="$LAST_CPU"
+
+if [ -n "$MIN_CAP" ] && [ -n "$MAX_CAP" ] && [ "$MAX_CAP" -gt "$MIN_CAP" ]; then
+    LITTLE_LIST=""
+    BIG_LIST=""
+    LITTLE_CNT=0
+    BIG_CNT=0
+    for entry in $WORKER_CPUS; do
+        cid="${entry%%:*}"
+        cap="${entry#*:}"
+        if [ "$cap" -lt "$MAX_CAP" ]; then
+            LITTLE_LIST="${LITTLE_LIST:+$LITTLE_LIST }$cid"
+            LITTLE_CNT=$((LITTLE_CNT + 1))
+        else
+            BIG_LIST="${BIG_LIST:+$BIG_LIST }$cid"
+            BIG_CNT=$((BIG_CNT + 1))
+        fi
+    done
+    L0=$(printf '%s\n' $LITTLE_LIST | sed -n '1p')
+    L1=$(printf '%s\n' $LITTLE_LIST | sed -n '2p')
+    [ -z "$L1" ] && L1="$L0"
+    B0=$(printf '%s\n' $BIG_LIST | sed -n '1p')
+    BLAST=$(printf '%s\n' $BIG_LIST | tail -n 1)
+    [ -z "$L0" ] && L0="$B0" && L1="$B0"
+    [ -z "$B0" ] && B0="$L1" && BLAST="$L1"
+    TGT_NET="$L0"
+    TGT_USB_DMA="$L0"
+    TGT_STORAGE="$L1"
+    TGT_DISPLAY="$B0"
+    TGT_GPU_VPU="$BLAST"
+    TGT_LITTLE="$L0"
+    TGT_BIG="$BLAST"
+else
+    W0=$(get_worker_id 0)
+    if [ "$WORKER_COUNT" -eq 1 ]; then
+        TGT_NET="$W0"
+        TGT_USB_DMA="$W0"
+        TGT_STORAGE="$W0"
+        TGT_DISPLAY="$W0"
+        TGT_GPU_VPU="$W0"
+    elif [ "$WORKER_COUNT" -eq 2 ]; then
+        W1=$(get_worker_id 1)
+        TGT_NET="$W0"
+        TGT_USB_DMA="$W0"
+        TGT_STORAGE="$W0"
+        TGT_DISPLAY="$W1"
+        TGT_GPU_VPU="$W1"
+    elif [ "$WORKER_COUNT" -eq 3 ]; then
+        W1=$(get_worker_id 1)
+        W2=$(get_worker_id 2)
+        TGT_NET="$W0"
+        TGT_USB_DMA="$W0"
+        TGT_STORAGE="$W1"
+        TGT_DISPLAY="$W1"
+        TGT_GPU_VPU="$W2"
+    else
+        W1=$(get_worker_id 1)
+        W2=$(get_worker_id 2)
+        USB_IDX=3
+        [ "$USB_IDX" -gt $((WORKER_COUNT - 2)) ] && USB_IDX=$((WORKER_COUNT - 2))
+        W_USB=$(get_worker_id "$USB_IDX")
+        TGT_NET="$W0"
+        TGT_STORAGE="$W1"
+        TGT_DISPLAY="$W2"
+        TGT_USB_DMA="$W_USB"
+        TGT_GPU_VPU="$LAST_CPU"
+    fi
+    TGT_LITTLE="$W0"
+    TGT_BIG="$LAST_CPU"
+fi
+
+cpus_to_hex_mask() {
+    awk -v spec="$1" 'BEGIN {
+        max_w = 0
+        split(spec, parts, ",")
+        for (i in parts) {
+            gsub(/^[ \t]+|[ \t]+$/, "", parts[i])
+            if (parts[i] ~ /^[0-9]+-[0-9]+$/) {
+                split(parts[i], r, "-")
+                a = int(r[1]); b = int(r[2])
+            } else if (parts[i] ~ /^[0-9]+$/) {
+                a = int(parts[i]); b = a
+            } else continue
+            for (c = a; c <= b; c++) {
+                w = int(c / 32)
+                if (w > max_w) max_w = w
+                bit = c % 32
+                val = 1
+                for (k = 0; k < bit; k++) val *= 2
+                words[w] += val
+            }
+        }
+        out = ""
+        for (w = max_w; w >= 0; w--) {
+            cur = sprintf("%x", int(words[w]))
+            if (w < max_w) cur = sprintf("%08x", int(words[w]))
+            out = (out == "" ? cur : out "," cur)
+        }
+        print out
+    }'
+}
+
+ASSIGNMENTS=$(awk \
+    -v mode="$MODE" \
+    -v policy="$POLICY_FILE" \
+    -v p_net="$PAT_NET" \
+    -v p_storage="$PAT_STORAGE" \
+    -v p_display="$PAT_DISPLAY" \
+    -v p_gpu_vpu="$PAT_GPU_VPU" \
+    -v p_usb_dma="$PAT_USB_DMA" \
+    -v p_skip="$PAT_SKIP" \
+    -v t_net="$TGT_NET" \
+    -v t_storage="$TGT_STORAGE" \
+    -v t_display="$TGT_DISPLAY" \
+    -v t_gpu_vpu="$TGT_GPU_VPU" \
+    -v t_usb_dma="$TGT_USB_DMA" \
+    -v t_little="$TGT_LITTLE" \
+    -v t_big="$TGT_BIG" \
+    -v t_last="$TGT_LAST" \
+'
+function resolve_target(tgt) {
+    if (tgt == "skip") return "skip"
+    if (tgt == "net") return t_net
+    if (tgt == "storage") return t_storage
+    if (tgt == "display") return t_display
+    if (tgt == "gpu_vpu") return t_gpu_vpu
+    if (tgt == "usb_dma") return t_usb_dma
+    if (tgt == "little") return t_little
+    if (tgt == "big") return t_big
+    if (tgt == "last") return t_last
+    return tgt
+}
+BEGIN {
+    nr = 0
+    while ((getline ln < policy) > 0) {
+        if (index(ln, "RULE\t") == 1) {
+            split(ln, f, "\t")
+            if (f[2] != "" && f[3] != "") {
+                nr++
+                rule_tgt[nr] = f[2]
+                rule_pat[nr] = tolower(f[3])
+            }
+        }
+    }
+    close(policy)
+    p_net = tolower(p_net)
+    p_storage = tolower(p_storage)
+    p_display = tolower(p_display)
+    p_gpu_vpu = tolower(p_gpu_vpu)
+    p_usb_dma = tolower(p_usb_dma)
+    p_skip = tolower(p_skip)
+}
+/^[ \t]*[0-9]+:/ {
+    irq = $1
+    sub(/:/, "", irq)
+    lo = tolower($0)
+    desc = $NF
+    for (r = 1; r <= nr; r++) {
+        if (lo ~ rule_pat[r]) {
+            mapped = resolve_target(rule_tgt[r])
+            if (mapped != "skip") printf "%s %s rule %s\n", irq, mapped, desc
+            next
+        }
+    }
+    if (mode != "auto") next
+    if (p_skip != "" && lo ~ p_skip) next
+    if ((p_gpu_vpu != "" && lo ~ p_gpu_vpu) || (lo ~ /(^|[ \t,])gp([ \t,]|$)/)) {
+        printf "%s %s gpu_vpu %s\n", irq, t_gpu_vpu, desc
+    } else if (p_net != "" && lo ~ p_net) {
+        printf "%s %s net %s\n", irq, t_net, desc
+    } else if (p_storage != "" && lo ~ p_storage) {
+        printf "%s %s storage %s\n", irq, t_storage, desc
+    } else if (p_display != "" && lo ~ p_display) {
+        printf "%s %s display %s\n", irq, t_display, desc
+    } else if (p_usb_dma != "" && lo ~ p_usb_dma) {
+        printf "%s %s usb_dma %s\n", irq, t_usb_dma, desc
+    }
+}' "$INTERRUPTS_FILE")
+
+[ -z "$ASSIGNMENTS" ] && exit 0
+
+printf '%s\n' "$ASSIGNMENTS" | while read -r irq cpus cls desc; do
+    [ -n "$irq" ] && [ -n "$cpus" ] || continue
+    if [ "$DRY_RUN" -eq 1 ]; then
+        printf '%s %s %s %s\n' "$irq" "$cpus" "$cls" "$desc"
+        continue
+    fi
+    if [ -w "$IRQ_ROOT/$irq/smp_affinity_list" ]; then
+        echo "$cpus" > "$IRQ_ROOT/$irq/smp_affinity_list" 2>/dev/null || true
+    elif [ -w "$IRQ_ROOT/$irq/smp_affinity" ]; then
+        mask=$(cpus_to_hex_mask "$cpus")
+        [ -n "$mask" ] && echo "$mask" > "$IRQ_ROOT/$irq/smp_affinity" 2>/dev/null || true
+    fi
+done

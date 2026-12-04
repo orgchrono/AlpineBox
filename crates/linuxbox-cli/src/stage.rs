@@ -45,8 +45,14 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
     let user_home = rootfs.join("home").join(user);
     let root_home = rootfs.join("root");
 
-    // 1. Binarios e servicos OpenRC
+    // 1. Binarios, fontes C auxiliares e servicos OpenRC
     copy_dir_flat_files(&assets.join("usr-local-bin"), &rootfs.join("usr/local/bin"))?;
+    if let Some(daemon_bin) = crate::daemon_build::daemon_binary_path(&ctx.root, &ctx.board.arch)
+        && daemon_bin.is_file()
+    {
+        copy_file_ensure_dir(&daemon_bin, &rootfs.join("usr/local/bin/linuxbox-daemon"))?;
+    }
+    copy_dir_flat_files(&assets.join("c"), &rootfs.join("usr/local/src/linuxbox"))?;
     copy_dir_flat_files(&assets.join("init.d"), &rootfs.join("etc/init.d"))?;
 
     // 2. Configs /etc estaticas
@@ -81,6 +87,14 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
         &rootfs.join("etc/elogind/logind.conf.d"),
     )?;
     copy_dir_flat_files(&assets.join("etc/conf.d"), &rootfs.join("etc/conf.d"))?;
+    copy_dir_flat_files(
+        &assets.join("etc/security/limits.d"),
+        &rootfs.join("etc/security/limits.d"),
+    )?;
+    copy_dir_flat_files(
+        &assets.join("etc/profile.d"),
+        &rootfs.join("etc/profile.d"),
+    )?;
     copy_dir_flat_files(&assets.join("etc/chrony"), &rootfs.join("etc/chrony"))?;
     copy_dir_flat_files(&assets.join("etc/network"), &rootfs.join("etc/network"))?;
     copy_dir_flat_files(
@@ -156,6 +170,10 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
     )?;
     fs::write(lb_etc.join("ir-actions.json"), ctx.plan.render_ir_actions_json())?;
     fs::write(
+        lb_etc.join("irq-policy.conf"),
+        ctx.plan.render_irq_policy_conf(),
+    )?;
+    fs::write(
         lb_etc.join("default-mode"),
         format!("{}\n", ctx.plan.effective_default_mode()),
     )?;
@@ -213,8 +231,13 @@ pub fn render_to_dir(ctx: &AppContext, out_dir: &Path) -> Result<()> {
 
     fs::create_dir_all(rootfs.join("etc/modprobe.d"))?;
     fs::write(
-        rootfs.join("etc/modprobe.d/linuxbox-rk3229.conf"),
+        rootfs.join("etc/modprobe.d/linuxbox.conf"),
         ctx.plan.render_modprobe_blacklist(),
+    )?;
+    fs::create_dir_all(rootfs.join("etc/modules-load.d"))?;
+    fs::write(
+        rootfs.join("etc/modules-load.d/linuxbox.conf"),
+        ctx.plan.render_modules_load(),
     )?;
     fs::write(rootfs.join("etc/sysctl.conf"), ctx.plan.render_sysctl_conf())?;
     fs::write(rootfs.join("etc/asound.conf"), ctx.plan.render_asound_conf())?;

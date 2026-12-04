@@ -1,40 +1,48 @@
 ---
 name: linuxbox-linuxtv-qa
 description: >-
-  Runs end-to-end QA against a live LinuxBox device: verifies LinuxTV Kodi GBM,
-  Mali-400 GPU, CMA 128M, Widevine L3, 48 kHz OBS ALSA audio, dual-mode IR actions,
-  and captures live screenshots (`linuxbox screen`) for visual verification.
+  Runs end-to-end QA against a live LinuxBox device: verifies LinuxTV Kodi GBM, hardware GPU
+  rendering, CMA, Widevine L3, 48 kHz OBS ALSA audio, dual-mode IR actions, native Rust daemons, and
+  captures live screenshots (`linuxbox screen`) for visual verification over OBS, SSH, and ADB.
 ---
 
-# QA Automatizado & Visual LinuxTV / OBS (LinuxBox)
+# LinuxTV / OBS Live QA
 
-Use esta skill após deploy OTA ou alterações em Kodi, skin, IR, áudio, EDID ou VPU.
+Use after an OTA deploy or changes to Kodi, skin, IR, audio, EDID, VPU, or the native daemons. Clear `*_ASKPASS_*` variables first in PowerShell.
 
-## Passo 1 — Suíte End-to-End LinuxTV & IR
-Limpe variáveis `*_ASKPASS_*` antes no PowerShell e execute:
+## Step 1 - End-to-end suites
 ```sh
-cargo run -p linuxbox-cli -- --config linuxbox.toml test --suite linuxtv --host <BOX_IP>
+cargo run -p linuxbox-cli -- --config linuxbox.toml test --suite linuxtv  --host <BOX_IP>
+cargo run -p linuxbox-cli -- --config linuxbox.toml test --suite services --host <BOX_IP>
 cargo run -p linuxbox-cli -- --config linuxbox.toml ir test --host <BOX_IP>
 cargo run -p linuxbox-cli -- --config linuxbox.toml dev status --host <BOX_IP>
 cargo run -p linuxbox-cli -- --config linuxbox.toml board match --host <BOX_IP>
 ```
-Confirme `PASS` para:
-- `session_mode_linuxtv` (`kodi-gbm` ativo, sem `Xorg` rodando por baixo)
-- `cma_reserved` (`cma=128M` / `>= 131072 kB`)
-- `gpu_mali400_gbm` (`GL_RENDERER = Mali400`, zero fallback por software)
-- `kodi_jsonrpc_alive` (`127.0.0.1:8085` respondendo `pong`)
-- `widevine_cdm_valid` + `streaming_addons_ready`
-- `ir_actions_loaded` (`/etc/linuxbox/ir-actions.json` com ações `linuxtv` e `pcbox`), `/dev/lirc0` aberto em `ir-mouse-daemon`, guarda `10-linuxbox-power.conf` ativo + `extlinux_boot_menu` (`DEFAULT LinuxTV_Kodi`, `LABEL PCBox_Desktop`), e Web Hub `/dev` / `/api/dev` / `/api/dev/logs` HTTP `200`.
+Expect PASS for:
+- `session_mode_linuxtv` (`kodi-gbm` running, no `Xorg` underneath)
+- `cma_reserved` (`cma=128M`, `>= 131072 kB`)
+- `gpu_hw_gbm` (hardware `GL_RENDERER`, no `llvmpipe`/`softpipe`/`swrast`)
+- `kodi_jsonrpc_alive` (`pong` on the SSOT JSON-RPC port)
+- `widevine_cdm_valid` and `streaming_addons_ready`
+- `ir_daemon_running` / `led_daemon_running` with `engine=rust`; `ir_actions_loaded` with `linuxtv` and `pcbox` modes
+- `extlinux_boot_menu` (`DEFAULT LinuxTV_Kodi`, `LABEL PCBox_Desktop`)
 
-## Passo 2 — Captura Visual de Tela (`linuxbox screen`)
-Capture a tela diretamente da Box ou via OBS Studio WebSocket/HTTP snapshot e inspecione a imagem gerada:
+## Step 2 - Native daemon budget checks (SSH)
+```sh
+ps -eo pid,rss,args | grep -E 'linuxbox-daemon|python3'
+free -m
+```
+Expect `linuxbox-daemon web-hub|ir-daemon|led-daemon` at about 1 MiB RSS each and no resident Python daemons. A `python3 web-hub --bind 127.0.0.1 --port <port+100> --idle-timeout 60` worker may appear only while rich pages (`/`, `/leds`, `/accounts`) are in use and must exit after 60 s idle. Native endpoints: `GET /api/telemetry`, `GET /clock`; unauthenticated `POST /api/remote` must return `403`.
+
+## Step 3 - Visual capture (OBS, SSH, ADB)
 ```sh
 cargo run -p linuxbox-cli -- --config linuxbox.toml screen --mode kodi --host <BOX_IP> --out .linuxbox/qa-kodi.png
-# Modos disponíveis: auto | kodi | drm | x11 | obs (--obs-url http://127.0.0.1:4455/snapshot.png)
+# modes: auto | kodi | drm | x11 | obs (--obs-url http://127.0.0.1:4455/snapshot.png)
 ```
-Confira visualmente se `skin.linuxbox` exibe o idioma configurado, cards sem recorte no Wall `500`, acesso **PCBox** visível na barra/menu de energia e ausência de diálogos de erro (`key.requirement` ou aviso HDMI). Exclua PNGs temporários após inspeção.
+Check that `skin.linuxbox` shows the configured language, cards are not clipped in Wall `500`, PCBox is reachable from the power menu, and no error dialogs (`key.requirement`, HDMI warning) appear. Delete temporary PNGs afterwards. For a phone camera aimed at the box use the ADB tunnel in `linuxbox-led-optical-calibration`.
 
-## Passo 3 — Invariantes de Áudio OBS (48 kHz), EDID & Sessões
-- Em placas antigas como **Blackmagic `BMD HDMI`** (`pclk <= 75000 kHz`), `linuxtv-init` deve selecionar `720p60` automaticamente; em TVs (`pclk > 75000 kHz`), `1080p60`.
-- Áudio HDMI ALSA fixo em `48000 Hz`, `channels=1` (2.0), `config=1` (Fixed), `passthrough=false`, `streamsilence=1`, com `pulseaudio` encerrado.
-- Verifique ausência de processos bloat (`modemmanager`, `gpsd`, `geoclue`, `upowerd`, `colord`, `cupsd`, `haveged`) e integridade dos tokens Disney+ (`script.module.slyguy/settings.db`), Netflix (`nf_*.sqlite3`) e YouTube (`access_manager.json`).
+## Step 4 - Audio, EDID, sessions
+- With old capture cards such as Blackmagic `BMD HDMI` (`pclk <= 75000 kHz`) `linuxtv-init` selects `720p60`; TVs (`pclk > 75000 kHz`) get `1080p60`.
+- HDMI ALSA stays at `48000 Hz`, `channels=1` (2.0), `config=1` (Fixed), `passthrough=false`, `streamsilence=1`, with `pulseaudio` stopped.
+- No bloat processes (`modemmanager`, `gpsd`, `geoclue`, `upowerd`, `colord`, `cupsd`, `haveged`); Disney+, Netflix, and YouTube tokens intact.
+- Remote check: the mode-switch button must open PCBox and the pointer must move (see `AGENTS.md` IR keymap safety).

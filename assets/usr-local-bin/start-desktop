@@ -8,13 +8,7 @@ export XDG_RUNTIME_DIR="/tmp/linuxbox-runtime-$(id -u)"
 mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 
-if [ "$(id -u)" -eq 0 ]; then
-    /usr/local/bin/hdmi-init >/dev/null 2>&1 || true
-    rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 /tmp/linuxbox-volumeicon.log /tmp/linuxbox-nm-applet.log /tmp/linuxbox-pcmanfm.log 2>/dev/null || true
-else
-    sudo -n /usr/local/bin/hdmi-init >/dev/null 2>&1 || true
-    sudo -n rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 /tmp/linuxbox-volumeicon.log /tmp/linuxbox-nm-applet.log /tmp/linuxbox-pcmanfm.log 2>/dev/null || rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
-fi
+STARTX_LOG="/tmp/linuxbox-startx.log"
 
 resolve_linuxbox_mode() {
     if [ -r /run/linuxbox-session-mode ]; then
@@ -45,7 +39,31 @@ resolve_linuxbox_mode() {
     esac
 }
 
+# Animated, localized loading screen on tty1 instead of raw X/startx console output.
+start_splash() {
+    if [ "$(id -u)" -eq 0 ]; then
+        dmesg -n 1 2>/dev/null || true
+    else
+        sudo -n dmesg -n 1 2>/dev/null || true
+    fi
+    if [ -x /usr/local/bin/linuxbox-daemon ]; then
+        /usr/local/bin/linuxbox-daemon splash "$1" >/dev/null 2>&1 &
+    elif [ -x /usr/local/bin/tty-splash ]; then
+        /usr/local/bin/tty-splash start >/dev/null 2>&1 || true
+    fi
+}
+
 SESSION_MODE="$(resolve_linuxbox_mode)"
+start_splash "$SESSION_MODE"
+
+if [ "$(id -u)" -eq 0 ]; then
+    /usr/local/bin/hdmi-init >/dev/null 2>&1 || true
+    rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 /tmp/linuxbox-volumeicon.log /tmp/linuxbox-nm-applet.log /tmp/linuxbox-pcmanfm.log 2>/dev/null || true
+else
+    sudo -n /usr/local/bin/hdmi-init >/dev/null 2>&1 || true
+    sudo -n rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 /tmp/linuxbox-volumeicon.log /tmp/linuxbox-nm-applet.log /tmp/linuxbox-pcmanfm.log 2>/dev/null || rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
+fi
+
 if [ "$(id -u)" -eq 0 ]; then
     mkdir -p /run 2>/dev/null || true
     printf '%s\n' "$SESSION_MODE" > /run/linuxbox-session-mode 2>/dev/null || true
@@ -63,9 +81,9 @@ if [ ! -f "$XINITRC" ] && [ -f /etc/linuxbox/xinitrc ]; then
 fi
 
 if [ -x /usr/bin/startx ]; then
-    exec /usr/bin/startx "$XINITRC" -- :0 vt1 -keeptty -nolisten tcp
+    exec /usr/bin/startx "$XINITRC" -- :0 vt1 -keeptty -nolisten tcp >"$STARTX_LOG" 2>&1
 elif command -v startx >/dev/null 2>&1; then
-    exec startx "$XINITRC" -- :0 vt1 -keeptty -nolisten tcp
+    exec startx "$XINITRC" -- :0 vt1 -keeptty -nolisten tcp >"$STARTX_LOG" 2>&1
 fi
 
 for xbin in /usr/libexec/Xorg /usr/lib/xorg/Xorg /usr/bin/Xorg /usr/bin/X; do
@@ -89,4 +107,4 @@ for xbin in /usr/libexec/Xorg /usr/lib/xorg/Xorg /usr/bin/Xorg /usr/bin/X; do
     fi
 done
 
-echo "[linuxbox] Aviso: Xorg/startx nao encontrado neste rootfs. Use 'linuxbox ota' ou edicao PCBox/Fusion."
+echo "[linuxbox] Warning: Xorg/startx not found in this rootfs. Use 'linuxbox ota' or the PCBox/Fusion edition."

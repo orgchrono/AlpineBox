@@ -1,0 +1,1 @@
+SUBSYSTEM=="bluetooth", ACTION=="add", RUN+="/sbin/rc-service bluetooth start"

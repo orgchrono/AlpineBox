@@ -23,6 +23,9 @@ unset DISPLAY
 unset WAYLAND_DISPLAY
 unset XAUTHORITY
 unset KODI_HOME
+export LIBVA_DRIVER_NAME=none
+export NO_AT_BRIDGE=1
+export MESA_SHADER_CACHE_DISABLE="${MESA_SHADER_CACHE_DISABLE:-false}"
 
 LOG_FILE="/tmp/linuxbox-linuxtv.log"
 
@@ -93,10 +96,17 @@ tune_linuxtv_hw
 
 IR_KEYMAP="${LINUXBOX_IR_KEYMAP:-/etc/rc_keymaps/btv_e9.toml}"
 if [ -n "$IR_KEYMAP" ] && [ -f "$IR_KEYMAP" ] && [ -x /usr/bin/python3 ] && [ -f /usr/local/bin/ir-mouse-daemon ]; then
-    if [ "$(id -u)" -eq 0 ]; then
-        /usr/bin/python3 /usr/local/bin/ir-mouse-daemon --load-keymap "$IR_KEYMAP" >/dev/null 2>&1 || true
-    else
-        sudo -n /usr/bin/python3 /usr/local/bin/ir-mouse-daemon --load-keymap "$IR_KEYMAP" >/dev/null 2>&1 || true
+    IR_MTIME=$(stat -c '%Y' "$IR_KEYMAP" 2>/dev/null || echo 0)
+    IR_CUR_SIG="${IR_KEYMAP}:${IR_MTIME}"
+    IR_STAMP="/run/linuxbox-ir-keymap.loaded"
+    IR_LOADED_SIG=""
+    [ -r "$IR_STAMP" ] && IR_LOADED_SIG=$(cat "$IR_STAMP" 2>/dev/null || true)
+    if [ "$IR_LOADED_SIG" != "$IR_CUR_SIG" ]; then
+        if [ "$(id -u)" -eq 0 ]; then
+            /usr/bin/python3 /usr/local/bin/ir-mouse-daemon --load-keymap "$IR_KEYMAP" >/dev/null 2>&1 || true
+        else
+            sudo -n /usr/bin/python3 /usr/local/bin/ir-mouse-daemon --load-keymap "$IR_KEYMAP" >/dev/null 2>&1 || true
+        fi
     fi
 fi
 
@@ -106,7 +116,7 @@ set_session_mode "linuxtv"
 i=0
 while [ "$i" -lt 10 ]; do
     pgrep -x Xorg >/dev/null 2>&1 || break
-    sleep 0.5
+    sleep 0.2
     i=$((i + 1))
 done
 
@@ -115,7 +125,30 @@ if command -v pulseaudio >/dev/null 2>&1; then
 fi
 pkill -x pulseaudio >/dev/null 2>&1 || true
 
-/usr/local/bin/linuxtv-init --home "$HOME" >"$LOG_FILE" 2>&1 || true
+LTV_INIT_SIG=""
+for f in /usr/local/bin/linuxtv-init /etc/linuxbox/runtime.env /etc/linuxbox/constants.json /etc/linuxbox/i18n.json; do
+    if [ -e "$f" ]; then
+        LTV_INIT_SIG="${LTV_INIT_SIG}|$(stat -c '%Y:%s' "$f" 2>/dev/null || echo 0)"
+    fi
+done
+for hf in /sys/class/drm/card*-HDMI-A-*/status /sys/class/drm/card*-HDMI-A-*/modes; do
+    if [ -r "$hf" ]; then
+        LTV_INIT_SIG="${LTV_INIT_SIG}|$(cksum "$hf" 2>/dev/null || true)"
+    fi
+done
+LTV_STAMP="$HOME/.kodi/.linuxbox-init.stamp"
+if [ -n "$LTV_INIT_SIG" ] \
+    && [ -r "$LTV_STAMP" ] \
+    && [ "$(cat "$LTV_STAMP" 2>/dev/null || true)" = "$LTV_INIT_SIG" ] \
+    && [ -s "$HOME/.kodi/userdata/guisettings.xml" ] \
+    && grep -q 'skin.linuxbox' "$HOME/.kodi/userdata/guisettings.xml" 2>/dev/null \
+    && [ -r "$HOME/.kodi/addons/skin.linuxbox/.linuxbox_skin_rev" ]; then
+    printf '%s\n' "INFO: linuxtv-init fast-path (cache valido)" >"$LOG_FILE"
+else
+    /usr/local/bin/linuxtv-init --home "$HOME" >"$LOG_FILE" 2>&1 || true
+    mkdir -p "$HOME/.kodi" 2>/dev/null || true
+    printf '%s\n' "$LTV_INIT_SIG" >"$LTV_STAMP" 2>/dev/null || true
+fi
 
 KODI_BIN=""
 KODI_EXTRA=""
@@ -161,25 +194,21 @@ elif [ -r /usr/local/lib/btv-ffmpeg-v4l2request/libavcodec.so.60 ]; then
     printf '%s\n' "INFO: FFmpeg V4L2-Request VPU ativo (/usr/local/lib/btv-ffmpeg-v4l2request)" >>"$LOG_FILE"
 fi
 
-PRIO_PREFIX=""
-if command -v ionice >/dev/null 2>&1 && ionice -c 2 -n 0 true 2>/dev/null; then
-    PRIO_PREFIX="ionice -c 2 -n 0"
-fi
-if command -v nice >/dev/null 2>&1 && nice -n -5 true 2>/dev/null; then
-    PRIO_PREFIX="${PRIO_PREFIX:+$PRIO_PREFIX }nice -n -5"
-fi
+command -v ionice >/dev/null 2>&1 && sudo -n ionice -c 2 -n 0 -p "$$" >/dev/null 2>&1 || true
+command -v renice >/dev/null 2>&1 && sudo -n renice -n -5 -p "$$" >/dev/null 2>&1 || true
 
-printf '%s\n' "INFO: iniciando $PRIO_PREFIX $KODI_BIN --audio-backend=alsa $KODI_EXTRA (HOME=$HOME)" >>"$LOG_FILE"
+printf '%s\n' "INFO: iniciando $KODI_BIN --audio-backend=alsa $KODI_EXTRA (HOME=$HOME)" >>"$LOG_FILE"
 if [ -n "$KODI_EXTRA" ]; then
-    $PRIO_PREFIX "$KODI_BIN" --audio-backend=alsa "$KODI_EXTRA" "$@" >>"$LOG_FILE" 2>&1
+    "$KODI_BIN" --audio-backend=alsa "$KODI_EXTRA" "$@" >>"$LOG_FILE" 2>&1
 else
-    $PRIO_PREFIX "$KODI_BIN" --audio-backend=alsa "$@" >>"$LOG_FILE" 2>&1
+    "$KODI_BIN" --audio-backend=alsa "$@" >>"$LOG_FILE" 2>&1
 fi
 RC=$?
 
 # Never leak Widevine LD_PRELOAD or VPU LD_LIBRARY_PATH into PCBox X11/Firefox
 unset LD_PRELOAD
 unset LD_LIBRARY_PATH
+command -v renice >/dev/null 2>&1 && sudo -n renice -n 0 -p "$$" >/dev/null 2>&1 || true
 restore_pcbox_hw
 
 if [ -f /run/linuxbox_standby_hold ]; then

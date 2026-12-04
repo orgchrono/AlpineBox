@@ -10,7 +10,7 @@ This document tracks verified milestones in the LinuxBox migration and the activ
 
 - **Canonical LinuxBox Identity & Unprefixed Userland**: unified CLI (`linuxbox`), `crates/linuxbox-schema`, `crates/linuxbox-cli`, `/etc/linuxbox/*`, OpenRC services (`box-performance`, `ir-remote`, `boot-ready`), and target binaries (`led-ctl`, `ir-mouse-daemon`, `linuxtv-init`, `start-linuxtv`, `linuxtv-setup`, `mode-switch`, `web-hub`, `account-hub`, `autologin`).
 - **5 Declarative Editions + 3-Layer Rootfs Builder**: [`editions/*.toml`](../editions/) (`fusion`, `tv`, `pcbox`, `core`, `libreelec`) backed by cached `minirootfs` -> `core-rootfs` -> `tv-rootfs` / `pc-rootfs` assembly in [`builder/build-image.sh`](../builder/build-image.sh).
-- **LinuxTV-First Dual Mode + PCBox Switching**: [`editions/fusion.toml`](../editions/fusion.toml) defaults boot and foreground runtime to **LinuxTV** (`DEFAULT LinuxTV_Kodi`) with seamless **PCBox** launch from Kodi Home, Kodi Power Menu (`DialogButtonMenu.xml`), Web Hub `:8080`, or IR buttons (`BTN_MOUSE` / `KEY_F6`).
+- **LinuxTV-First Dual Mode + PCBox Switching**: [`editions/fusion.toml`](../editions/fusion.toml) defaults boot and foreground runtime to **LinuxTV** (`DEFAULT LinuxTV_Kodi`) with seamless **PCBox** launch from Kodi Home, Kodi Power Menu (`DialogButtonMenu.xml`), Web Hub `:8080`, or IR buttons (`KEY_F6`).
 - **Dual-Mode IR Schema (`remotes/*.toml`)**: exported `schemas/remote.schema.json` + `ir-actions.json` binding mode-aware actions for both `linuxtv` and `pcbox`.
 - **Host Bring-Up & QA Tooling**: live SSH subcommands `linuxbox screen`, `linuxbox ir {capture,map,test}`, and `linuxbox board {list,probe}`, alongside WSL2 `rkdeveloptool db` flash support and `.agents/skills/*`.
 

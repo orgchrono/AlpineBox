@@ -124,7 +124,7 @@ stop_pids_gracefully() {
         kill -TERM "$pid" 2>/dev/null || true
     done
     i=0
-    while [ "$i" -lt 10 ]; do
+    while [ "$i" -lt 30 ]; do
         alive=""
         for pid in $pids; do
             if kill -0 "$pid" 2>/dev/null; then
@@ -132,7 +132,7 @@ stop_pids_gracefully() {
             fi
         done
         [ -z "$alive" ] && return 0
-        sleep 0.5
+        sleep 0.1
         i=$((i + 1))
     done
     for pid in $pids; do
@@ -191,7 +191,9 @@ case "$cmd" in
                 stop_pids_gracefully "$xpid $xinit_pids"
                 rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
             fi
-            sleep 0.3
+            lb_user="${LINUXBOX_USER:-box}"
+            pkill -u "$lb_user" -f 'at-spi-bus-launcher|at-spi2/accessibility\.conf|gnome-keyring-daemon|dbus-daemon.*--session' 2>/dev/null || true
+            sleep 0.15
             kpid="$(find_kodi_pids)"
             if [ -z "$kpid" ]; then
                 t1_pids="$(find_tty1_shells)"
@@ -204,12 +206,12 @@ case "$cmd" in
                 stop_pids_gracefully "$kpid"
             fi
             i=0
-            while [ "$i" -lt 4 ]; do
+            while [ "$i" -lt 12 ]; do
                 xpid="$(find_xorg_pids)"
                 if [ -n "$xpid" ] || pgrep -x xinit >/dev/null 2>&1 || pgrep -x startx >/dev/null 2>&1; then
                     break
                 fi
-                sleep 0.5
+                sleep 0.15
                 i=$((i + 1))
             done
             xpid="$(find_xorg_pids)"

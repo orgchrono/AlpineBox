@@ -24,6 +24,7 @@ fn rust_sources_contain_no_banned_ssot_hardcodes() {
     let crates_dirs = [
         root.join("crates/linuxbox-schema/src"),
         root.join("crates/linuxbox-cli/src"),
+        root.join("crates/linuxbox-daemon/src"),
     ];
 
     let banned_rust_literals = [
@@ -59,6 +60,41 @@ fn rust_sources_contain_no_banned_ssot_hardcodes() {
             );
         }
     }
+}
+
+#[test]
+fn remote_keymaps_never_emit_pointer_buttons() {
+    let root = repo_root();
+    for dir in [root.join("remotes"), root.join("assets/etc/rc_keymaps")] {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+                continue;
+            }
+            let raw = fs::read_to_string(&path).unwrap();
+            for (idx, line) in raw.lines().enumerate() {
+                let code = line.split('#').next().unwrap_or("").trim();
+                assert!(
+                    !code.contains("\"BTN_"),
+                    "Pointer button mapped in {}:{} ({code}); use a neutral key such as KEY_F6",
+                    path.display(),
+                    idx + 1
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn desktop_session_start_hides_raw_x_output_behind_splash() {
+    let root = repo_root();
+    let start = fs::read_to_string(root.join("assets/usr-local-bin/start-desktop")).unwrap();
+    assert!(start.contains("linuxbox-daemon splash"), "start-desktop must show the loading splash");
+    assert!(
+        start.contains("-nolisten tcp >\"$STARTX_LOG\" 2>&1"),
+        "startx output must go to a log, not the tty1 console"
+    );
+    assert!(root.join("assets/usr-local-bin/tty-splash").is_file());
 }
 
 #[test]

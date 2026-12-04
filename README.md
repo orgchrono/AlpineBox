@@ -22,7 +22,7 @@ It boots directly from internal **eMMC** via USB Maskrom (`rkdeveloptool` — ze
 | **`core`** | `headless` | `minirootfs`, `core-rootfs` | ~75 MB | Ultra-lean headless OpenRC appliance (`<80 MiB` RAM) for NAS, IoT, Print/AirPlay, or servers |
 | **`libreelec`** | `libreelec` | `libreelec` | ~300 MB | Upstream LibreELEC RK322x image patched with board DTB, IR keymap, and `led-ctl` |
 
-In **`LinuxBox Fusion`**, **LinuxTV (`Kodi 21 Omega GBM + V4L2-Request VPU + Mali-400`)** is the primary foreground session (`DEFAULT LinuxTV_Kodi`), and **PCBox (`E16 + Web Hub :8080`)** opens on demand via the Kodi Home bar (`Open PCBox`), Kodi Power menu (`PCBox (Desktop)`), Web Hub (`http://box.local:8080`), IR button (`BTN_MOUSE` / `KEY_F6`), or `sudo mode-switch pcbox`. Pressing `KEY_TV` / `KEY_VIDEO` or running `sudo mode-switch linuxtv` switches straight back to LinuxTV.
+In **`LinuxBox Fusion`**, **LinuxTV (`Kodi 21 Omega GBM + V4L2-Request VPU + Mali-400`)** is the primary foreground session (`DEFAULT LinuxTV_Kodi`), and **PCBox (`E16 + Web Hub :8080`)** opens on demand via the Kodi Home bar (`Open PCBox`), Kodi Power menu (`PCBox (Desktop)`), Web Hub (`http://box.local:8080`), IR button (`KEY_F6`, the remote's Mouse button), or `sudo mode-switch pcbox`. Pressing `KEY_TV` / `KEY_VIDEO` or running `sudo mode-switch linuxtv` switches straight back to LinuxTV.
 
 ---
 

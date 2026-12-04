@@ -47,7 +47,7 @@ En Windows, `linuxbox flash` orquesta **WSL2 (`usbipd-win`) + `rkdeveloptool` (`
 
 ## 3. LinuxTV por Defecto, Acceso a PCBox y Streaming
 
-- **Cambiar a PCBox desde LinuxTV (~3 s):** desde el menú principal o menú Energía de `skin.linuxbox` (**Abrir PCBox (Escritorio E16)** / **PCBox (Escritorio)**), el **Web Hub** (`http://box.local:8080`), el botón IR (`BTN_MOUSE` / `KEY_F6`) o `sudo mode-switch pcbox`. Pulsa **TV** (`KEY_TV`) o **Cine** (`KEY_VIDEO`) en PCBox para volver a LinuxTV.
+- **Cambiar a PCBox desde LinuxTV (~3 s):** desde el menú principal o menú Energía de `skin.linuxbox` (**Abrir PCBox (Escritorio E16)** / **PCBox (Escritorio)**), el **Web Hub** (`http://box.local:8080`), el botón IR (`KEY_F6`) o `sudo mode-switch pcbox`. Pulsa **TV** (`KEY_TV`) o **Cine** (`KEY_VIDEO`) en PCBox para volver a LinuxTV.
 - **Sesiones protegidas:** el despliegue OTA (`linuxbox deploy --host <IP> --skip-packages`) mantiene intactas tus cuentas de **Disney+**, **Netflix** y **YouTube**.
 - **Multi-idioma y Kodi Account Router (`service.linuxbox.accounts` + `plugin.video.linuxbox.ytfree`):** interfaz en **Español**, **Português (Brasil)** y **English**, código QR automático offline (`LinuxBoxQR.*`), asistente YouTube API v3 (`/accounts#google` con intercepción de `key.requirement`), **YouTube Libre (Sin API)** y subida de `NFAuthenticationKey.key` (Netflix).
 

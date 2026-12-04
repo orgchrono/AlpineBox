@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+import glob
 import html
 import http.server
 import importlib.machinery
@@ -11,6 +12,7 @@ import json
 import math
 import os
 from pathlib import Path
+import platform
 import re
 import secrets
 import shutil
@@ -19,7 +21,10 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.parse
+import urllib.request
 
 try:
     import pwd
@@ -85,6 +90,7 @@ MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
 
 TOKEN_FILE = "/run/linuxbox-web-hub.token"
 LED_CTL_CMD = ["/usr/bin/python3", str(_PATHS.get("led_ctl_bin", "/usr/local/bin/led-ctl"))]
+_DEFAULT_LED_CTL_CMD = list(LED_CTL_CMD)
 HW_PROBE_BIN = str(_PATHS.get("hw_probe_bin", "/usr/local/bin/hw-probe"))
 IR_DAEMON_BIN = str(_PATHS.get("ir_daemon_bin", "/usr/local/bin/ir-mouse-daemon"))
 IR_LAST_EVENTS_FILE = str(_PATHS.get("ir_last_events_file", "/run/linuxbox-ir-last.json"))
@@ -181,7 +187,13 @@ def load_runtime_env():
 CFG = load_runtime_env()
 PORT = int(CFG.get("LINUXBOX_WEB_HUB_PORT") or CFG.get("BTV_WEB_HUB_PORT") or DEFAULT_WEB_HUB_PORT)
 LINUXBOX_USER = (CFG.get("LINUXBOX_USER") or CFG.get("BTV_USER") or DEFAULT_USER).strip() or DEFAULT_USER
-CSRF_TOKEN = secrets.token_hex(16)
+CSRF_TOKEN = os.environ.get("LINUXBOX_WEB_HUB_CSRF_TOKEN", "").strip() or secrets.token_hex(16)
+_LAST_ACTIVITY_TS = time.monotonic()
+
+
+def _bump_activity():
+    global _LAST_ACTIVITY_TS
+    _LAST_ACTIVITY_TS = time.monotonic()
 
 
 def persist_csrf_token(path=None):
@@ -201,6 +213,15 @@ def _offline_default_leds_status():
 
 
 def get_leds_status():
+    if LED_CTL_CMD == _DEFAULT_LED_CTL_CMD:
+        led_mod = _get_led_ctl()
+        if led_mod is not None:
+            try:
+                data = led_mod.build_status_payload(led_mod.load_config())
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                pass
     try:
         res = subprocess.run(
             list(LED_CTL_CMD) + ["--status-json"],
@@ -1013,7 +1034,26 @@ def _python_exec():
 
 _HW_PROBE_MOD = None
 _IR_DAEMON_MOD = None
+_LED_CTL_MOD = None
 _DEV_PROBE_CACHE = None
+
+
+def _get_led_ctl():
+    global _LED_CTL_MOD
+    if _LED_CTL_MOD is not None:
+        return _LED_CTL_MOD
+    target = _resolve_runtime_script(_DEFAULT_LED_CTL_CMD[-1], "led-ctl")
+    if not os.path.isfile(target):
+        return None
+    try:
+        loader = importlib.machinery.SourceFileLoader("linuxbox_webhub_led_ctl", target)
+        spec = importlib.util.spec_from_loader("linuxbox_webhub_led_ctl", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        _LED_CTL_MOD = mod
+        return mod
+    except Exception:
+        return None
 
 
 def _get_hw_probe():
@@ -1077,7 +1117,7 @@ def get_dev_status(refresh_probe=False):
         probe["dev_mode"] = dev_mode
     else:
         dev_mode = {"enabled": False, "kodi_debug_osd": False, "auto_capture_ir": True}
-        probe = {"model": "unknown", "soc": "unknown", "arch": "armv7", "compatible": [], "ram_mb": 0, "blocks": []}
+        probe = {"model": "unknown", "soc": "unknown", "arch": platform.machine() or "unknown", "compatible": [], "ram_mb": 0, "blocks": []}
 
     bindings = ir_mod.list_ir_bindings_state() if ir_mod is not None else []
     last_events = []
@@ -1239,8 +1279,85 @@ def get_dev_logs(source="kodi", max_lines=80, kodi_log_path=None, events_path=No
     return _sanitize_log_text("\n".join(lines)) + "\n"
 
 
+def _kodi_jsonrpc(method, params=None, timeout=1.2):
+    url = f"http://127.0.0.1:{KODI_JSONRPC_PORT}/jsonrpc"
+    body_obj = {"jsonrpc": "2.0", "id": 1, "method": method}
+    if params is not None:
+        body_obj["params"] = params
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body_obj).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        if isinstance(data, dict) and "error" not in data:
+            return True, data.get("result")
+        return False, data.get("error") if isinstance(data, dict) else "RPC error"
+    except (OSError, ValueError, urllib.error.URLError) as exc:
+        return False, str(exc)
+
+
+_KODI_REMOTE_RPC_MAP = {
+    "up": ("Input.Up", None),
+    "down": ("Input.Down", None),
+    "left": ("Input.Left", None),
+    "right": ("Input.Right", None),
+    "select": ("Input.Select", None),
+    "back": ("Input.Back", None),
+    "home": ("Input.Home", None),
+    "context": ("Input.ContextMenu", None),
+    "info": ("Input.Info", None),
+    "play_pause": ("Input.ExecuteAction", {"action": "playpause"}),
+    "stop": ("Input.ExecuteAction", {"action": "stop"}),
+    "vol_up": ("Input.ExecuteAction", {"action": "volumeup"}),
+    "vol_down": ("Input.ExecuteAction", {"action": "volumedown"}),
+    "mute": ("Application.SetMute", {"mute": "toggle"}),
+}
+
+
+def apply_remote_action(patch):
+    if not isinstance(patch, dict):
+        return False, "Payload invalido."
+    act = str(patch.get("action", "")).strip().lower()
+    if act == "restart_kodi":
+        try:
+            subprocess.Popen(["/usr/local/bin/mode-switch", "linuxtv"])
+            return True, {"action": act, "dispatched": True}
+        except OSError as exc:
+            return False, f"Falha ao reiniciar Kodi: {exc}"
+    if act == "fstrim":
+        cmd = ["fstrim", "/"]
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            cmd = ["sudo", "-n"] + cmd
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True, {"action": act, "dispatched": True}
+        except OSError as exc:
+            return False, f"Falha ao executar fstrim: {exc}"
+    rpc_spec = _KODI_REMOTE_RPC_MAP.get(act)
+    if rpc_spec is None:
+        return False, "Acao remota invalida."
+    method, params = rpc_spec
+    ok_rpc, res_rpc = _kodi_jsonrpc(method, params=params, timeout=1.2)
+    if not ok_rpc:
+        return False, "Kodi offline ou inacessivel."
+    return True, {"action": act, "dispatched": True, "kodi": res_rpc}
+
+
+def _read_first_line(path, default=""):
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+            return fh.read().strip()
+    except OSError:
+        return default
+
+
 def get_telemetry():
-    mem_total, mem_avail, swap_total, swap_used = 1024, 512, 384, 0
+    mem_total, mem_avail, swap_total, swap_used = 1024, 512, 512, 0
+    cma_total_mb, cma_free_mb = 0, 0
     try:
         info = {}
         with open("/proc/meminfo", "r", encoding="utf-8") as f:
@@ -1250,45 +1367,121 @@ def get_telemetry():
                     info[parts[0].strip()] = int(parts[1].strip().split()[0]) // 1024
         mem_total = info.get("MemTotal", 1024)
         mem_avail = info.get("MemAvailable", 512)
-        swap_total = info.get("SwapTotal", 384)
-        swap_used = max(0, swap_total - info.get("SwapFree", 384))
-    except OSError:
-        pass
-    zram_algo = "lz4"
-    try:
-        raw = open("/sys/block/zram0/comp_algorithm", "r", encoding="utf-8").read().strip()
-        for tok in raw.split():
-            if tok.startswith("[") and tok.endswith("]"):
-                zram_algo = tok[1:-1]
-    except OSError:
-        pass
-    swappiness = "35"
-    try:
-        swappiness = open("/proc/sys/vm/swappiness", "r", encoding="utf-8").read().strip()
-    except OSError:
-        pass
-    uptime = "Ativo"
-    try:
-        sec = int(float(open("/proc/uptime", "r", encoding="utf-8").read().split()[0]))
-        uptime = f"{sec // 3600}h {(sec % 3600) // 60}m"
-    except OSError:
-        pass
-    soc_temp = "--"
-    try:
-        raw_temp = open("/sys/class/thermal/thermal_zone0/temp", "r", encoding="utf-8").read().strip()
-        soc_temp = f"{int(raw_temp) / 1000.0:.1f} C"
+        swap_total = info.get("SwapTotal", 512)
+        swap_used = max(0, swap_total - info.get("SwapFree", swap_total))
+        cma_total_mb = info.get("CmaTotal", 0)
+        cma_free_mb = info.get("CmaFree", 0)
     except (OSError, ValueError):
         pass
+
+    zram_algo = "lz4"
+    raw_zram = _read_first_line("/sys/block/zram0/comp_algorithm")
+    for tok in raw_zram.split():
+        if tok.startswith("[") and tok.endswith("]"):
+            zram_algo = tok[1:-1]
+
+    swappiness = _read_first_line("/proc/sys/vm/swappiness", "80") or "80"
+
+    uptime = "Ativo"
+    raw_up = _read_first_line("/proc/uptime")
+    if raw_up:
+        try:
+            sec = int(float(raw_up.split()[0]))
+            uptime = f"{sec // 3600}h {(sec % 3600) // 60}m"
+        except (ValueError, IndexError):
+            pass
+
+    soc_temp = "--"
+    raw_temp = _read_first_line("/sys/class/thermal/thermal_zone0/temp")
+    if raw_temp:
+        try:
+            soc_temp = f"{int(raw_temp) / 1000.0:.1f} C"
+        except ValueError:
+            pass
+
+    cpu_freq_mhz = None
+    raw_cpu_f = _read_first_line("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq")
+    if raw_cpu_f:
+        try:
+            cpu_freq_mhz = int(raw_cpu_f) // 1000
+        except ValueError:
+            pass
+
+    gpu_freq_mhz = None
+    gpu_gov = "--"
+    for gf in sorted(glob.glob("/sys/class/devfreq/*gpu*")):
+        cur_f = _read_first_line(os.path.join(gf, "cur_freq"))
+        if cur_f:
+            try:
+                gpu_freq_mhz = int(cur_f) // 1000000
+            except ValueError:
+                pass
+        gov = _read_first_line(os.path.join(gf, "governor"))
+        if gov:
+            gpu_gov = gov
+        if gpu_freq_mhz is not None:
+            break
+
+    disk_used_gb, disk_total_gb, disk_pct = 0.0, 0.0, 0
+    try:
+        du = shutil.disk_usage("/")
+        disk_total_gb = round(du.total / (1024.0 ** 3), 2)
+        disk_used_gb = round(du.used / (1024.0 ** 3), 2)
+        disk_pct = int(round((du.used / du.total) * 100)) if du.total > 0 else 0
+    except OSError:
+        pass
+
+    load_avg = "--"
+    raw_load = _read_first_line("/proc/loadavg")
+    if raw_load:
+        load_avg = " ".join(raw_load.split()[:3]) or "--"
+
+    session_mode = (
+        _read_first_line("/run/linuxbox-session-mode")
+        or _read_first_line("/etc/linuxbox/default-mode")
+        or "linuxtv"
+    ).lower()
+
+    kodi_alive = _port_open(KODI_JSONRPC_PORT)
+    now_playing = ""
+    if kodi_alive:
+        ok_p, players = _kodi_jsonrpc("Player.GetActivePlayers", timeout=0.35)
+        if ok_p and isinstance(players, list) and players:
+            pid = players[0].get("playerid")
+            if pid is not None:
+                ok_i, item_res = _kodi_jsonrpc(
+                    "Player.GetItem",
+                    {"playerid": pid, "properties": ["title", "showtitle"]},
+                    timeout=0.35,
+                )
+                if ok_i and isinstance(item_res, dict):
+                    item = item_res.get("item") or {}
+                    title = str(item.get("title") or item.get("label") or "").strip()
+                    show = str(item.get("showtitle") or "").strip()
+                    now_playing = f"{show} - {title}" if (show and title and show not in title) else (title or show)
+
     return {
         "mem_total": mem_total,
         "mem_used": max(0, mem_total - mem_avail),
         "mem_avail": mem_avail,
         "swap_total": swap_total,
         "swap_used": swap_used,
-        "zram_algo": html.escape(zram_algo),
-        "swappiness": html.escape(swappiness),
-        "uptime": html.escape(uptime),
-        "soc_temp": html.escape(soc_temp),
+        "zram_algo": zram_algo,
+        "swappiness": swappiness,
+        "uptime": uptime,
+        "soc_temp": soc_temp,
+        "cma_total_mb": cma_total_mb,
+        "cma_free_mb": cma_free_mb,
+        "cpu_freq_mhz": cpu_freq_mhz,
+        "gpu_freq_mhz": gpu_freq_mhz,
+        "gpu_gov": gpu_gov,
+        "disk_used_gb": disk_used_gb,
+        "disk_total_gb": disk_total_gb,
+        "disk_pct": disk_pct,
+        "load_avg": load_avg,
+        "session_mode": session_mode,
+        "kodi_alive": kodi_alive,
+        "now_playing": now_playing,
     }
 
 
@@ -1377,6 +1570,46 @@ def run_gui_as_user(cmd):
     subprocess.Popen(prefix + cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def _render_dash_html():
+    t = get_telemetry()
+    mem_pct = int(round((t["mem_used"] / max(1, t["mem_total"])) * 100))
+    swap_pct = int(round((t["swap_used"] / max(1, t["swap_total"])) * 100))
+    cpu_txt = f"{t['cpu_freq_mhz']} MHz" if t.get("cpu_freq_mhz") else "--"
+    gpu_txt = f"{t['gpu_freq_mhz']} MHz" if t.get("gpu_freq_mhz") else "--"
+    now_txt = t.get("now_playing") or ("Kodi pronto (sem reproducao)" if t.get("kodi_alive") else "Modo Desktop / Standby")
+    repls = {
+        "__CSRF_TOKEN__": html.escape(CSRF_TOKEN),
+        "__MEM_USED__": str(t["mem_used"]),
+        "__MEM_TOTAL__": str(t["mem_total"]),
+        "__MEM_AVAIL__": str(t["mem_avail"]),
+        "__MEM_PCT__": str(min(100, max(0, mem_pct))),
+        "__SWAP_USED__": str(t["swap_used"]),
+        "__SWAP_TOTAL__": str(t["swap_total"]),
+        "__SWAP_PCT__": str(min(100, max(0, swap_pct))),
+        "__ZRAM_ALGO__": html.escape(str(t["zram_algo"])),
+        "__SWAPPINESS__": html.escape(str(t["swappiness"])),
+        "__UPTIME__": html.escape(str(t["uptime"])),
+        "__SOC_TEMP__": html.escape(str(t["soc_temp"])),
+        "__CMA_FREE__": str(t["cma_free_mb"]),
+        "__CMA_TOTAL__": str(t["cma_total_mb"]),
+        "__DISK_USED__": f"{t['disk_used_gb']:.2f}",
+        "__DISK_TOTAL__": f"{t['disk_total_gb']:.2f}",
+        "__DISK_PCT__": str(min(100, max(0, int(t["disk_pct"])))),
+        "__CPU_FREQ__": html.escape(cpu_txt),
+        "__GPU_FREQ__": html.escape(gpu_txt),
+        "__GPU_GOV__": html.escape(str(t.get("gpu_gov") or "--")),
+        "__LOAD_AVG__": html.escape(str(t.get("load_avg") or "--")),
+        "__SESSION_MODE__": html.escape(str(t.get("session_mode") or "linuxtv")),
+        "__NOW_PLAYING__": html.escape(now_txt),
+        "__SERVICE_BADGES__": render_service_badges(),
+        "__EXTRA_LINKS__": render_extra_links(),
+    }
+    page = HTML_DASH
+    for k, v in repls.items():
+        page = page.replace(k, v)
+    return page
+
+
 HTML_DASH = """<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1384,18 +1617,28 @@ HTML_DASH = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LinuxBox Hub</title>
 <style>
-:root{{--bg:#0d1117;--card:#161b22;--accent:#38bdf8;--green:#22c55e;--text:#e6edf3;--muted:#8b949e}}
-*{{box-sizing:border-box;margin:0;padding:0}}
-body{{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);padding:20px;line-height:1.5}}
-.header{{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #30363d;padding-bottom:14px;margin-bottom:20px;flex-wrap:wrap;gap:10px}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-bottom:24px}}
-.card{{background:var(--card);border:1px solid #30363d;border-radius:12px;padding:16px}}
-.card h3{{color:var(--accent);font-size:16px;margin-bottom:8px}}
-.stat{{font-size:24px;font-weight:700;color:var(--green)}}
-.sub{{font-size:13px;color:var(--muted);margin-top:4px}}
-.btn{{display:inline-block;background:#238636;color:#fff;text-decoration:none;padding:8px 14px;border-radius:8px;font-size:13px;font-weight:600;margin-top:10px;margin-right:6px;border:none;cursor:pointer}}
-.btn-sec{{background:#1f6feb}}
-form{{display:inline}}
+:root{--bg:#0d1117;--card:#161b22;--card2:#1c232d;--border:#30363d;--accent:#38bdf8;--green:#22c55e;--text:#e6edf3;--muted:#8b949e}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);padding:18px;line-height:1.45;max-width:1240px;margin:0 auto}
+.header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:14px;margin-bottom:18px;flex-wrap:wrap;gap:10px}
+.nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-bottom:18px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:15px}
+.card h3{color:var(--accent);font-size:15px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center}
+.stat{font-size:22px;font-weight:700;color:var(--green)}
+.sub{font-size:12px;color:var(--muted);margin-top:5px}
+.bar{height:7px;background:#0b1220;border:1px solid #263042;border-radius:999px;overflow:hidden;margin-top:8px}
+.bar>i{display:block;height:100%;background:linear-gradient(90deg,#0284c7,#22c55e);transition:width .35s}
+.btn{display:inline-block;background:#238636;color:#fff;text-decoration:none;padding:8px 13px;border-radius:8px;font-size:13px;font-weight:600;margin-top:8px;margin-right:6px;border:none;cursor:pointer}
+.btn-sec{background:#1f6feb}
+.btn-mut{background:var(--card2);border:1px solid var(--border);color:var(--text)}
+.dpad{display:grid;grid-template-columns:repeat(3,minmax(56px,82px));gap:8px;justify-content:center;margin:10px auto}
+.rbtn{background:var(--card2);border:1px solid var(--border);color:var(--text);border-radius:10px;padding:10px 8px;font-size:13px;font-weight:700;cursor:pointer;text-align:center}
+.rbtn:active,.rbtn:hover{border-color:var(--accent);background:#14283e}
+.rbtn-ok{background:#0284c7;border-color:var(--accent);color:#fff}
+.rrow{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:8px}
+.pill{font-size:11px;padding:2px 8px;border-radius:999px;background:#14283e;color:var(--accent);border:1px solid #1e3a5f}
+form{display:inline}
 </style>
 </head>
 <body>
@@ -1404,62 +1647,140 @@ form{{display:inline}}
     <h1>LinuxBox Appliance Hub</h1>
     <p class="sub">LinuxTV + PCBox (Alpine Linux + OpenRC | Zero Swap em eMMC)</p>
   </div>
-  <div>
+  <div class="nav">
     <a class="btn btn-sec" href="/accounts">Contas Streaming</a>
     <a class="btn btn-sec" href="/settings">Configuracoes</a>
     <a class="btn btn-sec" href="/leds">Configurar LEDs</a>
     <a class="btn btn-sec" href="/dev">Dev Mode</a>
     <a class="btn btn-sec" href="/clock">Relogio Nixie</a>
-    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="theme_next"><button class="btn" type="submit">Trocar Tema E16</button></form>
-    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="mode_linuxtv"><button class="btn btn-sec" type="submit">Modo LinuxTV</button></form>
-    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="mode_pcbox"><button class="btn" type="submit">Modo PCBox (Desktop)</button></form>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="__CSRF_TOKEN__"><input type="hidden" name="op" value="theme_next"><button class="btn" type="submit">Trocar Tema E16</button></form>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="__CSRF_TOKEN__"><input type="hidden" name="op" value="mode_linuxtv"><button class="btn btn-sec" type="submit">Modo LinuxTV</button></form>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="__CSRF_TOKEN__"><input type="hidden" name="op" value="mode_pcbox"><button class="btn" type="submit">Modo PCBox (Desktop)</button></form>
   </div>
 </div>
 
 <div class="grid">
   <div class="card">
-    <h3>Memoria RAM</h3>
-    <div class="stat">{mem_used} MB / {mem_total} MB</div>
-    <div class="sub">Livre: {mem_avail} MB (Uptime: {uptime} | SoC: {soc_temp})</div>
+    <h3>Memoria RAM <span class="pill" id="tMode">__SESSION_MODE__</span></h3>
+    <div class="stat" id="tMem">__MEM_USED__ MB / __MEM_TOTAL__ MB</div>
+    <div class="bar"><i id="bMem" style="width:__MEM_PCT__%"></i></div>
+    <div class="sub">Livre: <span id="tMemAvail">__MEM_AVAIL__</span> MB | CMA livre: <span id="tCma">__CMA_FREE__</span>/<span id="tCmaTot">__CMA_TOTAL__</span> MB</div>
   </div>
   <div class="card">
-    <h3>zRAM ({zram_algo})</h3>
-    <div class="stat">{swap_used} MB / {swap_total} MB</div>
-    <div class="sub">Swappiness: {swappiness} | eMMC Swap: 0 MB</div>
+    <h3>zRAM (<span id="tZramAlgo">__ZRAM_ALGO__</span>) <span class="pill">Swap eMMC: 0</span></h3>
+    <div class="stat" id="tSwap">__SWAP_USED__ MB / __SWAP_TOTAL__ MB</div>
+    <div class="bar"><i id="bSwap" style="width:__SWAP_PCT__%"></i></div>
+    <div class="sub">Swappiness: <span id="tSwappiness">__SWAPPINESS__</span> | eMMC: <span id="tDisk">__DISK_USED__ / __DISK_TOTAL__ GB (__DISK_PCT__%)</span></div>
   </div>
   <div class="card">
-    <h3>Temas E16</h3>
-    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="theme_cyber"><button class="btn btn-sec" type="submit">CyberDark</button></form>
-    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="theme_nordic"><button class="btn btn-sec" type="submit">NordicBlue</button></form>
-    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="theme_macos"><button class="btn btn-sec" type="submit">MacOS</button></form>
+    <h3>SoC &amp; Termica <span class="pill" id="tGov">__GPU_GOV__</span></h3>
+    <div class="stat" id="tSoc">__SOC_TEMP__</div>
+    <div class="bar"><i id="bDisk" style="width:__DISK_PCT__%"></i></div>
+    <div class="sub">SoC: <span id="tSocSub">__SOC_TEMP__</span> | CPU <span id="tCpu">__CPU_FREQ__</span> | GPU <span id="tGpu">__GPU_FREQ__</span> | Load <span id="tLoad">__LOAD_AVG__</span> | Up <span id="tUptime">__UPTIME__</span></div>
   </div>
 </div>
 
 <div class="grid">
+  <div class="card">
+    <h3>Controle Remoto TV <span class="pill" id="tPlayPill">Kodi</span></h3>
+    <div class="sub" id="tNow">__NOW_PLAYING__</div>
+    <div class="dpad">
+      <button class="rbtn" type="button" onclick="sendRemote('back')">Voltar</button>
+      <button class="rbtn" type="button" onclick="sendRemote('up')">&#9650;</button>
+      <button class="rbtn" type="button" onclick="sendRemote('home')">Home</button>
+      <button class="rbtn" type="button" onclick="sendRemote('left')">&#9664;</button>
+      <button class="rbtn rbtn-ok" type="button" onclick="sendRemote('select')">OK</button>
+      <button class="rbtn" type="button" onclick="sendRemote('right')">&#9654;</button>
+      <button class="rbtn" type="button" onclick="sendRemote('info')">Info</button>
+      <button class="rbtn" type="button" onclick="sendRemote('down')">&#9660;</button>
+      <button class="rbtn" type="button" onclick="sendRemote('context')">Menu</button>
+    </div>
+    <div class="rrow">
+      <button class="rbtn" type="button" onclick="sendRemote('play_pause')">Play/Pause</button>
+      <button class="rbtn" type="button" onclick="sendRemote('stop')">Stop</button>
+      <button class="rbtn" type="button" onclick="sendRemote('vol_down')">Vol -</button>
+      <button class="rbtn" type="button" onclick="sendRemote('mute')">Mudo</button>
+      <button class="rbtn" type="button" onclick="sendRemote('vol_up')">Vol +</button>
+      <button class="rbtn" type="button" onclick="sendRemote('restart_kodi')">Reiniciar Kodi</button>
+      <button class="rbtn" type="button" onclick="sendRemote('fstrim')">TRIM eMMC</button>
+    </div>
+    <div class="sub" id="remoteStatus">Pronto para comandos LAN via JSON-RPC.</div>
+  </div>
   <div class="card">
     <h3>Servicos na Rede</h3>
-    {service_badges}
+    __SERVICE_BADGES__
     <div class="sub">Links resolvidos dinamicamente pelo host atual:</div>
     <a class="btn btn-sec" data-port="8384" data-path="/" href="#">Syncthing</a>
     <a class="btn btn-sec" data-port="9091" data-path="/" href="#">Transmission</a>
     <a class="btn btn-sec" data-port="631" data-path="/" href="#">CUPS AirPrint</a>
-    {extra_links}
+    __EXTRA_LINKS__
   </div>
   <div class="card">
-    <h3>Perfis de Appliance</h3>
-    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="install"><input type="hidden" name="profile" value="hub_sala"><button class="btn" type="submit">Hub Sala</button></form>
-    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="install"><input type="hidden" name="profile" value="jukebox"><button class="btn" type="submit">Jukebox</button></form>
-    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="install"><input type="hidden" name="profile" value="cloud_seedbox"><button class="btn" type="submit">Cloud/NAS</button></form>
-    <form method="POST" action="/action"><input type="hidden" name="token" value="{token}"><input type="hidden" name="op" value="photoframe"><button class="btn btn-sec" type="submit">Photoframe</button></form>
+    <h3>Perfis &amp; Temas E16</h3>
+    <div class="sub">Temas rapidos para Desktop PCBox:</div>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="__CSRF_TOKEN__"><input type="hidden" name="op" value="theme_cyber"><button class="btn btn-sec" type="submit">CyberDark</button></form>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="__CSRF_TOKEN__"><input type="hidden" name="op" value="theme_nordic"><button class="btn btn-sec" type="submit">NordicBlue</button></form>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="__CSRF_TOKEN__"><input type="hidden" name="op" value="theme_macos"><button class="btn btn-sec" type="submit">MacOS</button></form>
+    <div class="sub" style="margin-top:12px">Perfis de Appliance:</div>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="__CSRF_TOKEN__"><input type="hidden" name="op" value="install"><input type="hidden" name="profile" value="hub_sala"><button class="btn" type="submit">Hub Sala</button></form>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="__CSRF_TOKEN__"><input type="hidden" name="op" value="install"><input type="hidden" name="profile" value="jukebox"><button class="btn" type="submit">Jukebox</button></form>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="__CSRF_TOKEN__"><input type="hidden" name="op" value="install"><input type="hidden" name="profile" value="cloud_seedbox"><button class="btn" type="submit">Cloud/NAS</button></form>
+    <form method="POST" action="/action"><input type="hidden" name="token" value="__CSRF_TOKEN__"><input type="hidden" name="op" value="photoframe"><button class="btn btn-sec" type="submit">Photoframe</button></form>
   </div>
 </div>
 <script>
-document.querySelectorAll('a[data-port]').forEach(function(el) {{
+var DASH_CSRF = '__CSRF_TOKEN__';
+document.querySelectorAll('a[data-port]').forEach(function(el) {
   var p = el.getAttribute('data-port');
   var path = el.getAttribute('data-path') || '/';
   el.href = window.location.protocol + '//' + window.location.hostname + ':' + p + path;
   el.target = '_blank';
-}});
+});
+function setTxt(id, val) {
+  var el = document.getElementById(id);
+  if (el) el.textContent = val;
+}
+function setBar(id, pct) {
+  var el = document.getElementById(id);
+  if (el) el.style.width = Math.max(0, Math.min(100, pct)) + '%';
+}
+function sendRemote(act) {
+  setTxt('remoteStatus', 'Enviando ' + act + '...');
+  fetch('/api/remote', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-CSRF-Token': DASH_CSRF},
+    body: JSON.stringify({action: act})
+  }).then(function(r) { return r.json(); }).then(function(d) {
+    setTxt('remoteStatus', d.ok ? ('OK: ' + act) : ('Erro: ' + (d.error || 'falha')));
+  }).catch(function() {
+    setTxt('remoteStatus', 'Falha de comunicacao com Hub.');
+  });
+}
+function refreshTelemetry() {
+  fetch('/api/telemetry', {cache: 'no-store'}).then(function(r) { return r.json(); }).then(function(t) {
+    setTxt('tMem', t.mem_used + ' MB / ' + t.mem_total + ' MB');
+    setTxt('tMemAvail', String(t.mem_avail));
+    setBar('bMem', Math.round((t.mem_used * 100) / Math.max(1, t.mem_total)));
+    setTxt('tCma', String(t.cma_free_mb));
+    setTxt('tCmaTot', String(t.cma_total_mb));
+    setTxt('tZramAlgo', String(t.zram_algo));
+    setTxt('tSwap', t.swap_used + ' MB / ' + t.swap_total + ' MB');
+    setBar('bSwap', Math.round((t.swap_used * 100) / Math.max(1, t.swap_total)));
+    setTxt('tSwappiness', String(t.swappiness));
+    setTxt('tDisk', t.disk_used_gb.toFixed(2) + ' / ' + t.disk_total_gb.toFixed(2) + ' GB (' + t.disk_pct + '%)');
+    setBar('bDisk', t.disk_pct);
+    setTxt('tSoc', String(t.soc_temp));
+    setTxt('tSocSub', String(t.soc_temp));
+    setTxt('tCpu', t.cpu_freq_mhz ? (t.cpu_freq_mhz + ' MHz') : '--');
+    setTxt('tGpu', t.gpu_freq_mhz ? (t.gpu_freq_mhz + ' MHz') : '--');
+    setTxt('tGov', String(t.gpu_gov || '--'));
+    setTxt('tLoad', String(t.load_avg || '--'));
+    setTxt('tUptime', String(t.uptime || '--'));
+    setTxt('tMode', String(t.session_mode || 'linuxtv'));
+    setTxt('tNow', t.now_playing ? t.now_playing : (t.kodi_alive ? 'Kodi pronto (sem reproducao)' : 'Modo Desktop / Standby'));
+  }).catch(function() {});
+}
+setInterval(refreshTelemetry, 3000);
 </script>
 </body>
 </html>"""
@@ -3136,8 +3457,9 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
             self._send_bytes(400, "application/json; charset=utf-8", json.dumps({"ok": False, "error": str(res)}, ensure_ascii=False).encode("utf-8"))
 
     def do_HEAD(self):
+        _bump_activity()
         path = urllib.parse.urlparse(self.path).path
-        if path in ("/api/leds", "/api/settings", "/api/accounts", "/api/dev"):
+        if path in ("/api/leds", "/api/settings", "/api/accounts", "/api/dev", "/api/telemetry"):
             ctype = "application/json; charset=utf-8"
         elif path in ("/api/dev/board.toml", "/api/dev/remote.toml", "/api/dev/logs"):
             ctype = "text/plain; charset=utf-8"
@@ -3148,6 +3470,7 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
         self._send_bytes(200, ctype, None)
 
     def do_GET(self):
+        _bump_activity()
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/clock":
             self._send_bytes(200, "text/html; charset=utf-8", HTML_CLOCK.encode("utf-8"))
@@ -3243,6 +3566,10 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
             txt = get_dev_logs(source=src)
             self._send_bytes(200, "text/plain; charset=utf-8", txt.encode("utf-8"), {"Cache-Control": "no-store"})
             return
+        if parsed.path == "/api/telemetry":
+            payload = json.dumps(get_telemetry(), ensure_ascii=False).encode("utf-8")
+            self._send_bytes(200, "application/json; charset=utf-8", payload, {"Cache-Control": "no-store"})
+            return
         if parsed.path == "/dev":
             st_json = json.dumps(get_dev_status(), ensure_ascii=False).replace("</", "<\\/")
             page = (
@@ -3251,14 +3578,11 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
             )
             self._send_bytes(200, "text/html; charset=utf-8", page.encode("utf-8"), {"Cache-Control": "no-store"})
             return
-        t = get_telemetry()
-        t["token"] = CSRF_TOKEN
-        t["extra_links"] = render_extra_links()
-        t["service_badges"] = render_service_badges()
-        body = HTML_DASH.format(**t)
+        body = _render_dash_html()
         self._send_bytes(200, "text/html; charset=utf-8", body.encode("utf-8"))
 
     def do_POST(self):
+        _bump_activity()
         path = urllib.parse.urlparse(self.path).path
         if path == "/api/leds":
             self._handle_json_api(apply_leds_patch)
@@ -3271,6 +3595,9 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
             return
         if path == "/api/dev":
             self._handle_json_api(apply_dev_action)
+            return
+        if path == "/api/remote":
+            self._handle_json_api(apply_remote_action)
             return
 
         if path == "/settings/apply":
@@ -3379,10 +3706,18 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
 
-def main(argv=None):
+def build_arg_parser():
     parser = argparse.ArgumentParser(add_help=True)
     parser.add_argument("--settings-status-json", action="store_true")
     parser.add_argument("--apply-settings-json", default=None)
+    parser.add_argument("--bind", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=None)
+    parser.add_argument("--idle-timeout", type=float, default=0.0)
+    return parser
+
+
+def main(argv=None):
+    parser = build_arg_parser()
     args = parser.parse_args(argv)
     if args.settings_status_json:
         print(json.dumps(get_settings_status(scan_wifi=False), ensure_ascii=False))
@@ -3397,8 +3732,19 @@ def main(argv=None):
         payload = {"ok": True, "status": data} if ok else {"ok": False, "error": data}
         print(json.dumps(payload, ensure_ascii=False))
         return 0 if ok else 1
-    persist_csrf_token()
-    ReusableServer(("0.0.0.0", PORT), HubHandler).serve_forever()
+    bind_port = args.port if (args.port is not None and args.port > 0) else PORT
+    if args.idle_timeout <= 0:
+        persist_csrf_token()
+        ReusableServer((args.bind, bind_port), HubHandler).serve_forever()
+    else:
+        srv = ReusableServer((args.bind, bind_port), HubHandler)
+        srv.timeout = 2.0
+        _bump_activity()
+        try:
+            while (time.monotonic() - _LAST_ACTIVITY_TS) < args.idle_timeout:
+                srv.handle_request()
+        finally:
+            srv.server_close()
     return 0
 
 

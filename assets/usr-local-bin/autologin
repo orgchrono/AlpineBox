@@ -24,7 +24,14 @@ else
 fi
 
 mkdir -p "$XDG_RUNTIME_DIR" "$USER_HOME/.mozilla" "$USER_HOME/.config" "$USER_HOME/.cache" 2>/dev/null || true
-chown -R "${USER_UID}:${USER_GID}" "$XDG_RUNTIME_DIR" "$USER_HOME" 2>/dev/null || true
+chown -R "${USER_UID}:${USER_GID}" "$XDG_RUNTIME_DIR" 2>/dev/null || true
+if [ "$(stat -c '%u:%g' "$USER_HOME" 2>/dev/null || echo '0:0')" != "${USER_UID}:${USER_GID}" ]; then
+    chown -R "${USER_UID}:${USER_GID}" "$USER_HOME" 2>/dev/null || true
+else
+    for _d in "$USER_HOME/.mozilla" "$USER_HOME/.config" "$USER_HOME/.cache" "$USER_HOME/.Xauthority"; do
+        [ -e "$_d" ] && [ "$(stat -c '%u:%g' "$_d" 2>/dev/null || echo '0:0')" != "${USER_UID}:${USER_GID}" ] && chown -R "${USER_UID}:${USER_GID}" "$_d" 2>/dev/null || true
+    done
+fi
 [ -e /dev/tty1 ] && chown "${USER_UID}:${USER_GID}" /dev/tty1 2>/dev/null || true
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 cd "$USER_HOME" 2>/dev/null || cd /

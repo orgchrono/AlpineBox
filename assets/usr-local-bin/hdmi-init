@@ -2,6 +2,22 @@
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 [ -f /etc/linuxbox/runtime.env ] && . /etc/linuxbox/runtime.env
 
+FORCE_HDMI=0
+[ "${1:-}" = "--force" ] && FORCE_HDMI=1
+
+HDMI_STAMP="/run/linuxbox-hdmi-init.done"
+HDMI_SIG="${LINUXBOX_AUDIO_OUTPUT:-hdmi}:${LINUXBOX_XORG_DRIVER:-fbdev}"
+if [ "$FORCE_HDMI" -eq 0 ] \
+    && [ -r "$HDMI_STAMP" ] \
+    && [ "$(cat "$HDMI_STAMP" 2>/dev/null || true)" = "$HDMI_SIG" ] \
+    && [ -s /etc/X11/Xwrapper.config ] \
+    && [ -s /etc/X11/xorg.conf.d/20-linuxbox-display.conf ]; then
+    for fb_blank in /sys/class/graphics/fb*/blank; do
+        [ -e "$fb_blank" ] && echo 0 > "$fb_blank" 2>/dev/null || true
+    done
+    exit 0
+fi
+
 case " ${LINUXBOX_BLACKLIST_MODULES:-} " in
     *" cpufreq_dt "*|*" cpufreq-dt "*) ;;
     *)
@@ -11,7 +27,11 @@ case " ${LINUXBOX_BLACKLIST_MODULES:-} " in
         ;;
 esac
 
-for mod in phy_rockchip_inno_hdmi rockchip_inno_hdmi inno_hdmi dw_hdmi dw_hdmi_rockchip rockchipdrm drm_kms_helper lima rockchip_rga rockchip_vdec hantro_vpu cpufreq-dt fbcon; do
+HDMI_MODS="${LINUXBOX_KERNEL_MODULES:-drm_kms_helper cpufreq-dt} drm_kms_helper cpufreq-dt fbcon"
+for mod in $HDMI_MODS; do
+    case " ${LINUXBOX_BLACKLIST_MODULES:-} " in
+        *" $mod "*) continue ;;
+    esac
     modprobe "$mod" 2>/dev/null || true
 done
 
@@ -46,7 +66,7 @@ if [ "${LINUXBOX_AUDIO_OUTPUT:-hdmi}" = "hdmi" ]; then
 fi
 
 mkdir -p /etc/X11/xorg.conf.d /etc/X11
-rm -f /etc/X11/xorg.conf.d/20-lima-gpu.conf 2>/dev/null || true
+rm -f /etc/X11/xorg.conf.d/20-lima-gpu.conf /etc/X11/xorg.conf.d/20-rockchip-display.conf 2>/dev/null || true
 cat << 'EOF_XWRAP' > /etc/X11/Xwrapper.config
 allowed_users=anybody
 needs_root_rights=yes
@@ -54,23 +74,23 @@ EOF_XWRAP
 
 XORG_DRV="${LINUXBOX_XORG_DRIVER:-fbdev}"
 if [ "$XORG_DRV" = "modesetting" ]; then
-    cat << 'EOF_XORG_KMS' > /etc/X11/xorg.conf.d/20-rockchip-display.conf
+    cat << 'EOF_XORG_KMS' > /etc/X11/xorg.conf.d/20-linuxbox-display.conf
 Section "Device"
-    Identifier "Rockchip-KMS-HDMI"
+    Identifier "LinuxBox-KMS-HDMI"
     Driver "modesetting"
     Option "SWcursor" "true"
 EndSection
 
 Section "Screen"
     Identifier "DefaultScreen"
-    Device "Rockchip-KMS-HDMI"
+    Device "LinuxBox-KMS-HDMI"
     DefaultDepth 24
 EndSection
 EOF_XORG_KMS
 else
-    cat << 'EOF_XORG_FB' > /etc/X11/xorg.conf.d/20-rockchip-display.conf
+    cat << 'EOF_XORG_FB' > /etc/X11/xorg.conf.d/20-linuxbox-display.conf
 Section "Device"
-    Identifier "Rockchip-FBDEV-HDMI"
+    Identifier "LinuxBox-FBDEV-HDMI"
     Driver "fbdev"
     Option "fbdev" "/dev/fb0"
     Option "ShadowFB" "true"
@@ -78,8 +98,10 @@ EndSection
 
 Section "Screen"
     Identifier "DefaultScreen"
-    Device "Rockchip-FBDEV-HDMI"
+    Device "LinuxBox-FBDEV-HDMI"
     DefaultDepth 24
 EndSection
 EOF_XORG_FB
 fi
+mkdir -p /run 2>/dev/null || true
+printf '%s\n' "$HDMI_SIG" > "$HDMI_STAMP" 2>/dev/null || true

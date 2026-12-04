@@ -87,6 +87,8 @@ cleanup() {
 trap cleanup EXIT
 
 BOARD_ID=$(jq -r '.board.id' "$PLAN_FILE")
+BOARD_SOC=$(jq -r '.board.soc // "unknown"' "$PLAN_FILE")
+BOARD_ARCH=$(jq -r '.board.arch // "armv7"' "$PLAN_FILE")
 BOARD_DTB=$(jq -r '.board.boot.dtb' "$PLAN_FILE")
 FALLBACK_DTB=$(jq -r '.board.boot.fallback_dtb' "$PLAN_FILE")
 HDMI_MODE=$(jq -r '.board.boot.hdmi_mode' "$PLAN_FILE")
@@ -100,7 +102,7 @@ SVC_SYSINIT=$(jq -r '.openrc.sysinit | join(" ")' "$PLAN_FILE")
 SVC_BOOT=$(jq -r '.openrc.boot | join(" ")' "$PLAN_FILE")
 SVC_DEFAULT=$(jq -r '.openrc.default | join(" ")' "$PLAN_FILE")
 
-echo "[build] Target=$TARGET | Board=$BOARD_ID | DTB=$BOARD_DTB | User=$LINUXBOX_USER"
+echo "[build] Target=$TARGET | Board=$BOARD_ID ($BOARD_SOC/$BOARD_ARCH) | DTB=$BOARD_DTB | User=$LINUXBOX_USER"
 
 LED_DTS="$STAGE_DIR/rootfs/etc/linuxbox/linuxbox-leds-overlay.dts"
 LED_DTBO="$STAGE_DIR/linuxbox-leds-overlay.dtbo"
@@ -156,46 +158,70 @@ patch_dtb_with_ssot() {
     fi
 }
 
+qemu_binary_for_arch() {
+    case "${1:-armv7}" in
+        armv7*|armhf|arm) echo "qemu-arm" ;;
+        aarch64|arm64) echo "qemu-aarch64" ;;
+        x86_64|amd64) echo "qemu-x86_64" ;;
+        riscv64) echo "qemu-riscv64" ;;
+        *) echo "qemu-arm" ;;
+    esac
+}
+
+arch_matches_host() {
+    local HOST="${1:-}"
+    local TARGET_A="${2:-armv7}"
+    case "$TARGET_A:$HOST" in
+        armv7*:armv7*|armhf:armv7*|arm:armv7*) return 0 ;;
+        aarch64:aarch64|aarch64:arm64|arm64:aarch64|arm64:arm64) return 0 ;;
+        x86_64:x86_64|x86_64:amd64|amd64:x86_64|amd64:amd64) return 0 ;;
+        riscv64:riscv64) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 setup_chroot_qemu() {
     local ROOT="$1"
-    local ARCH
-    ARCH=$(uname -m)
-    case "$ARCH" in
-        armv7*) echo 0 ;;
-        *)
-            if command -v qemu-arm-static >/dev/null 2>&1; then
-                cp -f "$(command -v qemu-arm-static)" "$ROOT/usr/bin/qemu-arm-static"
-                echo 1
-            elif [ -x /usr/bin/qemu-arm-static ]; then
-                cp -f /usr/bin/qemu-arm-static "$ROOT/usr/bin/qemu-arm-static"
-                echo 1
-            elif [ -r /proc/sys/fs/binfmt_misc/qemu-arm ] && grep -qE '^flags:.*F' /proc/sys/fs/binfmt_misc/qemu-arm; then
-                echo 0
-            elif command -v qemu-arm >/dev/null 2>&1; then
-                local QEMU_ARM_BIN
-                QEMU_ARM_BIN="$(command -v qemu-arm)"
-                if ! ldd "$QEMU_ARM_BIN" >/dev/null 2>&1; then
-                    cp -f "$QEMU_ARM_BIN" "$ROOT/usr/bin/qemu-arm"
-                    echo 2
-                else
-                    echo "[build] ERRO: '$QEMU_ARM_BIN' e dinamico e binfmt_misc qemu-arm sem flag F; instale 'qemu-user-static' ou execute 'linuxbox build --runner docker'." >&2
-                    exit 1
-                fi
-            else
-                echo "[build] ERRO: para cross-build armv7 em '$ARCH', instale 'qemu-user-static' ou 'qemu-user-binfmt', ou execute 'linuxbox build --runner docker'." >&2
-                exit 1
-            fi
-            ;;
-    esac
+    local HOST_ARCH QEMU_NAME
+    HOST_ARCH=$(uname -m)
+    QEMU_NAME=$(qemu_binary_for_arch "$BOARD_ARCH")
+    if arch_matches_host "$HOST_ARCH" "$BOARD_ARCH"; then
+        echo 0
+        return 0
+    fi
+    if command -v "${QEMU_NAME}-static" >/dev/null 2>&1; then
+        cp -f "$(command -v "${QEMU_NAME}-static")" "$ROOT/usr/bin/${QEMU_NAME}-static"
+        echo 1
+    elif [ -x "/usr/bin/${QEMU_NAME}-static" ]; then
+        cp -f "/usr/bin/${QEMU_NAME}-static" "$ROOT/usr/bin/${QEMU_NAME}-static"
+        echo 1
+    elif [ -r "/proc/sys/fs/binfmt_misc/${QEMU_NAME}" ] && grep -qE '^flags:.*F' "/proc/sys/fs/binfmt_misc/${QEMU_NAME}"; then
+        echo 0
+    elif command -v "$QEMU_NAME" >/dev/null 2>&1; then
+        local QEMU_BIN
+        QEMU_BIN="$(command -v "$QEMU_NAME")"
+        if ! ldd "$QEMU_BIN" >/dev/null 2>&1; then
+            cp -f "$QEMU_BIN" "$ROOT/usr/bin/${QEMU_NAME}"
+            echo 2
+        else
+            echo "[build] ERRO: '$QEMU_BIN' e dinamico e binfmt_misc ${QEMU_NAME} sem flag F; instale 'qemu-user-static' ou execute 'linuxbox build --runner docker'." >&2
+            exit 1
+        fi
+    else
+        echo "[build] ERRO: para cross-build $BOARD_ARCH em '$HOST_ARCH', instale 'qemu-user-static' ou 'qemu-user-binfmt', ou execute 'linuxbox build --runner docker'." >&2
+        exit 1
+    fi
 }
 
 cleanup_chroot_qemu() {
     local ROOT="$1"
     local CLEAN_MODE="$2"
+    local QEMU_NAME
+    QEMU_NAME=$(qemu_binary_for_arch "$BOARD_ARCH")
     if [ "$CLEAN_MODE" -eq 1 ]; then
-        rm -f "$ROOT/usr/bin/qemu-arm-static"
+        rm -f "$ROOT/usr/bin/${QEMU_NAME}-static"
     elif [ "$CLEAN_MODE" -eq 2 ]; then
-        rm -f "$ROOT/usr/bin/qemu-arm"
+        rm -f "$ROOT/usr/bin/${QEMU_NAME}"
     fi
 }
 
@@ -251,7 +277,7 @@ apk_install_list() {
     else
         if ! chroot "$ROOT" /sbin/apk add --no-cache $LIST_STR >/dev/null 2>&1; then
             for opt in $LIST_STR; do
-                chroot "$ROOT" /sbin/apk add --no-cache "$opt" >/dev/null 2>&1 || echo "[build] aviso opcional indisponivel em armv7: $opt"
+                chroot "$ROOT" /sbin/apk add --no-cache "$opt" >/dev/null 2>&1 || echo "[build] aviso opcional indisponivel em $BOARD_ARCH: $opt"
             done
         fi
     fi
@@ -506,6 +532,54 @@ EOF_WALL
     local LINUXBOX_UID LINUXBOX_GID
     LINUXBOX_UID=$(awk -F: -v u="$LINUXBOX_USER" '$1==u {print $3; exit}' "$TARGET_ROOT/etc/passwd" 2>/dev/null || true)
     LINUXBOX_GID=$(awk -F: -v u="$LINUXBOX_USER" '$1==u {print $4; exit}' "$TARGET_ROOT/etc/passwd" 2>/dev/null || true)
+
+    local PWM_SRC="$SCRIPT_DIR/../assets/c/linuxbox-led-pwm.c"
+    local PWM_BIN="$TARGET_ROOT/usr/local/lib/linuxbox-led-pwm"
+    if [ -f "$PWM_SRC" ]; then
+        mkdir -p "$TARGET_ROOT/usr/local/lib"
+        local ARCH_HOST ZIG_TARGET CROSS_GCC=""
+        ARCH_HOST=$(uname -m)
+        case "$BOARD_ARCH" in
+            armv7*|armhf|arm)
+                ZIG_TARGET="arm-linux-musleabihf"
+                for cand in armv7-alpine-linux-musleabihf-gcc arm-linux-musleabihf-gcc arm-linux-gnueabihf-gcc; do
+                    command -v "$cand" >/dev/null 2>&1 && { CROSS_GCC="$cand"; break; }
+                done
+                ;;
+            aarch64|arm64)
+                ZIG_TARGET="aarch64-linux-musl"
+                for cand in aarch64-alpine-linux-musl-gcc aarch64-linux-musl-gcc aarch64-linux-gnu-gcc; do
+                    command -v "$cand" >/dev/null 2>&1 && { CROSS_GCC="$cand"; break; }
+                done
+                ;;
+            x86_64|amd64)
+                ZIG_TARGET="x86_64-linux-musl"
+                for cand in x86_64-alpine-linux-musl-gcc x86_64-linux-musl-gcc x86_64-linux-gnu-gcc; do
+                    command -v "$cand" >/dev/null 2>&1 && { CROSS_GCC="$cand"; break; }
+                done
+                ;;
+            riscv64)
+                ZIG_TARGET="riscv64-linux-musl"
+                for cand in riscv64-alpine-linux-musl-gcc riscv64-linux-musl-gcc riscv64-linux-gnu-gcc; do
+                    command -v "$cand" >/dev/null 2>&1 && { CROSS_GCC="$cand"; break; }
+                done
+                ;;
+            *) ZIG_TARGET="" ;;
+        esac
+        if arch_matches_host "$ARCH_HOST" "$BOARD_ARCH" && command -v gcc >/dev/null 2>&1; then
+            gcc -O2 -Wall -pthread "$PWM_SRC" -o "$PWM_BIN" 2>/dev/null && chmod 755 "$PWM_BIN" || rm -f "$PWM_BIN"
+        elif [ -n "$ZIG_TARGET" ] && command -v zig >/dev/null 2>&1; then
+            zig cc -target "$ZIG_TARGET" -O2 -Wall -pthread -static "$PWM_SRC" -o "$PWM_BIN" 2>/dev/null && chmod 755 "$PWM_BIN" || rm -f "$PWM_BIN"
+        elif [ -n "$CROSS_GCC" ]; then
+            "$CROSS_GCC" -O2 -Wall -pthread -static "$PWM_SRC" -o "$PWM_BIN" 2>/dev/null && chmod 755 "$PWM_BIN" || rm -f "$PWM_BIN"
+        elif [ -x "$TARGET_ROOT/usr/bin/gcc" ]; then
+            mkdir -p "$TARGET_ROOT/tmp"
+            cp -f "$PWM_SRC" "$TARGET_ROOT/tmp/linuxbox-led-pwm.c"
+            chroot "$TARGET_ROOT" /usr/bin/gcc -O2 -Wall -pthread /tmp/linuxbox-led-pwm.c -o /usr/local/lib/linuxbox-led-pwm 2>/dev/null && chmod 755 "$PWM_BIN" || rm -f "$PWM_BIN"
+            rm -f "$TARGET_ROOT/tmp/linuxbox-led-pwm.c"
+        fi
+    fi
+
     chown -R "${LINUXBOX_UID:-10000}:${LINUXBOX_GID:-10000}" "$TARGET_ROOT/home/$LINUXBOX_USER" 2>/dev/null || true
     find "$TARGET_ROOT/etc/init.d" "$TARGET_ROOT/etc/runlevels" "$TARGET_ROOT/etc/conf.d" -exec touch -d "2025-01-01 00:00:00" {} + 2>/dev/null || true
 }
@@ -598,7 +672,6 @@ if [ "$TARGET" != "armbian" ]; then
     cp -rn "$KEEP_DIR/firmware/." "$MNT_WORK/lib/firmware/" 2>/dev/null || true
     rm -rf "$KEEP_DIR"
 
-    find "$MNT_WORK/lib/modules" -name "*.ko.xz" -exec xz -d {} + 2>/dev/null || true
     for kdir in "$MNT_WORK"/lib/modules/*; do
         [ -d "$kdir" ] && depmod -b "$MNT_WORK" "$(basename "$kdir")" 2>/dev/null || true
     done
@@ -742,6 +815,19 @@ inject_ssot_stage "$MNT_WORK"
 if [ -d "$MNT_WORK/usr/lib/kodi/addons" ] && [ ! -e "$MNT_WORK/usr/bin/addons" ]; then
     ln -sfn /usr/lib/kodi/addons "$MNT_WORK/usr/bin/addons"
 fi
+
+# Safe ROM pruning: keep en*/pt*/es* locales and strip headers/docs/man/apk cache
+if [ -d "$MNT_WORK/usr/share/locale" ]; then
+    find "$MNT_WORK/usr/share/locale" -mindepth 1 -maxdepth 1 \
+        ! -name 'en*' ! -name 'pt*' ! -name 'es*' ! -name 'locale.alias' \
+        -exec rm -rf {} + 2>/dev/null || true
+fi
+rm -rf "$MNT_WORK/usr/share/doc/"* \
+       "$MNT_WORK/usr/share/man/"* \
+       "$MNT_WORK/usr/local/lib/linuxbox-ffmpeg-v4l2request/include" \
+       "$MNT_WORK/usr/local/lib/linuxbox-ffmpeg-v4l2request/share" \
+       "$MNT_WORK/var/cache/apk/"* 2>/dev/null || true
+
 sync
 umount "$MNT_WORK"
 losetup -d "$LOOP_DEV"

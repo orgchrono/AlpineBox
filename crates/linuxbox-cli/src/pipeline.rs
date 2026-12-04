@@ -233,6 +233,28 @@ where
     let local_manifest = if should_run(stage, opts) {
         let t0 = Instant::now();
         on_event(PipelineEvent::StageStart(stage));
+        if std::env::var_os("LINUXBOX_SKIP_DAEMON_BUILD").is_none() {
+            match crate::daemon_build::build_daemon_for_arch(&ctx.root, &ctx.board.arch) {
+                Ok(bin_path) => {
+                    let bytes = fs::metadata(&bin_path).map(|m| m.len()).unwrap_or(0);
+                    on_event(PipelineEvent::StageLog(
+                        stage,
+                        format!(
+                            "native linuxbox-daemon ({}) ready: {} bytes",
+                            ctx.board.arch, bytes
+                        ),
+                    ));
+                }
+                Err(err) => {
+                    on_event(PipelineEvent::StageLog(
+                        stage,
+                        format!(
+                            "[warn] native linuxbox-daemon build skipped ({err}); falling back to Python daemons"
+                        ),
+                    ));
+                }
+            }
+        }
         render_to_dir(ctx, &stage_dir)?;
         let mf = compute_stage_manifest(ctx, &stage_dir.join("rootfs"))?;
         fs::write(

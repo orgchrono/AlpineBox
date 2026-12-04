@@ -69,6 +69,8 @@ pub struct PathsDefaultsSpec {
     pub led_ctl_bin: String,
     pub hw_probe_bin: String,
     pub ir_daemon_bin: String,
+    pub irq_policy_conf: String,
+    pub irq_balance_bin: String,
     pub mode_switch_bin: String,
     pub account_hub_bin: String,
     pub web_hub_bin: String,
@@ -135,6 +137,13 @@ pub struct HardwareDefaultsSpec {
     pub uboot_fit_header_bytes: usize,
     pub uboot_fdt_max_bytes: usize,
     pub emmc_backup_mib: u32,
+    pub irq_balance_mode: String,
+    pub irq_pattern_net: String,
+    pub irq_pattern_storage: String,
+    pub irq_pattern_display: String,
+    pub irq_pattern_gpu_vpu: String,
+    pub irq_pattern_usb_dma: String,
+    pub irq_pattern_skip: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

@@ -1,52 +1,45 @@
 ---
 name: linuxbox-firmware-flash
 description: >-
-  Builds reproducible LinuxBox OS images across editions (`fusion`, `tv`, `pcbox`,
-  `core`, `libreelec`, `armbian`) with 3-layer rootfs caching and flashes straight to
-  internal eMMC via Rockchip USB Maskrom (`rkdeveloptool`) on Linux or Windows WSL2.
+  Builds reproducible LinuxBox OS images across editions (`fusion`, `tv`, `pcbox`, `core`,
+  `libreelec`, `armbian`) with 3-layer rootfs caching, cross-builds the native multi-arch daemon,
+  flashes straight to internal eMMC via Rockchip USB Maskrom (`rkdeveloptool`), and describes the
+  GitHub Releases publishing flow.
 ---
 
-# Build de Firmware & Flash Direto na eMMC (LinuxBox)
+# Firmware Build, eMMC Flash and Release Publishing
 
-## Passo 1 — Conferir Fontes & Editar/Selecionar Edição
-Inspecione [`sources.toml`](../../../sources.toml) e as edições em `editions/*.toml`:
+## Step 1 - Check sources and pick an edition
 ```sh
 cargo run -p linuxbox-cli -- --config linuxbox.toml sources check
 ```
-Edições disponíveis no `--target` de `linuxbox build`:
-- `fusion` *(padrão)*: Dual-Mode (`minirootfs` -> `core-rootfs` -> `tv-rootfs` + `pc-rootfs`), abre direto em **LinuxTV** com troca para **PCBox**.
-- `tv`: appliance enxuto dedicado ao **LinuxTV** (Kodi 21 GBM + VPU + Accounts + Web Hub), sem X11/E16.
-- `pcbox` *(alias `desktop`)*: estação leve **PCBox** (E16 + Tint2 + navegador + Web Hub), sem Kodi.
-- `core`: base headless ultraleve (`<80 MiB` RAM) OpenRC + SSH + rede + LEDs.
-- `libreelec` / `armbian`: imagens upstream adaptadas com DTB, IR e controlador de LEDs da placa.
+Editions (`linuxbox build --target`):
+- `fusion` *(default)*: dual-mode (`minirootfs` -> `core-rootfs` -> `tv-rootfs` + `pc-rootfs`), boots into **LinuxTV** and can switch to **PCBox**.
+- `tv`: lean LinuxTV appliance (Kodi GBM + VPU + Accounts + Web Hub), no X11/E16.
+- `pcbox` *(alias `desktop`)*: light PCBox desktop (E16 + Tint2 + browser + Web Hub), no Kodi.
+- `core`: headless base (`< 80 MiB` RAM) with OpenRC, SSH, network, and LEDs.
+- `libreelec` / `armbian`: upstream images adapted with the board DTB, IR, and LED controller.
 
-## Passo 2 — Gerar Imagem (`linuxbox build`)
-Compile nativamente no Linux, WSL2 ou Docker (`--rootfs-cache` acelera builds repetidos reutilizando a camada `core-rootfs`):
+## Step 2 - Build the native daemon and the image
 ```sh
+cargo run -p linuxbox-cli -- --config linuxbox.toml build-daemon --arch <armv7|aarch64|x86_64|riscv64>
 cargo run --release -p linuxbox-cli -- --config linuxbox.toml build --target fusion --compress --uboot-fdt
 ```
-A imagem e o arquivo `.sha256` saem em `.linuxbox/out/` após validação automática por [`builder/check-image.sh`](../../../builder/check-image.sh).
+`build-daemon` uses `rustup` + `rust-lld` and works identically in `pwsh` and `bash` (no WSL, Docker, or C cross-compiler). The image and its `.sha256` land in `.linuxbox/out/` after `builder/check-image.sh` validation. `--rootfs-cache` reuses the `core-rootfs` layer. The image build itself runs on Linux, WSL2, or Docker.
 
-## Passo 3 — Backup Obrigatório de 4 MiB antes de U-Boot FIT / Flash
-Antes de aplicar `--uboot-fdt` em uma eMMC já funcional via SSH:
+## Step 3 - Mandatory 4 MiB backup before U-Boot FIT or flash
+Before applying `--uboot-fdt` to an eMMC that already boots:
 ```sh
 sudo mkdir -p /var/backups/linuxbox
 sudo dd if=/dev/mmcblk2 of=/var/backups/linuxbox/emmc_bootloader_4mb_orig.img bs=1M count=4 status=none
 sha256sum /var/backups/linuxbox/emmc_bootloader_4mb_orig.img
 ```
-Confira que o cabeçalho FIT alterado tem `== 1536` bytes e `fdt-1` compilado com `dtc` tem `<= 65536` bytes antes de escrever setores `0x40000` / `0x184200`.
+Confirm the modified FIT header is exactly `1536` bytes and the `dtc`-compiled `fdt-1` is `<= 65536` bytes before writing sectors `0x40000` / `0x184200`.
 
-## Passo 4 — Flash USB Maskrom na eMMC (`linuxbox flash`)
-Sem precisar de cartão SD após gravado:
-1. Conecte cabo USB-A Macho-Macho na porta OTG segurando o botão Reset/Maskrom (`gpiochip3:25`).
-2. No Windows, anexe o dispositivo Rockchip (`2207:320b`) ao WSL2 (PowerShell Admin):
-   ```powershell
-   usbipd list
-   usbipd bind --busid <BUSID>
-   usbipd attach --wsl --busid <BUSID>
-   ```
-3. Execute o flash LBA `0x0`:
-   ```sh
-   cargo run --release -p linuxbox-cli -- --config linuxbox.toml flash
-   ```
-   Sequência executada internamente: `rkdeveloptool db <miniloader>` -> `rkdeveloptool wl 0x0 <imagem>` -> `rkdeveloptool rd`. Desconecte o cabo OTG USB antes de conectar HDMI.
+## Step 4 - USB Maskrom flash (`linuxbox flash`)
+1. Connect a USB-A male-to-male cable to the OTG port while holding Reset/Maskrom (`gpiochip3:25` on RK3229).
+2. On Windows attach the Rockchip device (`2207:320b`) to WSL2 (Admin PowerShell): `usbipd list`, `usbipd bind --busid <BUSID>`, `usbipd attach --wsl --busid <BUSID>`.
+3. Flash LBA `0x0`: `cargo run --release -p linuxbox-cli -- --config linuxbox.toml flash` (runs `rkdeveloptool db <miniloader>` -> `wl 0x0 <image>` -> `rd`). Unplug OTG before connecting HDMI.
+
+## Step 5 - Publish a release (GitHub Releases)
+`.github/workflows/release.yml` builds CLI binaries (Linux, Windows, macOS), edition images, SHA-256 files, and `releases-manifest.json` on tags `v*`. Users on the internet should download release assets and apply OTA bundles instead of rebuilding. Planned hardening: per-arch OTA bundles with a signature verified before extraction, a box-side `update {check|apply|rollback}` command, and SHA-pinned actions with least-privilege `permissions`.

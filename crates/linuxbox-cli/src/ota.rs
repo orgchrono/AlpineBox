@@ -164,6 +164,7 @@ fn build_apply_ota_script(ctx: &AppContext, opts: &OtaOptions) -> String {
     let svc_sysinit = ctx.plan.openrc.sysinit.join(" ");
     let svc_boot = ctx.plan.openrc.boot.join(" ");
     let svc_default = ctx.plan.openrc.default.join(" ");
+    let blacklist_mods = ctx.plan.board.wifi.blacklist_modules.join(" ");
     let mirror = &ctx.sources.rootfs.mirror;
     let branch = &ctx.sources.rootfs.branch;
     let host_epoch = Utc::now().timestamp();
@@ -248,8 +249,10 @@ if [ "$DO_BACKUP" -eq 1 ]; then
     done
 fi
 
-rmmod ssv6051 2>/dev/null || modprobe -r ssv6051 2>/dev/null || true
-for pfile in /run/btv-led-ctl.pid /run/btv-web-hub.pid /run/linuxbox-led-ctl.pid /run/linuxbox-web-hub.pid; do
+for bmod in {blacklist_mods}; do
+    rmmod "$bmod" 2>/dev/null || modprobe -r "$bmod" 2>/dev/null || true
+done
+for pfile in /run/btv-led-ctl.pid /run/btv-web-hub.pid /run/linuxbox-led-ctl.pid /run/linuxbox-web-hub.pid /run/linuxbox-ir-mouse.pid; do
     start-stop-daemon --stop --pidfile "$pfile" 2>/dev/null || true
 done
 for old_svc in btv-ir-remote btv-boot-ready btv-performance btv-leds-early ir-remote boot-ready; do
@@ -257,9 +260,15 @@ for old_svc in btv-ir-remote btv-boot-ready btv-performance btv-leds-early ir-re
 done
 
 echo ">>> [1/6] Instalando binarios e scripts em /usr/local/bin..."
-mkdir -p /usr/local/bin /usr/local/lib /etc/linuxbox /etc/init.d /etc/conf.d /etc/elogind/logind.conf.d /etc/X11/xorg.conf.d /etc/firefox/policies /etc/rc_keymaps /etc/modprobe.d /etc/modules-load.d /etc/udev/rules.d /etc/NetworkManager/conf.d /etc/NetworkManager/system-connections /etc/polkit-1/rules.d /etc/chrony /etc/nftables.d /var/lib/chrony /var/lib/misc /etc/dnsmasq.d /etc/sudoers.d /usr/share/backgrounds
+mkdir -p /usr/local/bin /usr/local/lib /usr/local/src/linuxbox /etc/linuxbox /etc/init.d /etc/conf.d /etc/security/limits.d /etc/profile.d /etc/elogind/logind.conf.d /etc/X11/xorg.conf.d /etc/firefox/policies /etc/rc_keymaps /etc/modprobe.d /etc/modules-load.d /etc/udev/rules.d /etc/NetworkManager/conf.d /etc/NetworkManager/system-connections /etc/polkit-1/rules.d /etc/chrony /etc/nftables.d /var/lib/chrony /var/lib/misc /etc/dnsmasq.d /etc/sudoers.d /usr/share/backgrounds
+rm -f /usr/local/bin/linuxbox-daemon 2>/dev/null || true
 cp -rf "$STAGE/usr/local/bin/." /usr/local/bin/ 2>/dev/null || true
-for lb_bin in account-hub app-menu appliance-ctl autologin enter-loader expand-rootfs hdmi-init hw-probe ir-mouse-daemon led-ctl linuxtv-init linuxtv-setup mode-switch open-url settings-gui start-desktop start-linuxtv streaming-validator theme-switcher web-hub; do
+if [ -d "$STAGE/usr/local/src/linuxbox" ]; then
+    cp -rf "$STAGE/usr/local/src/linuxbox/." /usr/local/src/linuxbox/ 2>/dev/null || true
+    chown -R root:root /usr/local/src/linuxbox 2>/dev/null || true
+    chmod 644 /usr/local/src/linuxbox/* 2>/dev/null || true
+fi
+for lb_bin in account-hub app-menu appliance-ctl autologin enter-loader expand-rootfs hdmi-init hw-probe ir-mouse-daemon irq-balance led-ctl linuxbox-daemon linuxtv-init linuxtv-setup mode-switch open-url settings-gui start-desktop start-linuxtv streaming-validator theme-switcher tty-splash web-hub; do
     [ -e "/usr/local/bin/$lb_bin" ] && chown root:root "/usr/local/bin/$lb_bin" && chmod 755 "/usr/local/bin/$lb_bin" 2>/dev/null || true
 done
 if [ -f /usr/local/lib/libbtv-wvcompat.so ] && [ ! -e /usr/local/lib/liblinuxbox-wvcompat.so ]; then
@@ -291,6 +300,9 @@ rm -f /etc/NetworkManager/conf.d/10-btv-wifi.conf \
       /etc/nftables.d/60_btv_appliance.nft \
       /etc/modprobe.d/btv-rk3229.conf \
       /etc/modules-load.d/btv-rk3229.conf \
+      /etc/modprobe.d/linuxbox-rk3229.conf \
+      /etc/modules-load.d/linuxbox-rk3229.conf \
+      /etc/X11/xorg.conf.d/20-rockchip-display.conf \
       /etc/polkit-1/rules.d/50-btv-desktop.rules 2>/dev/null || true
 [ -s /etc/linuxbox/runtime.env ] && rm -rf /etc/btv 2>/dev/null || true
 [ -d "$STAGE/etc/polkit-1/rules.d" ] && cp -rf "$STAGE/etc/polkit-1/rules.d/." /etc/polkit-1/rules.d/ 2>/dev/null || true
@@ -298,20 +310,22 @@ rm -f /etc/NetworkManager/conf.d/10-btv-wifi.conf \
 cp -rf "$STAGE/etc/chrony/." /etc/chrony/ 2>/dev/null || true
 [ -d "$STAGE/etc/nftables.d" ] && cp -rf "$STAGE/etc/nftables.d/." /etc/nftables.d/ 2>/dev/null || true
 cp -rf "$STAGE/etc/conf.d/." /etc/conf.d/ 2>/dev/null || true
+[ -d "$STAGE/etc/security/limits.d" ] && cp -rf "$STAGE/etc/security/limits.d/." /etc/security/limits.d/ 2>/dev/null || true
+[ -d "$STAGE/etc/profile.d" ] && cp -rf "$STAGE/etc/profile.d/." /etc/profile.d/ 2>/dev/null || true
 cp -rf "$STAGE/etc/sysctl.conf" /etc/sysctl.conf 2>/dev/null || true
 [ -f "$STAGE/etc/asound.conf" ] && cp -f "$STAGE/etc/asound.conf" /etc/asound.conf 2>/dev/null || true
 [ -d "$STAGE/usr/share/pixmaps" ] && cp -rf "$STAGE/usr/share/pixmaps/." /usr/share/pixmaps/ 2>/dev/null || true
 [ -d "$STAGE/usr/share/applications" ] && cp -rf "$STAGE/usr/share/applications/." /usr/share/applications/ 2>/dev/null || true
 rm -f /usr/share/applications/*-nura-*.desktop /usr/share/pixmaps/nura_*.svg 2>/dev/null || true
 
-chown -R root:root /etc/linuxbox /etc/X11 /etc/firefox /etc/chrony /etc/nftables.d /etc/NetworkManager/system-connections /etc/polkit-1/rules.d /etc/elogind/logind.conf.d 2>/dev/null || true
-chown root:root /etc/asound.conf /etc/sysctl.conf /etc/NetworkManager/conf.d/10-linuxbox-wifi.conf 2>/dev/null || true
+chown -R root:root /etc/linuxbox /etc/X11 /etc/firefox /etc/chrony /etc/nftables.d /etc/NetworkManager/system-connections /etc/polkit-1/rules.d /etc/elogind/logind.conf.d /etc/security/limits.d /etc/profile.d 2>/dev/null || true
+chown root:root /etc/asound.conf /etc/sysctl.conf /etc/NetworkManager/conf.d/10-linuxbox-wifi.conf /etc/modprobe.d/linuxbox.conf /etc/modules-load.d/linuxbox.conf 2>/dev/null || true
 chmod 700 /etc/NetworkManager/system-connections 2>/dev/null || true
 chmod 600 /etc/NetworkManager/system-connections/*.nmconnection 2>/dev/null || true
-chmod 644 /etc/linuxbox/leds.conf /etc/linuxbox/runtime.env /etc/linuxbox/constants.json /etc/linuxbox/i18n.json /etc/linuxbox/linuxbox-leds-overlay.dts /etc/linuxbox/ir-actions.json /etc/linuxbox/default-mode /etc/linuxbox/manifest.json /etc/linuxbox/profiles.json /etc/linuxbox/sources.json /etc/chrony/chrony.conf /etc/nftables.d/60_linuxbox_appliance.nft /etc/NetworkManager/conf.d/10-linuxbox-wifi.conf /etc/polkit-1/rules.d/*.rules /etc/elogind/logind.conf.d/*.conf /etc/asound.conf /etc/sysctl.conf /etc/locale.conf /etc/vconsole.conf 2>/dev/null || true
+chmod 644 /etc/linuxbox/leds.conf /etc/linuxbox/runtime.env /etc/linuxbox/constants.json /etc/linuxbox/i18n.json /etc/linuxbox/linuxbox-leds-overlay.dts /etc/linuxbox/ir-actions.json /etc/linuxbox/irq-policy.conf /etc/linuxbox/default-mode /etc/linuxbox/manifest.json /etc/linuxbox/profiles.json /etc/linuxbox/sources.json /etc/modprobe.d/linuxbox.conf /etc/modules-load.d/linuxbox.conf /etc/chrony/chrony.conf /etc/nftables.d/60_linuxbox_appliance.nft /etc/NetworkManager/conf.d/10-linuxbox-wifi.conf /etc/polkit-1/rules.d/*.rules /etc/elogind/logind.conf.d/*.conf /etc/security/limits.d/*.conf /etc/profile.d/*.sh /etc/asound.conf /etc/sysctl.conf /etc/locale.conf /etc/vconsole.conf 2>/dev/null || true
 chmod 755 /etc/X11 /etc/X11/xorg.conf.d /etc/linuxbox /etc/linuxbox/xinitrc /etc/firefox /etc/firefox/policies \
           /etc/init.d /etc/udev /etc/udev/rules.d /etc/rc_keymaps /etc/modprobe.d \
-          /etc/modules-load.d /etc/NetworkManager /etc/NetworkManager/conf.d /etc/polkit-1 /etc/polkit-1/rules.d /etc/elogind /etc/elogind/logind.conf.d /etc/chrony /etc/nftables.d /etc/conf.d \
+          /etc/modules-load.d /etc/NetworkManager /etc/NetworkManager/conf.d /etc/polkit-1 /etc/polkit-1/rules.d /etc/elogind /etc/elogind/logind.conf.d /etc/security /etc/security/limits.d /etc/profile.d /etc/chrony /etc/nftables.d /etc/conf.d \
           /usr/local/bin /usr/share/pixmaps /usr/share/applications /usr/share/backgrounds 2>/dev/null || true
 
 if [ ! -s /usr/share/backgrounds/nura_cyber_hd.ppm ] && command -v python3 >/dev/null 2>&1; then
@@ -436,6 +450,17 @@ if command -v apk >/dev/null 2>&1; then
     for s in {svc_sysinit}; do [ -f "/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "/etc/runlevels/sysinit/$s" 2>/dev/null || true; done
     for s in {svc_boot}; do [ -f "/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "/etc/runlevels/boot/$s" 2>/dev/null || true; done
     for s in {svc_default}; do [ -f "/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "/etc/runlevels/default/$s" 2>/dev/null || true; done
+    if ! ls /sys/class/bluetooth/hci* >/dev/null 2>&1; then
+        [ -x /etc/init.d/bluetooth ] && rc-service bluetooth stop >/dev/null 2>&1 || true
+        rm -f /etc/runlevels/default/bluetooth /etc/runlevels/boot/bluetooth 2>/dev/null || true
+    fi
+    if [ -f /etc/rc.conf ]; then
+        if grep -qE '^#?rc_parallel=' /etc/rc.conf; then
+            sed -i -E 's|^#?rc_parallel=.*|rc_parallel="YES"|' /etc/rc.conf 2>/dev/null || true
+        else
+            printf '\nrc_parallel="YES"\n' >> /etc/rc.conf 2>/dev/null || true
+        fi
+    fi
 
     case " {svc_default} " in
         *" networkmanager "*)
@@ -484,11 +509,42 @@ if command -v apk >/dev/null 2>&1; then
         if [ -n "{alp_opt}" ]; then
             if ! apk add {alp_opt} >/dev/null 2>&1; then
                 for opt in {alp_opt}; do
-                    apk add "$opt" >/dev/null 2>&1 || echo "  [aviso] pacote opcional indisponivel em armv7: $opt"
+                    apk add "$opt" >/dev/null 2>&1 || echo "  [aviso] pacote opcional indisponivel em $(uname -m 2>/dev/null || echo target): $opt"
                 done
             fi
         fi
         rm -rf /var/cache/apk/* 2>/dev/null || true
+    fi
+    PWM_SRC="/usr/local/src/linuxbox/linuxbox-led-pwm.c"
+    PWM_BIN="/usr/local/lib/linuxbox-led-pwm"
+    PWM_SHA="/usr/local/lib/linuxbox-led-pwm.sha256"
+    if [ -f "$PWM_SRC" ]; then
+        SRC_SHA=$(sha256sum "$PWM_SRC" 2>/dev/null | cut -d' ' -f1)
+        SAVED_SHA=$(cat "$PWM_SHA" 2>/dev/null || true)
+        if [ ! -x "$PWM_BIN" ] || [ -z "$SRC_SHA" ] || [ "$SRC_SHA" != "$SAVED_SHA" ]; then
+            echo ">>> [C/PWM] Compilando helper nativo /usr/local/lib/linuxbox-led-pwm..."
+            if [ "$(date +%s 2>/dev/null || echo 0)" -lt "$HOST_EPOCH" ]; then
+                date -u -s "$HOST_UTC" >/dev/null 2>&1 || true
+            fi
+            ADDED_PWM_VIRT=0
+            if ! command -v gcc >/dev/null 2>&1; then
+                apk add --no-cache --virtual .lb-c-build gcc musl-dev linux-headers >/dev/null 2>&1 && ADDED_PWM_VIRT=1 || true
+            fi
+            if command -v gcc >/dev/null 2>&1 && gcc -O2 -Wall -pthread "$PWM_SRC" -o "${{PWM_BIN}}.new" 2>/dev/null; then
+                chmod 755 "${{PWM_BIN}}.new" 2>/dev/null || true
+                chown root:root "${{PWM_BIN}}.new" 2>/dev/null || true
+                mv -f "${{PWM_BIN}}.new" "$PWM_BIN"
+                [ -n "$SRC_SHA" ] && printf '%s\n' "$SRC_SHA" > "$PWM_SHA" 2>/dev/null || true
+                echo ">>> [C/PWM] Helper nativo compilado e instalado."
+            else
+                rm -f "${{PWM_BIN}}.new" 2>/dev/null || true
+                echo "  [aviso] compilacao C do helper PWM falhou; mantendo fallback Python."
+            fi
+            if [ "$ADDED_PWM_VIRT" -eq 1 ]; then
+                apk del .lb-c-build >/dev/null 2>&1 || true
+            fi
+            rm -rf /var/cache/apk/* 2>/dev/null || true
+        fi
     fi
     for s in {svc_sysinit}; do [ -f "/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "/etc/runlevels/sysinit/$s" 2>/dev/null || true; done
     for s in {svc_boot}; do [ -f "/etc/init.d/$s" ] && ln -sf "/etc/init.d/$s" "/etc/runlevels/boot/$s" 2>/dev/null || true; done
@@ -530,7 +586,20 @@ fi
 
 echo ">>> [5/6] Aplicando HDMI, sysctl, tema e servicos..."
 sysctl -p /etc/sysctl.conf >/dev/null 2>&1 || true
-/usr/local/bin/hdmi-init 2>/dev/null || true
+/usr/local/bin/hdmi-init --force 2>/dev/null || true
+if [ -r /sys/block/zram0/disksize ] && grep -q "/dev/zram0" /proc/swaps 2>/dev/null; then
+    TARGET_ZRAM_MB=""
+    [ -f /etc/linuxbox/runtime.env ] && TARGET_ZRAM_MB=$(awk -F= '$1=="LINUXBOX_ZRAM_SIZE_MB"{{gsub(/"/,"",$2); print $2; exit}}' /etc/linuxbox/runtime.env 2>/dev/null || true)
+    TARGET_ZRAM_BYTES=$(( ${{TARGET_ZRAM_MB:-512}} * 1024 * 1024 ))
+    CUR_ZRAM_BYTES=$(cat /sys/block/zram0/disksize 2>/dev/null || echo 0)
+    if [ "${{CUR_ZRAM_BYTES:-0}}" -ne "$TARGET_ZRAM_BYTES" ]; then
+        MEM_AVAIL_KB=$(awk '/^MemAvailable:/{{print $2; exit}}' /proc/meminfo 2>/dev/null || echo 0)
+        SWAP_USED_KB=$(awk '($1=="/dev/zram0"){{print $4; exit}}' /proc/swaps 2>/dev/null || echo 0)
+        if [ "${{MEM_AVAIL_KB:-0}}" -gt $(( ${{SWAP_USED_KB:-0}} + 131072 )) ]; then
+            swapoff /dev/zram0 2>/dev/null || true
+        fi
+    fi
+fi
 if [ -x /etc/init.d/box-performance ]; then
     /etc/init.d/box-performance restart 2>/dev/null || true
 fi
@@ -553,6 +622,9 @@ if command -v nmcli >/dev/null 2>&1 && pidof NetworkManager >/dev/null 2>&1; the
     nmcli connection reload >/dev/null 2>&1 || true
 fi
 killall -HUP dbus-daemon 2>/dev/null || true
+if [ "$WAS_LINUXTV" -eq 1 ] && ! pgrep -x Xorg >/dev/null 2>&1; then
+    pkill -u "$LINUXBOX_USER" -f 'at-spi-bus-launcher|at-spi2/accessibility\.conf|gnome-keyring-daemon|dbus-daemon.*--session' 2>/dev/null || true
+fi
 for s in {svc_default}; do
     case "$s" in
         sshd|networkmanager|bluetooth|ir-remote|chronyd) continue ;;
@@ -687,6 +759,7 @@ if [ "$HAS_LINUXTV" -eq 1 ]; then
 fi
 
 echo ">>> [6/6] Finalizando..."
+command -v fstrim >/dev/null 2>&1 && fstrim / >/dev/null 2>&1 || true
 sync
 echo "[OTA_COMMIT_SUCCESS] host=$LINUXBOX_HOST user=$LINUXBOX_USER"
 "#
@@ -884,6 +957,26 @@ pub fn run_ota_with_options(
     opts: &OtaOptions,
     quiet: bool,
 ) -> Result<OtaRunResult> {
+    if !dry_run && std::env::var_os("LINUXBOX_SKIP_DAEMON_BUILD").is_none() {
+        match crate::daemon_build::build_daemon_for_arch(&ctx.root, &ctx.board.arch) {
+            Ok(bin_path) => {
+                if !quiet {
+                    let bytes = fs::metadata(&bin_path).map(|m| m.len()).unwrap_or(0);
+                    println!(
+                        "native linuxbox-daemon ({}) ready: {} bytes",
+                        ctx.board.arch, bytes
+                    );
+                }
+            }
+            Err(err) => {
+                if !quiet {
+                    eprintln!(
+                        "[warn] native linuxbox-daemon build skipped ({err}); falling back to Python daemons"
+                    );
+                }
+            }
+        }
+    }
     let (payload, manifest) = build_ota_tar_gz_with_manifest(ctx, opts)?;
     if dry_run {
         let out_path = out_opt

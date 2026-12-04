@@ -1,5 +1,6 @@
 pub mod builder_cmd;
 pub mod context;
+pub mod daemon_build;
 pub mod discover;
 pub mod dtb;
 pub mod init_cmd;

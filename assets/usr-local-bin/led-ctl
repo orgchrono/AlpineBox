@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+import select
 import signal
 import socket
 import struct
@@ -58,6 +59,7 @@ INTENSITY_MIN_PCT = int(_SSOT_LEDS.get("intensity_min_pct", 5))
 INTENSITY_MAX_PCT = int(_SSOT_LEDS.get("intensity_max_pct", 100))
 INTENSITY_DEFAULT_PCT = int(_SSOT_LEDS.get("intensity_default_pct", 100))
 PID_FILE = "/run/linuxbox-led-ctl.pid"
+PWM_HELPER_BIN = "/usr/local/lib/linuxbox-led-pwm"
 CALIBRATION_OUT = "/tmp/linuxbox-led-calibration.json"
 BOOT_DONE_FILE = "/run/linuxbox_boot_done"
 OPENRC_LOCAL_STARTED = "/run/openrc/started/local"
@@ -126,6 +128,7 @@ VIRTUAL_NET_PREFIXES = (
     "dummy",
 )
 
+GPIO_GET_CHIPINFO_IOCTL = 0x8044B401
 GPIO_GET_LINEINFO_IOCTL = 0xC048B402
 GPIO_GET_LINEHANDLE_IOCTL = 0xC16CB403
 GPIOHANDLE_GET_LINE_VALUES_IOCTL = 0xC040B408
@@ -145,6 +148,66 @@ def rk_pin_name(chip, line):
         return f"GPIO{bank}_{port}{int(line) % 8}"
     except Exception:
         return f"{chip}:{line}"
+
+
+def detect_board_soc(soc=None):
+    """Retorna o identificador do SoC (argumento explicito, env, runtime.env ou DT compatible)."""
+    if soc is not None:
+        val = str(soc).strip()
+        if val:
+            return val
+    env_soc = os.environ.get("LINUXBOX_BOARD_SOC", "").strip()
+    if env_soc:
+        return env_soc
+    for rt_path in (RUNTIME_ENV_DEFAULT, "/etc/btv/runtime.env"):
+        if os.path.isfile(rt_path):
+            try:
+                with open(rt_path, "r", encoding="utf-8", errors="ignore") as fh:
+                    for raw in fh:
+                        line = raw.strip()
+                        if line.startswith("LINUXBOX_BOARD_SOC="):
+                            v = line.split("=", 1)[1].strip().strip('"').strip("'").strip()
+                            if v:
+                                return v
+            except OSError:
+                pass
+    compat_path = "/proc/device-tree/compatible"
+    if os.path.isfile(compat_path):
+        try:
+            with open(compat_path, "rb") as fh:
+                raw = fh.read()
+            compat = " ".join(
+                tok.decode("utf-8", errors="ignore")
+                for tok in raw.split(b"\x00")
+                if tok
+            ).strip()
+            if compat:
+                return compat
+        except OSError:
+            pass
+    return ""
+
+
+def is_rk322x_soc(soc=None):
+    """Retorna True para RK322x/BTV ou quando SoC nao foi informado explicitamente."""
+    val = detect_board_soc(soc).strip()
+    if not val:
+        return True
+    low = val.lower()
+    return low.startswith("rk322") or ("rockchip,rk322" in low)
+
+
+def get_critical_bus_pins(soc=None):
+    return dict(RK322X_CRITICAL_BUS_PINS) if is_rk322x_soc(soc) else {}
+
+
+def valid_gpio_chips_for_soc(soc=None):
+    count = 4 if is_rk322x_soc(soc) else 8
+    return tuple(f"gpiochip{i}" for i in range(count))
+
+
+def max_gpio_lines_for_soc(soc=None):
+    return 32 if is_rk322x_soc(soc) else 256
 
 
 # Pinos criticos de barramento do SoC RK322x (eMMC/SDMMC/UART2) protegidos mesmo se
@@ -413,36 +476,41 @@ def parse_bool(val, default=False):
     return str(val).strip().lower() in ("1", "true", "yes", "on")
 
 
-def _parse_chip_line(spec):
+def _parse_chip_line(spec, soc=None):
     if ":" not in spec:
         return None
     chip, ln_str = spec.split(":", 1)
     chip = chip.strip()
-    if chip not in ("gpiochip0", "gpiochip1", "gpiochip2", "gpiochip3"):
+    if chip not in valid_gpio_chips_for_soc(soc):
         return None
     try:
         line = int(ln_str.strip())
     except ValueError:
         return None
-    if line < 0 or line >= 32:
+    if line < 0 or line >= max_gpio_lines_for_soc(soc):
         return None
     return chip, line
 
 
-def load_config(conf_path=CONF_FILE):
+def load_config(conf_path=CONF_FILE, soc=None):
     cp = configparser.ConfigParser(interpolation=None)
     for sec, vals in DEFAULT_CONF.items():
         cp[sec] = dict(vals)
     if conf_path and os.path.exists(conf_path):
         cp.read(conf_path, encoding="utf-8")
 
+    eff_soc = detect_board_soc(soc)
+    critical_pins = get_critical_bus_pins(eff_soc)
+    valid_chips = set(valid_gpio_chips_for_soc(eff_soc))
+    max_lines = max_gpio_lines_for_soc(eff_soc)
+
     protected = set()
     raw_pins = cp.get("protected", "pins", fallback="")
     for tok in raw_pins.split(","):
-        parsed = _parse_chip_line(tok.strip())
+        parsed = _parse_chip_line(tok.strip(), soc=eff_soc)
         if parsed:
             protected.add(parsed)
-    blocked_all = protected | set(RK322X_CRITICAL_BUS_PINS.keys())
+    blocked_all = protected | set(critical_pins.keys())
 
     leds = {}
     for role in ROLES:
@@ -450,7 +518,7 @@ def load_config(conf_path=CONF_FILE):
         if cp.has_section(sec):
             chip = cp.get(sec, "chip", fallback="").strip()
             line = cp.getint(sec, "line", fallback=-1)
-            if chip and 0 <= line < 32 and (chip, line) not in blocked_all:
+            if chip in valid_chips and 0 <= line < max_lines and (chip, line) not in blocked_all:
                 active_low = parse_bool(cp.get(sec, "active_low", fallback="false"))
                 default_window = "power" if role.startswith("power_") else "net"
                 default_channel = "green" if role in ("power_ok", "net_link") else "red"
@@ -701,7 +769,8 @@ def read_net_ifaces(sys_net_dir="/sys/class/net"):
                     operstate = fh.read().strip().lower()
         except OSError:
             pass
-        for sf in glob.glob(os.path.join(ipath, "statistics/*_bytes")):
+        for stat_name in ("rx_bytes", "tx_bytes"):
+            sf = os.path.join(ipath, "statistics", stat_name)
             try:
                 with open(sf, "r", encoding="utf-8") as fh:
                     total_bytes += int(fh.read().strip())
@@ -933,8 +1002,12 @@ def set_sysfs_led(label, active, intensity_pct=100, netdev_iface=None):
 class GpioClient:
     """Wrapper seguro exclusivamente via /dev/gpiochip* ioctl (high / low / hiz, zero /dev/mem)."""
 
-    def __init__(self, protected_pins):
-        self.protected = set(protected_pins) | set(RK322X_CRITICAL_BUS_PINS.keys())
+    def __init__(self, protected_pins, soc=None):
+        self.soc = soc
+        self.critical_pins = get_critical_bus_pins(soc)
+        self.valid_chips = set(valid_gpio_chips_for_soc(soc))
+        self.max_lines = max_gpio_lines_for_soc(soc)
+        self.protected = set(protected_pins) | set(self.critical_pins.keys())
         self.handles = {}
         self.handle_dirs = {}
 
@@ -954,7 +1027,13 @@ class GpioClient:
         state = str(state).strip().lower()
         if state not in VALID_DRIVE_STATES:
             return False
-        if (chip, line) in self.protected or (chip, line) in RK322X_CRITICAL_BUS_PINS or line < 0 or line >= 32:
+        if (
+            (chip, line) in self.protected
+            or (chip, line) in self.critical_pins
+            or chip not in self.valid_chips
+            or line < 0
+            or line >= self.max_lines
+        ):
             return False
 
         key = (chip, line)
@@ -1255,7 +1334,7 @@ def compute_effect_targets(cfg, base_targets, phase_sec, state_mode="wake", powe
     if eff == "solid":
         return out
 
-    blocked = set(cfg.get("protected", ())) | set(RK322X_CRITICAL_BUS_PINS.keys())
+    blocked = set(cfg.get("protected", ())) | set(get_critical_bus_pins().keys())
     leds = cfg.get("leds", {})
     intensity_pct = cfg.get("intensity_pct", 100)
     spd = str(cfg.get("effect_speed", "normal")).strip().lower()
@@ -1360,20 +1439,23 @@ def compute_effect_targets(cfg, base_targets, phase_sec, state_mode="wake", powe
 
 
 class PwmController:
-    """Driver PWM 100 Hz em user-space (pure sleep, 0% CPU quando todos pinos sao estaticos)."""
+    """Driver PWM 60/100 Hz (helper C opcional ou loop Python pre-compilado pure-sleep)."""
 
     _BUF_LO = bytearray(64)
     _BUF_HI = bytearray([1] + [0] * 63)
 
     def __init__(self, gpio, freq_hz=PWM_HZ):
         self.gpio = gpio
-        self.period = 1.0 / max(20.0, float(freq_hz))
+        self.freq_hz = max(20.0, float(freq_hz))
+        self.period = 1.0 / self.freq_hz
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._stop = False
         self._dirty = False
         self._desired = {}
         self._thread = None
+        self._helper_proc = None
+        self._helper_pins = set()
 
     def start(self):
         if self._thread is not None:
@@ -1405,6 +1487,72 @@ class PwmController:
         if self._thread is not None:
             self._thread.join(timeout=1.5)
             self._thread = None
+        self._stop_helper()
+
+    def _helper_available(self):
+        return (
+            sys.platform.startswith("linux")
+            and os.path.isfile(PWM_HELPER_BIN)
+            and os.access(PWM_HELPER_BIN, os.X_OK)
+        )
+
+    def _stop_helper(self):
+        proc = self._helper_proc
+        self._helper_proc = None
+        self._helper_pins.clear()
+        if proc is None:
+            return
+        try:
+            if proc.stdin and not proc.stdin.closed:
+                proc.stdin.write(b"CLEAR\n")
+                proc.stdin.flush()
+                proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=0.4)
+        except Exception:
+            try:
+                proc.terminate()
+                proc.wait(timeout=0.3)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+    def _send_helper_cmd(self, cmd_line):
+        if not self._helper_available():
+            self._stop_helper()
+            return False
+        proc = self._helper_proc
+        if proc is None or proc.poll() is not None:
+            self._stop_helper()
+            try:
+                proc = subprocess.Popen(
+                    [PWM_HELPER_BIN],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                )
+                self._helper_proc = proc
+            except OSError:
+                self._helper_proc = None
+                return False
+        try:
+            proc.stdin.write((cmd_line + "\n").encode("ascii"))
+            proc.stdin.flush()
+            rlist, _, _ = select.select([proc.stdout], [], [], 0.35)
+            if not rlist:
+                self._stop_helper()
+                return False
+            ack = proc.stdout.readline().decode("ascii", errors="ignore").strip()
+            if ack == "OK":
+                return True
+        except (OSError, ValueError):
+            pass
+        self._stop_helper()
+        return False
 
     def _fast_set(self, key, high):
         hfd = self.gpio.handles.get(key)
@@ -1420,9 +1568,41 @@ class PwmController:
         except OSError:
             return False
 
+    def _compile_schedule(self, pwm_specs):
+        by_duty = {}
+        all_hfds = []
+        handles = self.gpio.handles
+        for chip, line, duty in pwm_specs:
+            key = (chip, line)
+            self.gpio.set_state(chip, line, "high")
+            hfd = handles.get(key)
+            if hfd is None:
+                continue
+            all_hfds.append(hfd)
+            by_duty.setdefault(duty, []).append(hfd)
+        if not all_hfds:
+            return (), ()
+        period = self.period
+        stages = tuple(
+            (period * (duty / 100.0), tuple(hfds))
+            for duty, hfds in sorted(by_duty.items())
+        )
+        return tuple(all_hfds), stages
+
     def _run(self):
-        pwm_list = []
+        all_hfds = ()
+        stages = ()
+        helper_active = False
         applied = {}
+
+        _ioctl = fcntl.ioctl
+        _sleep = time.sleep
+        _mono = time.monotonic
+        _hi = self._BUF_HI
+        _lo = self._BUF_LO
+        _cmd = GPIOHANDLE_SET_LINE_VALUES_IOCTL
+        _period = self.period
+
         while True:
             with self._lock:
                 if self._stop:
@@ -1430,52 +1610,83 @@ class PwmController:
                 if self._dirty:
                     cur = dict(self._desired)
                     self._dirty = False
-                    new_pwm = []
-                    for old_k in list(applied.keys()):
-                        if old_k not in cur:
-                            self.gpio.set_state(old_k[0], old_k[1], "hiz")
-                            self.gpio.release_pin(old_k[0], old_k[1])
-                            applied.pop(old_k, None)
+                    pwm_specs = []
+                    static_items = []
                     for (chip, line), (st, duty) in cur.items():
                         if duty is not None:
-                            self.gpio.set_state(chip, line, "high")
-                            new_pwm.append((duty, (chip, line)))
-                            applied[(chip, line)] = ("pwm", duty)
+                            pwm_specs.append((chip, line, duty))
                         else:
-                            if applied.get((chip, line)) != (st, None):
-                                self.gpio.set_state(chip, line, st)
-                                applied[(chip, line)] = (st, None)
-                    pwm_list = new_pwm
+                            static_items.append(((chip, line), st))
 
-            if not pwm_list:
+                    for old_k in list(applied.keys()):
+                        if old_k not in cur:
+                            if old_k not in self._helper_pins:
+                                self.gpio.set_state(old_k[0], old_k[1], "hiz")
+                                self.gpio.release_pin(old_k[0], old_k[1])
+                            applied.pop(old_k, None)
+
+                    helper_used = False
+                    if pwm_specs and self._helper_available():
+                        for chip, line, _duty in pwm_specs:
+                            self.gpio.release_pin(chip, line)
+                            applied[(chip, line)] = ("pwm_helper", _duty)
+                        cmd = (
+                            f"SET {self.freq_hz:.1f} "
+                            + " ".join(f"/dev/{chip}:{line}:{duty}" for chip, line, duty in pwm_specs)
+                        )
+                        if self._send_helper_cmd(cmd):
+                            self._helper_pins = {(c, l) for c, l, _ in pwm_specs}
+                            helper_used = True
+                            all_hfds = ()
+                            stages = ()
+                    elif self._helper_proc is not None:
+                        self._send_helper_cmd("CLEAR")
+                        self._helper_pins.clear()
+
+                    for key, st in static_items:
+                        if applied.get(key) != (st, None):
+                            self.gpio.set_state(key[0], key[1], st)
+                            applied[key] = (st, None)
+
+                    if pwm_specs and not helper_used:
+                        all_hfds, stages = self._compile_schedule(pwm_specs)
+                        for chip, line, duty in pwm_specs:
+                            applied[(chip, line)] = ("pwm", duty)
+                    elif not pwm_specs:
+                        all_hfds = ()
+                        stages = ()
+                    helper_active = helper_used
+
+            if helper_active or not stages:
                 self._wake.wait(0.25)
                 self._wake.clear()
                 continue
 
-            t0 = time.monotonic()
-            by_duty = {}
-            for d, key in pwm_list:
-                if not self._fast_set(key, True):
-                    self.gpio.set_state(key[0], key[1], "high")
-                    self._fast_set(key, True)
-                by_duty.setdefault(d, []).append(key)
-
-            aborted = False
-            for d in sorted(by_duty.keys()):
-                with self._lock:
-                    if self._stop or self._dirty:
-                        aborted = True
-                        break
-                rem = (t0 + self.period * (d / 100.0)) - time.monotonic()
-                if rem > 0.00005:
-                    time.sleep(rem)
-                for key in by_duty[d]:
-                    self._fast_set(key, False)
-            if aborted:
-                continue
-            rem_end = (t0 + self.period) - time.monotonic()
-            if rem_end > 0.00005:
-                time.sleep(rem_end)
+            while not self._stop and not self._dirty:
+                t0 = _mono()
+                try:
+                    for hfd in all_hfds:
+                        _ioctl(hfd, _cmd, _hi)
+                    for offset_sec, stage_hfds in stages:
+                        if self._stop or self._dirty:
+                            break
+                        rem = (t0 + offset_sec) - _mono()
+                        if rem > 0.00005:
+                            _sleep(rem)
+                        for hfd in stage_hfds:
+                            _ioctl(hfd, _cmd, _lo)
+                    else:
+                        rem_end = (t0 + _period) - _mono()
+                        if rem_end > 0.00005:
+                            _sleep(rem_end)
+                except OSError:
+                    for hfd_key in list(applied.keys()):
+                        if applied.get(hfd_key, ("",))[0] == "pwm":
+                            self.gpio.release_pin(hfd_key[0], hfd_key[1])
+                            applied.pop(hfd_key, None)
+                    with self._lock:
+                        self._dirty = True
+                    break
 
 
 def _conf_sig(path=CONF_FILE):
@@ -1710,6 +1921,18 @@ def is_daemon_running():
     return pid is not None and pid != os.getpid()
 
 
+def _notify_daemon():
+    pid = _read_daemon_pid()
+    sighup = getattr(signal, "SIGHUP", None)
+    if pid and pid != os.getpid() and sighup is not None:
+        try:
+            os.kill(pid, sighup)
+            return True
+        except OSError:
+            pass
+    return False
+
+
 def stop_other_daemons():
     my_pid = os.getpid()
     pid = _read_daemon_pid()
@@ -1725,8 +1948,13 @@ def stop_other_daemons():
 
 
 def spawn_daemon_detached():
+    cmd = (
+        ["/usr/local/bin/linuxbox-daemon", "led-daemon"]
+        if os.access("/usr/local/bin/linuxbox-daemon", os.X_OK)
+        else ["/usr/bin/python3", os.path.abspath(__file__), "--daemon"]
+    )
     subprocess.Popen(
-        ["/usr/bin/python3", os.path.abspath(__file__), "--daemon"],
+        cmd,
         start_new_session=True,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
@@ -1766,19 +1994,27 @@ def run_daemon():
     pwm_ctrl.start()
 
     running = True
+    wake_evt = threading.Event()
 
     def on_sig(_sig, _frm):
         nonlocal running
         running = False
+        wake_evt.set()
+
+    def on_wake(_sig, _frm):
+        wake_evt.set()
 
     signal.signal(signal.SIGTERM, on_sig)
     signal.signal(signal.SIGINT, on_sig)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, on_wake)
 
     blink_phase = True
     last_blink_ts = time.monotonic()
     effect_t0 = last_blink_ts
     loop_count = 0
     booting_since = None
+    last_snap_sig = None
     ifaces_info = read_net_ifaces()
     prev_iface_sig = tuple(
         (k, v["carrier"], v["operstate"]) for k, v in sorted(ifaces_info.items())
@@ -1797,7 +2033,7 @@ def run_daemon():
             if cur_sig != conf_sig:
                 conf_sig = cur_sig
                 cfg = load_config()
-                gpio.protected = set(cfg["protected"]) | set(RK322X_CRITICAL_BUS_PINS.keys())
+                gpio.protected = set(cfg["protected"]) | set(gpio.critical_pins.keys())
 
             ifaces_info = read_net_ifaces()
             cur_iface_sig = tuple(
@@ -1862,6 +2098,7 @@ def run_daemon():
             now_ts = time.monotonic()
 
             if animated:
+                last_snap_sig = None
                 led_ok = cfg["leds"].get("power_ok")
                 if eff == "breathe" and led_ok and sysfs_led_dir(led_ok["label"]):
                     spd_mult = EFFECT_SPEED_MULT.get(cfg.get("effect_speed", "normal"), 1.0)
@@ -1883,23 +2120,83 @@ def run_daemon():
                         effect_phase=now_ts - effect_t0,
                         linuxtv_active=linuxtv_active,
                     )
-                time.sleep(0.08)
+                wake_evt.wait(0.08)
+                wake_evt.clear()
             else:
-                apply_snapshot(
-                    cfg,
-                    gpio,
-                    state_override=cur_mode,
-                    blink_phase=blink_phase,
-                    carrier=health["carrier"],
-                    has_ipv4=health["has_ipv4"],
-                    txrx_active=(False if linuxtv_active else txrx_active),
-                    transport=health["transport"],
-                    net_status=health["status"],
-                    power_warning=thermal_warn,
-                    pwm_ctrl=pwm_ctrl,
-                    linuxtv_active=linuxtv_active,
+                txrx_eff = False if linuxtv_active else txrx_active
+                sem = cfg.get("semantics", DEFAULT_SEMANTICS)
+                power_mode = cfg.get("power_mode", "green_pure")
+                net_mode = cfg.get("net_mode", "activity")
+                needs_blink = bool(
+                    cur_mode == "booting"
+                    or txrx_eff
+                    or net_mode == "activity_orange"
+                    or str(sem.get(cur_mode, "")).strip().lower().startswith("blink:")
+                    or (
+                        cur_mode in ("wake", "online")
+                        and linuxtv_active
+                        and str(sem.get("linuxtv", sem.get("busy", ""))).strip().lower().startswith("blink:")
+                    )
+                    or (
+                        cur_mode in ("wake", "online")
+                        and thermal_warn
+                        and str(sem.get("warning", "")).strip().lower().startswith("blink:")
+                    )
+                    or (
+                        cur_mode in ("wake", "online")
+                        and not linuxtv_active
+                        and not thermal_warn
+                        and power_mode in ("green_pure", "online", "")
+                        and str(sem.get("online", "")).strip().lower().startswith("blink:")
+                    )
+                    or (health["status"] == "down" and str(sem.get("net_down", "")).strip().lower().startswith("blink:"))
+                    or (health["status"] == "degraded" and str(sem.get("net_degraded", "")).strip().lower().startswith("blink:"))
+                    or (
+                        health["status"] == "ok"
+                        and health["transport"] == "wifi"
+                        and str(sem.get("net_wifi_idle", "")).strip().lower().startswith("blink:")
+                    )
+                    or (
+                        health["status"] == "ok"
+                        and health["transport"] != "wifi"
+                        and str(sem.get("net_eth_idle", sem.get("net_idle", ""))).strip().lower().startswith("blink:")
+                    )
                 )
-                time.sleep(1.0 if linuxtv_active else 0.5)
+                snap_sig = (
+                    conf_sig,
+                    cur_mode,
+                    blink_phase if needs_blink else True,
+                    health["status"],
+                    health["transport"],
+                    health["carrier"],
+                    health["has_ipv4"],
+                    txrx_eff,
+                    thermal_warn,
+                    linuxtv_active,
+                )
+                if snap_sig != last_snap_sig:
+                    apply_snapshot(
+                        cfg,
+                        gpio,
+                        state_override=cur_mode,
+                        blink_phase=blink_phase,
+                        carrier=health["carrier"],
+                        has_ipv4=health["has_ipv4"],
+                        txrx_active=txrx_eff,
+                        transport=health["transport"],
+                        net_status=health["status"],
+                        power_warning=thermal_warn,
+                        pwm_ctrl=pwm_ctrl,
+                        linuxtv_active=linuxtv_active,
+                    )
+                    last_snap_sig = snap_sig
+                sleep_sec = (
+                    1.5
+                    if (linuxtv_active and not needs_blink and cur_mode in ("wake", "online") and not thermal_warn)
+                    else 0.5
+                )
+                wake_evt.wait(sleep_sec)
+                wake_evt.clear()
 
             after_ts = time.monotonic()
             if after_ts - last_blink_ts >= 0.35:
@@ -2017,17 +2314,26 @@ def _read_text_safe(path):
         return ""
 
 
-def read_ioctl_busy_lines():
+def read_ioctl_busy_lines(soc=None):
     busy = {}
-    for chip_num in range(4):
-        chip = f"gpiochip{chip_num}"
+    max_lines = max_gpio_lines_for_soc(soc)
+    for chip in valid_gpio_chips_for_soc(soc):
         dev = f"/dev/{chip}"
         if not os.path.exists(dev):
             continue
         try:
             fd = os.open(dev, os.O_RDONLY)
             try:
-                for line in range(32):
+                num_lines = 32 if is_rk322x_soc(soc) else max_lines
+                chip_info = bytearray(68)
+                try:
+                    fcntl.ioctl(fd, GPIO_GET_CHIPINFO_IOCTL, chip_info)
+                    cnt = struct.unpack_from("<I", chip_info, 64)[0]
+                    if 0 < cnt <= max_lines:
+                        num_lines = cnt
+                except OSError:
+                    pass
+                for line in range(num_lines):
                     info = bytearray(72)
                     struct.pack_into("<I", info, 0, line)
                     try:
@@ -2045,9 +2351,10 @@ def read_ioctl_busy_lines():
     return busy
 
 
-def classify_pins(protected, pinmux, debug_gpio, pinconf, lineinfo_busy=None):
+def classify_pins(protected, pinmux, debug_gpio, pinconf, lineinfo_busy=None, soc=None):
     busy_ioctl = lineinfo_busy or {}
-    known_order = {pin: idx for idx, pin in enumerate(KNOWN_RK322X_LED_PINS)}
+    critical_pins = get_critical_bus_pins(soc)
+    known_order = {pin: idx for idx, pin in enumerate(KNOWN_RK322X_LED_PINS)} if is_rk322x_soc(soc) else {}
     protected_list = []
     bus_reserved = []
     mux_claimed = []
@@ -2055,9 +2362,39 @@ def classify_pins(protected, pinmux, debug_gpio, pinconf, lineinfo_busy=None):
     known_candidates = []
     free_unclaimed = []
 
-    for chip_num in range(4):
-        chip = f"gpiochip{chip_num}"
-        for line in range(32):
+    if is_rk322x_soc(soc):
+        chip_ranges = [(f"gpiochip{c}", 32) for c in range(4)]
+    else:
+        chip_ranges = []
+        max_l = max_gpio_lines_for_soc(soc)
+        for chip in valid_gpio_chips_for_soc(soc):
+            dev = f"/dev/{chip}"
+            if os.path.exists(dev):
+                cnt = 32
+                try:
+                    fd = os.open(dev, os.O_RDONLY)
+                    try:
+                        chip_info = bytearray(68)
+                        fcntl.ioctl(fd, GPIO_GET_CHIPINFO_IOCTL, chip_info)
+                        c_val = struct.unpack_from("<I", chip_info, 64)[0]
+                        if 0 < c_val <= max_l:
+                            cnt = c_val
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    pass
+                chip_ranges.append((chip, cnt))
+        if not chip_ranges:
+            seen_by_chip = {}
+            for src in (protected, pinmux, debug_gpio, pinconf, busy_ioctl):
+                for key in src:
+                    if isinstance(key, tuple) and len(key) == 2:
+                        seen_by_chip[key[0]] = max(seen_by_chip.get(key[0], 0), int(key[1]) + 1)
+            for c_name in sorted(seen_by_chip):
+                chip_ranges.append((c_name, min(max_l, max(32, seen_by_chip[c_name]))))
+
+    for chip, line_count in chip_ranges:
+        for line in range(line_count):
             key = (chip, line)
             rk = rk_pin_name(chip, line)
             pm = pinmux.get(key, {})
@@ -2079,12 +2416,12 @@ def classify_pins(protected, pinmux, debug_gpio, pinconf, lineinfo_busy=None):
                 })
                 continue
 
-            if key in RK322X_CRITICAL_BUS_PINS:
+            if key in critical_pins:
                 bus_reserved.append({
                     "chip": chip,
                     "line": line,
                     "rk": rk,
-                    "reason": RK322X_CRITICAL_BUS_PINS[key],
+                    "reason": critical_pins[key],
                     "mux_owner": pm.get("mux_owner") or "",
                 })
                 continue
@@ -2211,7 +2548,7 @@ def verify_electrical(cfg):
     release_kernel_gpio_leds()
     pre_gpio = parse_debug_gpio(_read_text_safe(DEBUG_GPIO_FILE))
     protected_violations = []
-    for chip, line in sorted(cfg["protected"] | set(RK322X_CRITICAL_BUS_PINS.keys())):
+    for chip, line in sorted(cfg["protected"] | set(get_critical_bus_pins().keys())):
         entry = pre_gpio.get((chip, line))
         if entry and entry.get("consumer") in ("linuxbox-led", "btv-led"):
             protected_violations.append(f"{chip}:{line}")
@@ -2741,7 +3078,7 @@ def _compare_ab(gpio, current_specs, prev_specs):
 
 
 def _parse_calibrate_args(args, blocked_pins=None):
-    blocked = set(blocked_pins or ()) | set(RK322X_CRITICAL_BUS_PINS.keys())
+    blocked = set(blocked_pins or ()) | set(get_critical_bus_pins().keys())
     include_all_free = False
     binary_search = False
     target_window = "all"
@@ -2855,8 +3192,8 @@ def probe_candidates_electrical(cfg, candidates, gpio=None, settle_sec=0.015, ch
     """Sonda eletricamente (HIGH->Hi-Z->read, LOW->Hi-Z->read) cada pino seguro e ranqueia por score."""
     if check_canary is None:
         check_canary = sys.platform.startswith("linux")
-    known_set = set(KNOWN_RK322X_LED_PINS)
-    blocked = set(cfg["protected"]) | set(RK322X_CRITICAL_BUS_PINS.keys())
+    known_set = set(KNOWN_RK322X_LED_PINS) if is_rk322x_soc() else set()
+    blocked = set(cfg["protected"]) | set(get_critical_bus_pins().keys())
     own_gpio = gpio is None
     if own_gpio:
         gpio = GpioClient(cfg["protected"])
@@ -3024,7 +3361,7 @@ def handle_rpc_request(cfg, gpio, req):
         raw_pins = req.get("pins")
         if not isinstance(raw_pins, list):
             return {"ok": False, "error": "Campo 'pins' obrigatorio"}
-        blocked = set(cfg["protected"]) | set(RK322X_CRITICAL_BUS_PINS.keys())
+        blocked = set(cfg["protected"]) | set(get_critical_bus_pins().keys())
         validated = []
         target_keys = set()
         for item in raw_pins:
@@ -3118,7 +3455,7 @@ def run_calibrate(
         sys.stderr.write(f"[erro] --window invalido: {target_window}\n")
         return 1
 
-    blocked = set(cfg["protected"]) | set(RK322X_CRITICAL_BUS_PINS.keys())
+    blocked = set(cfg["protected"]) | set(get_critical_bus_pins().keys())
     if explicit_pins:
         cleaned_explicit = []
         for item in explicit_pins:
@@ -3797,7 +4134,7 @@ def apply_config_patch(cfg, patch, conf_path=CONF_FILE, spawn_if_stopped=True):
         write_power_state(validated["power_state"])
 
     if is_daemon_running():
-        time.sleep(0.25)
+        time.sleep(0.15 if _notify_daemon() else 0.25)
     elif spawn_if_stopped:
         spawn_daemon_detached()
     return True, None
@@ -3846,7 +4183,7 @@ def apply_preset(cfg, preset_name, conf_path=CONF_FILE):
     with open(conf_path, "w", encoding="utf-8") as f:
         cp.write(f)
     if is_daemon_running():
-        time.sleep(0.5)
+        time.sleep(0.15 if _notify_daemon() else 0.5)
     else:
         spawn_daemon_detached()
     print(f"[leds] Preset '{key}' aplicado ({p_meta.get('description', '')})")
@@ -3856,7 +4193,7 @@ def apply_preset(cfg, preset_name, conf_path=CONF_FILE):
 def _apply_semantic_cli(cfg, sem_state):
     write_power_state(sem_state)
     if is_daemon_running():
-        time.sleep(0.6)
+        time.sleep(0.15 if _notify_daemon() else 0.6)
         return
     release_kernel_gpio_leds()
     gpio = GpioClient(cfg["protected"])

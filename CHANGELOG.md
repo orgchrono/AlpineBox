@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [0.2.0] - 2026-12-03
 
+### Fixed
+- **Remote Mouse button froze a cursor in Kodi**: the BTV E9 NEC scancodes `0x404046`/`0x404047` (and the generic Android remote `0x00ff4d`) no longer map to `BTN_MOUSE` (`BTN_LEFT`) in the kernel RC keymap, which made Kodi's libinput treat the IR receiver as a pointer. They now emit `KEY_F6` (`mode:pcbox` in LinuxTV, `pcbox:toggle_mouse` in PCBox). `remote_keymaps_never_emit_pointer_buttons` guards against regressions.
+
 ### Added
 - **Multi-ARM Intra-Box Hardware Detection & Developer Mode**:
   - New [`hw-probe`](assets/usr-local-bin/hw-probe) utility classifying Rockchip (`RK322x`, `RK3318`/`RK3328`, `RK3399`, `RK356x`, `RK3588`), Allwinner (`H3`/`H5`/`H6`/`H616`/`H618`/`H313`), Amlogic (`S905*`/`S912`/`S922X`), and Broadcom BCM platforms, collecting DT compatible/model strings, MAC OUIs, SDIO Wi-Fi VID:PIDs, `/dev/lirc*`, GPU/VPU nodes, and `[[protected_gpios]]`.

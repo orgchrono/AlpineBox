@@ -25,6 +25,7 @@ cma_mb = 256
 xorg_driver = "modesetting"
 uart_earlycon = "uart8250,mmio32,0x05000000"
 uart_console = "ttyS0,115200n8"
+kernel_modules = ["sun4i_drm", "sun8i_dw_hdmi", "panfrost", "lima", "sunxi_cedrus", "sunxi_cir", "ir_nec_decoder", "cpufreq-dt", "uinput"]
 
 [audio]
 alsa_hdmi_device = "ALSA:default"
@@ -68,3 +69,4 @@ remote = "generic-android-tvbox"
 keymap = "linuxbox_remote.toml"
 protocol = "nec"
 power_scancodes = [0x140, 0x40404d]
+driver_modules = ["sunxi_cir", "ir_nec_decoder", "uinput"]

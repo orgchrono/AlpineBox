@@ -45,7 +45,7 @@ This repository is managed as a **Single Source of Truth (SSOT)**. Keep these ru
 
 ## 3. LinuxTV, PCBox, Streaming Sessions & Audio Invariants
 
-- **Dual-Mode Invariant (`Fusion`)**: `LinuxTV` (`kodi-gbm`) is the default foreground session (`DEFAULT LinuxTV_Kodi`); `PCBox` (`E16 + Web Hub :8080`) opens on demand via Kodi Home/Power menu, Web Hub, IR (`BTN_MOUSE`/`KEY_F6`), or `mode-switch pcbox`, and returns to `LinuxTV` via IR (`KEY_TV`/`KEY_VIDEO`) or `mode-switch linuxtv`.
+- **Dual-Mode Invariant (`Fusion`)**: `LinuxTV` (`kodi-gbm`) is the default foreground session (`DEFAULT LinuxTV_Kodi`); `PCBox` (`E16 + Web Hub :8080`) opens on demand via Kodi Home/Power menu, Web Hub, IR (`KEY_F6`), or `mode-switch pcbox`, and returns to `LinuxTV` via IR (`KEY_TV`/`KEY_VIDEO`) or `mode-switch linuxtv`.
 - **Never wipe user streaming logins**: `linuxtv-init`, `ota.rs`, and deploy scripts must **never** delete or reset Disney+ (`script.module.slyguy/settings.db` `userdata_*`), Netflix (`plugin.video.netflix/database/nf_*.sqlite3`), or YouTube (`access_manager.json` / `api_keys.json`) tokens/sessions.
 - **Preserve OBS 48 kHz ALSA HDMI Audio**: LinuxTV mode stops `pulseaudio`, launches `kodi-gbm --audio-backend=alsa`, and enforces `48000 Hz`, `channels=1` (2.0), `config=1` (Fixed), `passthrough=false`, `streamsilence=1`.
 - **Governor Safety**: never force `performance` unconditionally on Mali-400 GPU; keep `simple_ondemand` with fast `LINUXBOX_GPU_POLLING_MS=50` scaling to `500 MHz` under load.
@@ -57,7 +57,7 @@ This repository is managed as a **Single Source of Truth (SSOT)**. Keep these ru
 - `LedPinDrive.state` stays strictly `high | low | hiz` (verified electrically via `debugfs`); PWM is `duty: Some(1..=99)` (`high@<duty>` in `/etc/linuxbox/leds.conf`).
 - `PwmController` runs at 100 Hz using pure `time.sleep` (zero busy-wait loops; `0%` CPU on static pins).
 - Global dimmer (`intensity_pct` `5..100`) and standby dimmer (`standby_intensity_pct` `5..100`) use perceptual gamma 2.0 (`(pct/100)^2` for `pct < 100`).
-- `ir-mouse-daemon` must call `led-ctl --shutdown` (never `--standby`) right before `/sbin/poweroff`.
+- The IR daemon (`linuxbox-daemon ir-daemon`, Python fallback `ir-mouse-daemon`) must call `led-ctl --shutdown` (never `--standby`) right before `/sbin/poweroff`.
 - For `led-ctl --gpio-rpc`, validate `sudo` ahead of `exec` so passwords never enter JSON-line `stdin`.
 
 ---
@@ -70,6 +70,19 @@ This repository is managed as a **Single Source of Truth (SSOT)**. Keep these ru
   1. `cargo run -p linuxbox-cli -- --config linuxbox.example.toml schema export --out schemas` (`git diff --exit-code schemas/`)
   2. `cargo run -p linuxbox-cli -- --lang <en-US|pt-BR|es-ES> --config linuxbox.example.toml validate`
   3. `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`
-  4. `python -B -m unittest discover -s tests/python -v`
+  4. `python -B -m unittest discover -s tests/python -v` (until the Python runtime scripts are fully migrated to Rust)
   5. `bash -n` on POSIX scripts under `builder/`, `assets/init.d/`, and `assets/usr-local-bin/`
-  6. Remove `__pycache__/`, `.pyc`, and temporary files in `.linuxbox/` (`target/`, `.linuxbox/`, and local `linuxbox.toml` are never committed).
+  6. `cargo run -p linuxbox-cli -- build-daemon --arch <armv7|aarch64|x86_64>` must cross-build cleanly (static musl, no WSL/Docker)
+  7. Remove `__pycache__/`, `.pyc`, and temporary files in `.linuxbox/` (`target/`, `.linuxbox/`, and local `linuxbox.toml` are never committed).
+
+---
+
+## 6. Language, Architecture & Native-Runtime Invariants
+
+- **English only**: all source code, comments, docstrings, identifiers, logs, error strings, tests, CI scripts, `.agents/skills/`, and root `docs/` are written in English. Localized end-user text lives **only** in `i18n/{en-US,pt-BR,es-ES}.toml` and `docs/i18n/`.
+- **FCIS + SRP**: pure domain logic (`linuxbox-i18n`, `linuxbox-schema`, pure core modules) keeps `#![forbid(unsafe_code)]` and performs no filesystem/network/process I/O. Imperative shells (`/dev/gpiochip*`, `/dev/lirc*`, `/dev/uinput`, HTTP, SSH, subprocesses) stay thin and delegate decisions to pure functions. UI layers (Web Hub, Ratatui TUI) separate View / ViewModel(state) / Service (MVVM/MVU); headless daemons use FCIS + explicit state machines instead.
+- **No god-modules**: new production files target `<= 350` LOC (hard cap `400`). Existing hotspots may only shrink (ratchet) until decomposed. Keep the crate DAG acyclic and small (prefer cohesive modules over many crates).
+- **Dual host parity**: every host workflow works identically in Windows `pwsh` and Linux `bash`, without WSL or Docker for Rust target builds (`rustup` + `rust-lld`, static musl for `armv7`, `aarch64`, `x86_64`, `riscv64`).
+- **Rust/C over Python**: target services and CLIs are static-musl Rust; C11 is reserved for direct-ABI shims and micro-helpers. Do not add new Python outside Kodi's embedded add-on bridge (keep that bridge thin and delegate to native binaries).
+- **IR keymap safety**: never map a mode-switch or other non-pointer IR button to `BTN_MOUSE` (`0x110`, `BTN_LEFT`) in kernel RC keymaps — Kodi's libinput then shows a frozen cursor. Use neutral keycodes (e.g. `KEY_F6`) and a virtual `/dev/uinput` pointer for real cursor movement. (Enforced by `remote_keymaps_never_emit_pointer_buttons` in `ssot_guard_tests`.)
+- **Skills**: route work through `.agents/skills/linuxbox-skill-orchestrator` and load other skills only on demand.

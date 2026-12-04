@@ -113,6 +113,13 @@
         "emmc_backup_mib",
         "gpu_governor",
         "gpu_polling_ms",
+        "irq_balance_mode",
+        "irq_pattern_display",
+        "irq_pattern_gpu_vpu",
+        "irq_pattern_net",
+        "irq_pattern_skip",
+        "irq_pattern_storage",
+        "irq_pattern_usb_dma",
         "kodi_cache_mb",
         "kodi_hdmi_profile",
         "legacy_capture_max_pclk_khz",
@@ -165,6 +172,27 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0.0
+        },
+        "irq_balance_mode": {
+          "type": "string"
+        },
+        "irq_pattern_display": {
+          "type": "string"
+        },
+        "irq_pattern_gpu_vpu": {
+          "type": "string"
+        },
+        "irq_pattern_net": {
+          "type": "string"
+        },
+        "irq_pattern_skip": {
+          "type": "string"
+        },
+        "irq_pattern_storage": {
+          "type": "string"
+        },
+        "irq_pattern_usb_dma": {
+          "type": "string"
         },
         "kodi_cache_mb": {
           "type": "integer",
@@ -408,6 +436,8 @@
         "ir_last_events_file",
         "ir_learning_lock_file",
         "ir_overrides_file",
+        "irq_balance_bin",
+        "irq_policy_conf",
         "kodi_action_file",
         "kodi_active_qr_file",
         "kodi_autofill_file",
@@ -497,6 +527,12 @@
           "type": "string"
         },
         "ir_overrides_file": {
+          "type": "string"
+        },
+        "irq_balance_bin": {
+          "type": "string"
+        },
+        "irq_policy_conf": {
           "type": "string"
         },
         "kodi_action_file": {

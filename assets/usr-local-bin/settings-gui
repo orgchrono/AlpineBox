@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 
 PYTHON_BIN = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else sys.executable
 WEB_HUB_PATH = "/usr/local/bin/web-hub"
@@ -284,12 +285,13 @@ def run_gtk_app(initial_tab="sistema"):
             super().__init__(title="Configuracoes do Sistema — LinuxBox")
             self.set_default_size(740, 520)
             self.set_position(Gtk.WindowPosition.CENTER)
-            self.connect("destroy", Gtk.main_quit)
+            self.connect("destroy", self._on_destroy)
 
+            self._destroyed = False
             self._updating_ui = False
             self._vol_timer_id = None
-            self.settings_state = load_settings_state()
-            self.leds_state = load_leds_state()
+            self.settings_state = json.loads(json.dumps(DEFAULT_SETTINGS_FALLBACK))
+            self.leds_state = json.loads(json.dumps(DEFAULT_LEDS_FALLBACK))
             self.audio_out_btns = {}
             self.sem_combos = {}
 
@@ -306,13 +308,13 @@ def run_gtk_app(initial_tab="sistema"):
             self._build_tab_leds()
 
             footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            self.lbl_status = Gtk.Label(label="Pronto (modo nativo GTK3 sem webview).")
+            self.lbl_status = Gtk.Label(label="Carregando estado do sistema...")
             self.lbl_status.set_halign(Gtk.Align.START)
             self.lbl_status.set_ellipsize(3)  # PANGO_ELLIPSIZE_END
             footer.pack_start(self.lbl_status, True, True, 0)
 
             btn_refresh = Gtk.Button(label="Atualizar")
-            btn_refresh.connect("clicked", lambda _w: self.reload_all())
+            btn_refresh.connect("clicked", lambda _w: self.reload_all(initial=False))
             footer.pack_end(btn_refresh, False, False, 0)
 
             btn_close = Gtk.Button(label="Fechar")
@@ -323,6 +325,14 @@ def run_gtk_app(initial_tab="sistema"):
             self.populate_all()
             self.show_all()
             self.notebook.set_current_page(resolve_tab_index(start_tab))
+            self.reload_all(initial=True)
+
+        def _on_destroy(self, _w):
+            self._destroyed = True
+            if self._vol_timer_id is not None:
+                GLib.source_remove(self._vol_timer_id)
+                self._vol_timer_id = None
+            Gtk.main_quit()
 
         def set_status(self, msg, is_err=False):
             prefix = "[ERRO] " if is_err else "[OK] "
@@ -667,11 +677,24 @@ def run_gtk_app(initial_tab="sistema"):
             finally:
                 self._updating_ui = False
 
-        def reload_all(self):
-            self.settings_state = load_settings_state()
-            self.leds_state = load_leds_state()
+        def _apply_loaded_state(self, new_settings, new_leds, initial):
+            if self._destroyed:
+                return False
+            self.settings_state = new_settings
+            self.leds_state = new_leds
             self.populate_all()
-            self.set_status("Estado recarregado.")
+            self.set_status("Pronto (modo nativo GTK3 sem webview)." if initial else "Estado recarregado.")
+            return False
+
+        def reload_all(self, initial=False):
+            self.lbl_status.set_text("Carregando estado do sistema..." if initial else "Atualizando...")
+
+            def _worker():
+                s_data = load_settings_state()
+                l_data = load_leds_state()
+                GLib.idle_add(self._apply_loaded_state, s_data, l_data, initial)
+
+            threading.Thread(target=_worker, name="linuxbox-settings-loader", daemon=True).start()
 
         def _apply_audio_patch(self, audio_patch, ok_msg):
             ok, res = apply_settings_patch({"audio": audio_patch})

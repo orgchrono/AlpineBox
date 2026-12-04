@@ -129,7 +129,39 @@ fn default_kodi_cache_mb() -> u32 {
     crate::defaults::DEFAULTS.hardware.kodi_cache_mb
 }
 
-/// CPU/GPU governor, thermal hysteresis, and streaming buffer defaults.
+/// Policy mode for hardware interrupt affinity distribution at boot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum IrqBalanceMode {
+    /// Automatically classify IRQs using topology-aware core mapping plus optional board rules.
+    #[default]
+    Auto,
+    /// Apply only explicit `[[performance.irq_rules]]` declared on the board.
+    Custom,
+    /// Disable LinuxBox IRQ pinning (leave kernel/irqbalance defaults).
+    Off,
+}
+
+impl IrqBalanceMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Custom => "custom",
+            Self::Off => "off",
+        }
+    }
+}
+
+/// Optional board-specific IRQ match pattern mapped to a logical class or CPU list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IrqAffinityRule {
+    /// POSIX extended regex matched case-insensitively against `/proc/interrupts` lines.
+    pub pattern: String,
+    /// Target class (`net`, `storage`, `display`, `gpu_vpu`, `usb_dma`, `skip`, `big`, `little`, `last`) or CPU list (`1`, `2-3`, `1,3`).
+    pub target: String,
+}
+
+/// CPU/GPU governor, thermal hysteresis, IRQ affinity, and streaming buffer defaults.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PerformanceSpec {
     /// Preferred CPUFreq scaling governor (e.g. "schedutil" with "ondemand" fallback).
@@ -150,6 +182,12 @@ pub struct PerformanceSpec {
     /// Kodi read-ahead streaming cache budget in MiB.
     #[serde(default = "default_kodi_cache_mb")]
     pub kodi_cache_mb: u32,
+    /// Boot-time IRQ affinity distribution strategy.
+    #[serde(default)]
+    pub irq_balance_mode: IrqBalanceMode,
+    /// Optional ordered per-board IRQ routing overrides.
+    #[serde(default)]
+    pub irq_rules: Vec<IrqAffinityRule>,
 }
 
 impl Default for PerformanceSpec {
@@ -161,6 +199,8 @@ impl Default for PerformanceSpec {
             thermal_warn_high_c: default_thermal_warn_high_c(),
             thermal_warn_clear_c: default_thermal_warn_clear_c(),
             kodi_cache_mb: default_kodi_cache_mb(),
+            irq_balance_mode: IrqBalanceMode::default(),
+            irq_rules: Vec::new(),
         }
     }
 }
@@ -302,6 +342,8 @@ pub struct BootSpec {
     pub xorg_driver: XorgDriver,
     pub uart_earlycon: String,
     pub uart_console: String,
+    #[serde(default)]
+    pub kernel_modules: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -361,6 +403,8 @@ pub struct IrSpec {
     pub protocol: String,
     #[serde(default)]
     pub power_scancodes: Vec<u32>,
+    #[serde(default)]
+    pub driver_modules: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

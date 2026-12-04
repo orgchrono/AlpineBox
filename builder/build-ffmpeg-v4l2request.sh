@@ -278,7 +278,7 @@ OLD_DIR="${INSTALL_DIR}.old.$$"
 mkdir -p "$(dirname "$INSTALL_DIR")"
 rm -rf "$NEW_DIR" "$OLD_DIR"
 cp -a "$BUILT_LIBDIR" "$NEW_DIR"
-rm -rf "${NEW_DIR}/pkgconfig"
+rm -rf "${NEW_DIR}/pkgconfig" "${NEW_DIR}/include" "${NEW_DIR}/share"
 if [ -d "$INSTALL_DIR" ]; then
     mv "$INSTALL_DIR" "$OLD_DIR"
 fi

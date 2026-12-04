@@ -13,7 +13,7 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
-LINUXBOX_SKIN_REV = "12"
+LINUXBOX_SKIN_REV = "14"
 LINUXBOX_ACCOUNTS_ADDON_REV = "5"
 LINUXBOX_YTFREE_ADDON_REV = "2"
 RUNTIME_ENV_DEFAULT_PATH = Path(_SSOT_PATHS.get("runtime_env", "/etc/linuxbox/runtime.env")) if "_SSOT_PATHS" in globals() else Path("/etc/linuxbox/runtime.env")
@@ -83,17 +83,27 @@ def _get_runtime_int(
     return max(min_val, min(max_val, val))
 
 
+def _kodi_filecache_memory_step(cache_mb: int) -> int:
+    """Map desired MB to the nearest valid Kodi 21 filecache.memorysize discrete option."""
+    steps = (16, 20, 24, 32, 48, 64, 96, 128)
+    target = max(16, min(128, int(cache_mb)))
+    for step in steps:
+        if target <= step:
+            return step
+    return steps[-1]
+
+
 def build_advanced_settings_xml(cache_mb: int = 40) -> str:
-    """Render Kodi advancedsettings.xml with bounded streaming buffer (default 40 MB)."""
+    """Render Kodi advancedsettings.xml with bounded cache and low-idle Mali-400 redraws."""
     mem_bytes = max(16, min(128, int(cache_mb))) * 1024 * 1024
     return f"""<advancedsettings version="1.0">
-  <imageres>720</imageres>
-  <fanartres>1080</fanartres>
+  <imageres>540</imageres>
+  <fanartres>720</fanartres>
   <cache>
     <buffermode>1</buffermode>
     <memorysize>{mem_bytes}</memorysize>
-    <readfactor>6.0</readfactor>
-    <chunksize>131072</chunksize>
+    <readfactor>7.0</readfactor>
+    <chunksize>262144</chunksize>
   </cache>
   <network>
     <curlclienttimeout>20</curlclienttimeout>
@@ -104,9 +114,10 @@ def build_advanced_settings_xml(cache_mb: int = 40) -> str:
   </video>
   <gui>
     <algorithmdirtyregions>3</algorithmdirtyregions>
+    <smartredraw>true</smartredraw>
     <nofliptimeout>1000</nofliptimeout>
   </gui>
-  <splash>true</splash>
+  <splash>false</splash>
 </advancedsettings>
 """
 
@@ -591,7 +602,7 @@ LINUXBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<width>1920</width>
 \t\t\t\t<height>1080</height>
 \t\t\t\t<aspectratio>scale</aspectratio>
-\t\t\t\t<fadetime>250</fadetime>
+\t\t\t\t<fadetime>150</fadetime>
 \t\t\t\t<texture background="true">$INFO[ListItem.Art(fanart)]</texture>
 \t\t\t\t<visible>!String.IsEmpty(ListItem.Art(fanart)) + !Container.Content(images)</visible>
 \t\t\t</control>
@@ -728,7 +739,7 @@ LINUXBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<viewtype label="31102">list</viewtype>
 \t\t\t\t<preloaditems>2</preloaditems>
 \t\t\t\t<pagecontrol>531</pagecontrol>
-\t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
+\t\t\t\t<scrolltime tween="cubic" easing="out">120</scrolltime>
 \t\t\t\t<visible>true</visible>
 \t\t\t\t<itemlayout height="356" width="446" condition="!Container.Content(artists) + !Container.Content(albums) + !Container.Content(addons) + !Container.Content(favourites) + !Container.Content(images)">
 \t\t\t\t\t<control type="group">
@@ -741,8 +752,8 @@ LINUXBOX_VIEW_500_WALL_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<focusedlayout height="356" width="446" condition="!Container.Content(artists) + !Container.Content(albums) + !Container.Content(addons) + !Container.Content(favourites) + !Container.Content(images)">
 \t\t\t\t\t<control type="group">
 \t\t\t\t\t\t<depth>DepthContentPopout</depth>
-\t\t\t\t\t\t<animation effect="zoom" start="100" end="104" time="120" tween="sine" easing="inout" center="223,178">Focus</animation>
-\t\t\t\t\t\t<animation effect="zoom" start="104" end="100" time="120" tween="sine" easing="inout" center="223,178">UnFocus</animation>
+\t\t\t\t\t\t<animation effect="zoom" start="100" end="104" time="90" tween="sine" easing="inout" center="223,178">Focus</animation>
+\t\t\t\t\t\t<animation effect="zoom" start="104" end="100" time="90" tween="sine" easing="inout" center="223,178">UnFocus</animation>
 \t\t\t\t\t\t<top>0</top>
 \t\t\t\t\t\t<include content="LinuxBoxStreamingCardLayout">
 \t\t\t\t\t\t\t<param name="focused" value="true" />
@@ -840,16 +851,16 @@ LINUXBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t<backgroundcolor>background</backgroundcolor>
 \t<controls>
 \t\t<include>DefaultBackground</include>
-\t\t<control type="multiimage">
+\t\t<control type="image">
 \t\t\t<depth>DepthBackground</depth>
 \t\t\t<include>FullScreenDimensions</include>
 \t\t\t<aspectratio>scale</aspectratio>
-\t\t\t<fadetime>300</fadetime>
+\t\t\t<fadetime>180</fadetime>
 \t\t\t<animation effect="zoom" center="auto" end="102,102" time="0" condition="Integer.IsGreater(System.StereoscopicMode,0)">conditional</animation>
-\t\t\t<animation effect="fade" start="0" end="100" time="250">WindowOpen</animation>
-\t\t\t<animation effect="fade" start="100" end="0" time="180">WindowClose</animation>
-\t\t\t<animation effect="fade" time="250">VisibleChange</animation>
-\t\t\t<imagepath background="true" colordiffuse="bg_overlay">$VAR[HomeFanartVar]</imagepath>
+\t\t\t<animation effect="fade" start="0" end="100" time="140">WindowOpen</animation>
+\t\t\t<animation effect="fade" start="100" end="0" time="140">WindowClose</animation>
+\t\t\t<animation effect="fade" time="140">VisibleChange</animation>
+\t\t\t<texture background="true" colordiffuse="bg_overlay">$VAR[HomeFanartVar]</texture>
 \t\t\t<visible>!Player.HasMedia</visible>
 \t\t</control>
 \t\t<control type="image">
@@ -2544,7 +2555,7 @@ LINUXBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<control type="label">
 \t\t\t\t\t<left>64</left>
 \t\t\t\t\t<top>18</top>
-\t\t\t\t\t<width>190</width>
+\t\t\t\t\t<width>180</width>
 \t\t\t\t\t<height>34</height>
 \t\t\t\t\t<font>font25_title</font>
 \t\t\t\t\t<textcolor>white</textcolor>
@@ -2553,16 +2564,16 @@ LINUXBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t<control type="label">
 \t\t\t\t\t<left>64</left>
 \t\t\t\t\t<top>52</top>
-\t\t\t\t\t<width>190</width>
+\t\t\t\t\t<width>154</width>
 \t\t\t\t\t<height>24</height>
 \t\t\t\t\t<font>font10</font>
 \t\t\t\t\t<textcolor>button_focus</textcolor>
 \t\t\t\t\t<label>$LOCALIZE[32005]</label>
 \t\t\t\t</control>
 \t\t\t\t<control type="list" id="9000">
-\t\t\t\t\t<left>276</left>
+\t\t\t\t\t<left>222</left>
 \t\t\t\t\t<top>11</top>
-\t\t\t\t\t<width>1260</width>
+\t\t\t\t\t<width>1264</width>
 \t\t\t\t\t<height>72</height>
 \t\t\t\t\t<orientation>horizontal</orientation>
 \t\t\t\t\t<movement>6</movement>
@@ -2572,67 +2583,69 @@ LINUXBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t<onright>700</onright>
 \t\t\t\t\t<onup>700</onup>
 \t\t\t\t\t<ondown>SetFocus($INFO[Container(9000).ListItem.Property(menu_id)])</ondown>
-\t\t\t\t\t<scrolltime tween="cubic" easing="out">180</scrolltime>
-\t\t\t\t\t<focusedlayout width="156" height="72">
+\t\t\t\t\t<scrolltime tween="cubic" easing="out">120</scrolltime>
+\t\t\t\t\t<focusedlayout width="158" height="72">
 \t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t<left>4</left>
+\t\t\t\t\t\t\t<left>3</left>
 \t\t\t\t\t\t\t<top>8</top>
-\t\t\t\t\t\t\t<width>148</width>
+\t\t\t\t\t\t\t<width>152</width>
 \t\t\t\t\t\t\t<height>56</height>
 \t\t\t\t\t\t\t<texture colordiffuse="16FFFFFF">colors/white.png</texture>
 \t\t\t\t\t\t\t<visible>!Control.HasFocus(9000)</visible>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t<left>4</left>
+\t\t\t\t\t\t\t<left>3</left>
 \t\t\t\t\t\t\t<top>8</top>
-\t\t\t\t\t\t\t<width>148</width>
+\t\t\t\t\t\t\t<width>152</width>
 \t\t\t\t\t\t\t<height>56</height>
 \t\t\t\t\t\t\t<texture colordiffuse="2CFFFFFF">colors/white.png</texture>
 \t\t\t\t\t\t\t<visible>Control.HasFocus(9000)</visible>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t<left>14</left>
+\t\t\t\t\t\t\t<left>12</left>
 \t\t\t\t\t\t\t<top>60</top>
-\t\t\t\t\t\t\t<width>128</width>
+\t\t\t\t\t\t\t<width>134</width>
 \t\t\t\t\t\t\t<height>4</height>
 \t\t\t\t\t\t\t<texture colordiffuse="netflix_accent">colors/white.png</texture>
 \t\t\t\t\t\t\t<visible>String.IsEqual(ListItem.Property(id),netflix)</visible>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t<left>14</left>
+\t\t\t\t\t\t\t<left>12</left>
 \t\t\t\t\t\t\t<top>60</top>
-\t\t\t\t\t\t\t<width>128</width>
+\t\t\t\t\t\t\t<width>134</width>
 \t\t\t\t\t\t\t<height>4</height>
 \t\t\t\t\t\t\t<texture colordiffuse="youtube_accent">colors/white.png</texture>
 \t\t\t\t\t\t\t<visible>String.IsEqual(ListItem.Property(id),youtube)</visible>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="image">
-\t\t\t\t\t\t\t<left>14</left>
+\t\t\t\t\t\t\t<left>12</left>
 \t\t\t\t\t\t\t<top>60</top>
-\t\t\t\t\t\t\t<width>128</width>
+\t\t\t\t\t\t\t<width>134</width>
 \t\t\t\t\t\t\t<height>4</height>
 \t\t\t\t\t\t\t<texture colordiffuse="button_focus">colors/white.png</texture>
 \t\t\t\t\t\t\t<visible>!String.IsEqual(ListItem.Property(id),netflix) + !String.IsEqual(ListItem.Property(id),youtube)</visible>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t\t<left>4</left>
+\t\t\t\t\t\t\t<left>3</left>
 \t\t\t\t\t\t\t<top>8</top>
-\t\t\t\t\t\t\t<width>148</width>
+\t\t\t\t\t\t\t<width>152</width>
 \t\t\t\t\t\t\t<height>52</height>
-\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t<font>font12</font>
+\t\t\t\t\t\t\t<scroll>false</scroll>
 \t\t\t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t\t\t<align>center</align>
 \t\t\t\t\t\t\t<aligny>center</aligny>
 \t\t\t\t\t\t\t<label>$INFO[ListItem.Label]</label>
 \t\t\t\t\t\t</control>
 \t\t\t\t\t</focusedlayout>
-\t\t\t\t\t<itemlayout width="156" height="72">
+\t\t\t\t\t<itemlayout width="158" height="72">
 \t\t\t\t\t\t<control type="label">
-\t\t\t\t\t\t\t<left>4</left>
+\t\t\t\t\t\t\t<left>3</left>
 \t\t\t\t\t\t\t<top>8</top>
-\t\t\t\t\t\t\t<width>148</width>
+\t\t\t\t\t\t\t<width>152</width>
 \t\t\t\t\t\t\t<height>52</height>
-\t\t\t\t\t\t\t<font>font13</font>
+\t\t\t\t\t\t\t<font>font12</font>
+\t\t\t\t\t\t\t<scroll>false</scroll>
 \t\t\t\t\t\t\t<textcolor>grey</textcolor>
 \t\t\t\t\t\t\t<align>center</align>
 \t\t\t\t\t\t\t<aligny>center</aligny>
@@ -2700,24 +2713,24 @@ LINUXBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t</control>
 \t\t\t\t<control type="grouplist" id="700">
 \t\t\t\t\t<orientation>horizontal</orientation>
-\t\t\t\t\t<itemgap>4</itemgap>
-\t\t\t\t\t<left>1544</left>
-\t\t\t\t\t<top>20</top>
-\t\t\t\t\t<width>224</width>
-\t\t\t\t\t<height>54</height>
+\t\t\t\t\t<itemgap>2</itemgap>
+\t\t\t\t\t<left>1488</left>
+\t\t\t\t\t<top>23</top>
+\t\t\t\t\t<width>192</width>
+\t\t\t\t\t<height>48</height>
 \t\t\t\t\t<align>right</align>
 \t\t\t\t\t<onleft>9000</onleft>
 \t\t\t\t\t<ondown>9000</ondown>
 \t\t\t\t\t<control type="radiobutton" id="803">
-\t\t\t\t\t\t<width>52</width>
-\t\t\t\t\t\t<height>52</height>
+\t\t\t\t\t\t<width>46</width>
+\t\t\t\t\t\t<height>46</height>
 \t\t\t\t\t\t<font></font>
 \t\t\t\t\t\t<label>$LOCALIZE[31000]</label>
 \t\t\t\t\t\t<onclick>Fullscreen</onclick>
 \t\t\t\t\t\t<texturefocus colordiffuse="button_focus">buttons/roundbutton-fo.png</texturefocus>
 \t\t\t\t\t\t<texturenofocus />
-\t\t\t\t\t\t<radioposx>11</radioposx>
-\t\t\t\t\t\t<radioposy>11</radioposy>
+\t\t\t\t\t\t<radioposx>8</radioposx>
+\t\t\t\t\t\t<radioposy>8</radioposy>
 \t\t\t\t\t\t<radiowidth>30</radiowidth>
 \t\t\t\t\t\t<radioheight>30</radioheight>
 \t\t\t\t\t\t<textureradioonfocus>icons/now-playing/fullscreen.png</textureradioonfocus>
@@ -2727,15 +2740,15 @@ LINUXBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t<visible>Player.HasMedia + !Player.IsRemote</visible>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="radiobutton" id="805">
-\t\t\t\t\t\t<width>52</width>
-\t\t\t\t\t\t<height>52</height>
+\t\t\t\t\t\t<width>46</width>
+\t\t\t\t\t\t<height>46</height>
 \t\t\t\t\t\t<font></font>
 \t\t\t\t\t\t<label>$LOCALIZE[31000]</label>
 \t\t\t\t\t\t<onclick>ActivateWindow(playercontrols)</onclick>
 \t\t\t\t\t\t<texturefocus colordiffuse="button_focus">buttons/roundbutton-fo.png</texturefocus>
 \t\t\t\t\t\t<texturenofocus />
-\t\t\t\t\t\t<radioposx>11</radioposx>
-\t\t\t\t\t\t<radioposy>11</radioposy>
+\t\t\t\t\t\t<radioposx>8</radioposx>
+\t\t\t\t\t\t<radioposy>8</radioposy>
 \t\t\t\t\t\t<radiowidth>30</radiowidth>
 \t\t\t\t\t\t<radioheight>30</radioheight>
 \t\t\t\t\t\t<textureradioonfocus>icons/now-playing/fullscreen.png</textureradioonfocus>
@@ -2745,15 +2758,15 @@ LINUXBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t<visible>Player.HasMedia + Player.IsRemote + !Player.HasAudio</visible>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="radiobutton" id="801">
-\t\t\t\t\t\t<width>52</width>
-\t\t\t\t\t\t<height>52</height>
+\t\t\t\t\t\t<width>46</width>
+\t\t\t\t\t\t<height>46</height>
 \t\t\t\t\t\t<font></font>
 \t\t\t\t\t\t<label>$LOCALIZE[137]</label>
 \t\t\t\t\t\t<onclick>ActivateWindow(1107)</onclick>
 \t\t\t\t\t\t<texturefocus colordiffuse="button_focus">buttons/roundbutton-fo.png</texturefocus>
 \t\t\t\t\t\t<texturenofocus />
-\t\t\t\t\t\t<radioposx>11</radioposx>
-\t\t\t\t\t\t<radioposy>11</radioposy>
+\t\t\t\t\t\t<radioposx>8</radioposx>
+\t\t\t\t\t\t<radioposy>8</radioposy>
 \t\t\t\t\t\t<radiowidth>30</radiowidth>
 \t\t\t\t\t\t<radioheight>30</radioheight>
 \t\t\t\t\t\t<textureradioonfocus>icons/search.png</textureradioonfocus>
@@ -2762,15 +2775,15 @@ LINUXBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t<textureradiooffnofocus colordiffuse="grey">icons/search.png</textureradiooffnofocus>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="radiobutton" id="802">
-\t\t\t\t\t\t<width>52</width>
-\t\t\t\t\t\t<height>52</height>
+\t\t\t\t\t\t<width>46</width>
+\t\t\t\t\t\t<height>46</height>
 \t\t\t\t\t\t<font></font>
 \t\t\t\t\t\t<label>$LOCALIZE[21417]</label>
 \t\t\t\t\t\t<onclick>ActivateWindow(settings)</onclick>
 \t\t\t\t\t\t<texturefocus colordiffuse="button_focus">buttons/roundbutton-fo.png</texturefocus>
 \t\t\t\t\t\t<texturenofocus />
-\t\t\t\t\t\t<radioposx>11</radioposx>
-\t\t\t\t\t\t<radioposy>11</radioposy>
+\t\t\t\t\t\t<radioposx>8</radioposx>
+\t\t\t\t\t\t<radioposy>8</radioposy>
 \t\t\t\t\t\t<radiowidth>30</radiowidth>
 \t\t\t\t\t\t<radioheight>30</radioheight>
 \t\t\t\t\t\t<textureradioonfocus>icons/settings.png</textureradioonfocus>
@@ -2779,15 +2792,15 @@ LINUXBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t\t<textureradiooffnofocus colordiffuse="grey">icons/settings.png</textureradiooffnofocus>
 \t\t\t\t\t</control>
 \t\t\t\t\t<control type="radiobutton" id="804">
-\t\t\t\t\t\t<width>52</width>
-\t\t\t\t\t\t<height>52</height>
+\t\t\t\t\t\t<width>46</width>
+\t\t\t\t\t\t<height>46</height>
 \t\t\t\t\t\t<font></font>
 \t\t\t\t\t\t<label>$LOCALIZE[33060]</label>
 \t\t\t\t\t\t<onclick>ActivateWindow(shutdownmenu)</onclick>
 \t\t\t\t\t\t<texturefocus colordiffuse="button_focus">buttons/roundbutton-fo.png</texturefocus>
 \t\t\t\t\t\t<texturenofocus />
-\t\t\t\t\t\t<radioposx>11</radioposx>
-\t\t\t\t\t\t<radioposy>11</radioposy>
+\t\t\t\t\t\t<radioposx>8</radioposx>
+\t\t\t\t\t\t<radioposy>8</radioposy>
 \t\t\t\t\t\t<radiowidth>30</radiowidth>
 \t\t\t\t\t\t<radioheight>30</radioheight>
 \t\t\t\t\t\t<textureradioonfocus>icons/power.png</textureradioonfocus>
@@ -2797,15 +2810,28 @@ LINUXBOX_HOME_XML = """<?xml version="1.0" encoding="UTF-8"?>
 \t\t\t\t\t</control>
 \t\t\t\t</control>
 \t\t\t\t<control type="label">
-\t\t\t\t\t<left>1776</left>
-\t\t\t\t\t<top>26</top>
-\t\t\t\t\t<width>96</width>
-\t\t\t\t\t<height>42</height>
+\t\t\t\t\t<left>1680</left>
+\t\t\t\t\t<top>18</top>
+\t\t\t\t\t<width>216</width>
+\t\t\t\t\t<height>34</height>
 \t\t\t\t\t<font>font13</font>
+\t\t\t\t\t<scroll>false</scroll>
 \t\t\t\t\t<textcolor>white</textcolor>
 \t\t\t\t\t<align>right</align>
 \t\t\t\t\t<aligny>center</aligny>
 \t\t\t\t\t<label>$INFO[System.Time]</label>
+\t\t\t\t</control>
+\t\t\t\t<control type="label">
+\t\t\t\t\t<left>1680</left>
+\t\t\t\t\t<top>52</top>
+\t\t\t\t\t<width>216</width>
+\t\t\t\t\t<height>24</height>
+\t\t\t\t\t<font>font10</font>
+\t\t\t\t\t<scroll>false</scroll>
+\t\t\t\t\t<textcolor>grey</textcolor>
+\t\t\t\t\t<align>right</align>
+\t\t\t\t\t<aligny>center</aligny>
+\t\t\t\t\t<label>$INFO[System.CPUTemperature] • $INFO[System.FreeMemory]</label>
 \t\t\t\t</control>
 \t\t\t</control>
 \t\t</control>
@@ -3163,6 +3189,11 @@ def _patch_dialog_button_menu_xml(xml_text: str) -> str:
         "\t\t\t\t\t<item>\n"
         "\t\t\t\t\t\t<label>$LOCALIZE[32004]</label>\n"
         "\t\t\t\t\t\t<onclick>Quit()</onclick>\n"
+        "\t\t\t\t\t</item>\n"
+        "\t\t\t\t\t<item>\n"
+        "\t\t\t\t\t\t<label>$LOCALIZE[32090]</label>\n"
+        "\t\t\t\t\t\t<onclick>Dialog.Close(shutdownmenu)</onclick>\n"
+        "\t\t\t\t\t\t<onclick>ActivateWindow(10025,&quot;plugin://plugin.video.linuxbox.ytfree/&quot;,return)</onclick>\n"
         "\t\t\t\t\t</item>\n"
         "\t\t\t\t\t<item>\n"
         "\t\t\t\t\t\t<label>$LOCALIZE[32072]</label>\n"
@@ -4926,6 +4957,7 @@ def patch_guisettings(
 
     alsa_device = _get_runtime_var("LINUXBOX_ALSA_HDMI_DEVICE", ALSA_HDMI_DEFAULT_DEVICE, runtime_env_path)
     sample_rate = str(_get_runtime_int("LINUXBOX_AUDIO_SAMPLE_RATE", 48000, 44100, 192000, runtime_env_path))
+    cache_mb = _get_runtime_int("LINUXBOX_KODI_CACHE_MB", 40, 16, 128, runtime_env_path)
     kodi_lang, kodi_country = _resolve_kodi_locale(home_dir, runtime_env_path)
 
     desired: dict[str, str] = {
@@ -4942,12 +4974,27 @@ def patch_guisettings(
         "videoplayer.useprimedecoder": "true",
         "videoplayer.useprimedecoderforhw": "true",
         "videoplayer.useprimerenderer": "0",
-        "videoplayer.hqscalers": "20",
+        "videoplayer.hqscalers": "100",
+        "videoplayer.prefervaapirender": "false",
+        "videoplayer.usevaapi": "false",
         "videoscreen.hwscalingfilter": "true",
+        "filecache.buffermode": "1",
+        "filecache.memorysize": str(_kodi_filecache_memory_step(cache_mb)),
+        "filecache.readfactor": "700",
+        "filecache.chunksize": "262144",
         "services.webserver": "true",
         "services.webserverport": str(_SSOT_NET.get("kodi_jsonrpc_port", 8085)),
         "services.webserverauthentication": "false",
         "services.esenabled": "true",
+    }
+    ensure_present_ids = {
+        "filecache.buffermode",
+        "filecache.memorysize",
+        "filecache.readfactor",
+        "filecache.chunksize",
+        "videoplayer.hqscalers",
+        "videoplayer.prefervaapirender",
+        "videoplayer.usevaapi",
     }
     if kodi_lang:
         desired["locale.language"] = kodi_lang
@@ -4966,8 +5013,11 @@ def patch_guisettings(
     tree = ET.parse(gui_path)
     root = tree.getroot()
     changed = False
+    seen_ids: set[str] = set()
     for el in root.findall(".//setting"):
         sid = el.attrib.get("id", "")
+        if sid:
+            seen_ids.add(sid)
         if sid == "audiooutput.audiodevice":
             cur_dev = (el.text or "").strip()
             already_alsa_hdmi = (
@@ -5003,6 +5053,13 @@ def patch_guisettings(
             el.attrib["default"] = "true"
             changed = True
 
+    if len(seen_ids) >= 5:
+        for sid in sorted(ensure_present_ids):
+            if sid not in seen_ids and sid in desired:
+                new_el = ET.SubElement(root, "setting", {"id": sid, "default": "false"})
+                new_el.text = desired[sid]
+                changed = True
+
     wall_viewmode = "66036"  # (1 << 16) | 500 -> View_500_Wall (VIEW_TYPE_LIST)
     for tag in (
         "videofiles",
@@ -5028,9 +5085,40 @@ def patch_guisettings(
     return "ok"
 
 
+def _optimize_sqlite_wal(home_dir: Path) -> None:
+    """Enable WAL + synchronous=NORMAL on existing Kodi/SlyGuy SQLite DBs without altering rows/tokens."""
+    db_dir = home_dir / ".kodi" / "userdata" / "Database"
+    candidates: list[Path] = []
+    if db_dir.is_dir():
+        for name in ("Addons33.db", "Textures13.db", "ViewModes6.db"):
+            candidates.append(db_dir / name)
+        candidates.extend(sorted(db_dir.glob("MyVideos*.db")))
+    candidates.append(
+        home_dir / ".kodi" / "userdata" / "addon_data" / "script.module.slyguy" / "settings.db"
+    )
+    for db_p in candidates:
+        if not db_p.is_file():
+            continue
+        con = None
+        try:
+            con = sqlite3.connect(str(db_p), timeout=2.0)
+            con.execute("PRAGMA journal_mode=WAL;")
+            con.execute("PRAGMA synchronous=NORMAL;")
+            con.commit()
+        except (sqlite3.Error, OSError):
+            pass
+        finally:
+            if con is not None:
+                try:
+                    con.close()
+                except sqlite3.Error:
+                    pass
+
+
 def sync_addons_db(home_dir: Path) -> str:
     """Habilita add-ons binarios de sistema e add-ons instalados em Addons33.db."""
     obsolete_addons = ("skin.alpinebox", "service.alpinebox.accounts", "plugin.video.alpinebox.ytfree")
+    _optimize_sqlite_wal(home_dir)
     db_path = home_dir / ".kodi" / "userdata" / "Database" / "Addons33.db"
     if not db_path.is_file():
         return "absent"
@@ -5085,6 +5173,7 @@ def sync_addons_db(home_dir: Path) -> str:
                     (aid, now_str, now_str),
                 )
                 inserted += 1
+        cur.execute("UPDATE installed SET enabled=1, disabledReason=0 WHERE addonID='service.xbmc.versioncheck' AND (enabled != 1 OR disabledReason != 0)")
         con.commit()
     finally:
         con.close()
@@ -5105,13 +5194,16 @@ def _should_upgrade_existing(target: Path, userdata: Path, key: str, home_dir: P
     if key == "advancedsettings.xml":
         return (
             "<imageres>" not in txt
-            or "<imageres>540</imageres>" in txt
-            or "<fanartres>720</fanartres>" in txt
+            or "<imageres>720</imageres>" in txt
+            or "<fanartres>1080</fanartres>" in txt
+            or "<smartredraw>true</smartredraw>" not in txt
+            or "<splash>true</splash>" in txt
             or "<algorithmdirtyregions>1</algorithmdirtyregions>" in txt
             or "<algorithmdirtyregions>2</algorithmdirtyregions>" in txt
             or "<nofliptimeout>" not in txt
             or "<memorysize>31457280</memorysize>" in txt
             or "<chunksize>" not in txt
+            or "<chunksize>131072</chunksize>" in txt
         )
     if key == "inputstream.adaptive/settings.xml":
         return ">720p<" in txt
@@ -5405,7 +5497,7 @@ def sync_extlinux_boot_menu(
                 f"TIMEOUT {eff_timeout}",
                 f"DEFAULT {default_label}",
                 "",
-                *_fmt_entry("LinuxTV_Kodi", "LinuxTV (Kodi GBM + Mali-400)", primary_fdt, "linuxtv"),
+                *_fmt_entry("LinuxTV_Kodi", "LinuxTV (Kodi GBM + HW GPU/VPU)", primary_fdt, "linuxtv"),
                 "",
                 *_fmt_entry("PCBox_Desktop", "PCBox Desktop (E16 + Hub)", primary_fdt, "pcbox"),
                 "",

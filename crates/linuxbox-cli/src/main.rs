@@ -7,6 +7,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 
 use linuxbox_cli::builder_cmd::{run_build_with_options, run_flash, BuildOptions, BuildTarget, RunnerKind};
 use linuxbox_cli::context::AppContext;
+use linuxbox_cli::daemon_build::{build_daemon_for_arch, musl_target_for_arch};
 use linuxbox_cli::discover::discover_box;
 use linuxbox_cli::dtb::extract_dtbs_from_image;
 use linuxbox_cli::init_cmd::{run_init, InitOptions};
@@ -219,6 +220,11 @@ pub enum Commands {
     Dev {
         #[command(subcommand)]
         action: DevAction,
+    },
+    /// Cross-compile static native linuxbox-daemon binary for target board arch
+    BuildDaemon {
+        #[arg(long)]
+        arch: Option<String>,
     },
 }
 
@@ -484,6 +490,25 @@ fn dispatch(
         Commands::Dev { action } => {
             with_ctx(root_opt, cfg_opt, cli_lang, |ctx| handle_dev(ctx, action))?
         }
+        Commands::BuildDaemon { arch } => with_ctx(root_opt, cfg_opt, cli_lang, |ctx| {
+            let target_arch = arch
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&ctx.board.arch);
+            let triple = musl_target_for_arch(target_arch).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Unsupported target architecture '{target_arch}' for static linuxbox-daemon build"
+                )
+            })?;
+            let bin_path = build_daemon_for_arch(&ctx.root, target_arch)?;
+            let size = std::fs::metadata(&bin_path).map(|m| m.len()).unwrap_or(0);
+            println!(
+                "Built linuxbox-daemon ({triple}, {size} bytes): {}",
+                bin_path.display()
+            );
+            Ok(())
+        })?,
     }
     Ok(())
 }

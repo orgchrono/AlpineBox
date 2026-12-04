@@ -14,7 +14,7 @@ background_color = #1e293b 90
 border_color = #38bdf8 90
 
 # Panel
-panel_items = PPPPTSC
+panel_items = PPPPPTSC
 panel_size = 100% 34
 panel_margin = 0 0
 panel_padding = 6 2 6
@@ -58,6 +58,14 @@ button_font = DejaVu Sans Bold 9
 button_font_color = #34d399 100
 button_padding = 8 2
 button_background_id = 0
+
+button = new
+button_text = LinuxTV
+button_lclick_command = /usr/local/bin/mode-switch linuxtv
+button_font = DejaVu Sans Bold 9
+button_font_color = #38bdf8 100
+button_padding = 8 2
+button_background_id = 2
 
 # Taskbar
 taskbar_mode = single_desktop

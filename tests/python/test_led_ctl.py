@@ -1455,6 +1455,112 @@ net_eth_idle = net_green
         finally:
             os.unlink(tmp_path)
 
+    def test_run_daemon_deduplicates_static_snapshots_and_compile_schedule(self):
+        with tempfile.TemporaryDirectory() as td:
+            conf_path = os.path.join(td, "leds.conf")
+            pid_path = os.path.join(td, "led.pid")
+            mode_path = os.path.join(td, "session_mode")
+            with open(conf_path, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("[global]\npreset = standard\npower_mode = green_pure\nnet_mode = activity\n")
+            with open(mode_path, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("linuxtv\n")
+
+            class FakeGpio:
+                def __init__(self, protected_pins):
+                    self.protected = set(protected_pins)
+                    self.handles = {}
+
+                def set_state(self, chip, line, state):
+                    if state != "hiz":
+                        self.handles[(chip, line)] = 100 + line
+                    return True
+
+                def release_pin(self, chip, line):
+                    self.handles.pop((chip, line), None)
+
+                def close_all(self):
+                    self.handles.clear()
+
+            class FakePwm:
+                def __init__(self, gpio, freq_hz=60.0):
+                    self.started = False
+                    self.stopped = False
+
+                def start(self):
+                    self.started = True
+
+                def stop(self):
+                    self.stopped = True
+
+            # Verify _compile_schedule pre-builds duty stages sorted by duty
+            pwm_real = btv_led_ctl.PwmController(FakeGpio(()), freq_hz=50.0)
+            all_hfds, stages = pwm_real._compile_schedule(
+                [("gpiochip3", 21, 35), ("gpiochip2", 8, 25)]
+            )
+            self.assertEqual(len(all_hfds), 2)
+            self.assertEqual(len(stages), 2)
+            self.assertAlmostEqual(stages[0][0], 0.02 * 0.25, places=6)
+            self.assertAlmostEqual(stages[1][0], 0.02 * 0.35, places=6)
+
+            handlers = {}
+            wait_calls = {"n": 0}
+
+            class FakeEvent:
+                def wait(self, timeout=None):
+                    wait_calls["n"] += 1
+                    if wait_calls["n"] >= 3 and btv_led_ctl.signal.SIGTERM in handlers:
+                        handlers[btv_led_ctl.signal.SIGTERM](btv_led_ctl.signal.SIGTERM, None)
+                    return False
+
+                def set(self):
+                    pass
+
+                def clear(self):
+                    pass
+
+            snap_calls = []
+
+            def fake_snap(*args, **kwargs):
+                snap_calls.append(kwargs.get("state_override"))
+
+            with mock.patch.object(btv_led_ctl, "CONF_FILE", conf_path), \
+                 mock.patch.object(btv_led_ctl, "PID_FILE", pid_path), \
+                 mock.patch.object(btv_led_ctl, "SESSION_MODE_FILE", mode_path), \
+                 mock.patch.object(btv_led_ctl, "stop_other_daemons"), \
+                 mock.patch.object(btv_led_ctl, "release_kernel_gpio_leds"), \
+                 mock.patch.object(btv_led_ctl, "GpioClient", FakeGpio), \
+                 mock.patch.object(btv_led_ctl, "PwmController", FakePwm), \
+                 mock.patch.object(btv_led_ctl.threading, "Event", FakeEvent), \
+                 mock.patch.object(btv_led_ctl.signal, "signal", side_effect=lambda s, h: handlers.__setitem__(s, h)), \
+                 mock.patch.object(btv_led_ctl, "read_net_ifaces", return_value={"eth0": {"kind": "wired", "carrier": True, "operstate": "up", "bytes": 0}}), \
+                 mock.patch.object(btv_led_ctl, "read_ifaces_with_ipv4", return_value={"eth0"}), \
+                 mock.patch.object(btv_led_ctl, "read_default_route_ifaces", return_value=["eth0"]), \
+                 mock.patch.object(btv_led_ctl, "read_soc_temp_mc", return_value=52000), \
+                 mock.patch.object(btv_led_ctl, "read_power_state", return_value="wake"), \
+                 mock.patch.object(btv_led_ctl, "apply_snapshot", side_effect=fake_snap):
+                btv_led_ctl.run_daemon()
+
+            self.assertEqual(wait_calls["n"], 3)
+            self.assertEqual(snap_calls, ["wake"])
+
+    def test_soc_aware_gpio_limits_and_bus_protection(self):
+        # RK3229 (and empty default) keeps RK322x critical bus pins and gpiochip0..3 (<32)
+        self.assertTrue(btv_led_ctl.is_rk322x_soc("RK3229"))
+        self.assertIsNone(btv_led_ctl._parse_chip_line("gpiochip4:10", soc="RK3229"))
+        self.assertIsNone(btv_led_ctl._parse_chip_line("gpiochip0:75", soc="RK3229"))
+        gpio_rk = btv_led_ctl.GpioClient([], soc="RK3229")
+        self.assertIn(("gpiochip1", 22), gpio_rk.protected)
+        self.assertFalse(gpio_rk.set_state("gpiochip1", 22, "high"))
+
+        # Non-RK322x SoCs (Amlogic S905X3 / Allwinner H616) allow expanded banks and lines
+        for soc in ("S905X3", "H616"):
+            self.assertFalse(btv_led_ctl.is_rk322x_soc(soc))
+            self.assertEqual(btv_led_ctl._parse_chip_line("gpiochip4:10", soc=soc), ("gpiochip4", 10))
+            self.assertEqual(btv_led_ctl._parse_chip_line("gpiochip0:75", soc=soc), ("gpiochip0", 75))
+            gpio_other = btv_led_ctl.GpioClient([("gpiochip1", 3)], soc=soc)
+            self.assertNotIn(("gpiochip1", 22), gpio_other.protected)
+            self.assertIn(("gpiochip1", 3), gpio_other.protected)
+
 
 if __name__ == "__main__":
     unittest.main()

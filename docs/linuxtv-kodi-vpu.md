@@ -2,7 +2,7 @@
 
 > Language: **English** · [Português (Brasil)](i18n/pt-BR/README.md) · [Español](i18n/es/README.md) · [Blueprint](ABOUT.md)
 
-**LinuxTV** is LinuxBox's primary 10-foot full-screen media center mode powered by **Kodi 21 Omega (DRM/GBM)** running natively on mainline Rockchip RK322x drivers. In **`LinuxBox Fusion`**, **LinuxTV** is the default boot session (`DEFAULT LinuxTV_Kodi`) sharing the same single-rootfs eMMC install with **PCBox (`E16 + Web Hub :8080`)**, switching on demand in ~3 seconds (`mode-switch pcbox` / `linuxtv`, Kodi Home/Power menu, or IR `BTN_MOUSE` / `KEY_TV`). Dedicated **`LinuxBox TV`** installs omit X11/E16 completely for an even slimmer TV appliance (`~285 MB` est. RAM).
+**LinuxTV** is LinuxBox's primary 10-foot full-screen media center mode powered by **Kodi 21 Omega (DRM/GBM)** running natively on mainline Rockchip RK322x drivers. In **`LinuxBox Fusion`**, **LinuxTV** is the default boot session (`DEFAULT LinuxTV_Kodi`) sharing the same single-rootfs eMMC install with **PCBox (`E16 + Web Hub :8080`)**, switching on demand in ~3 seconds (`mode-switch pcbox` / `linuxtv`, Kodi Home/Power menu, or IR `KEY_F6` / `KEY_TV`). Dedicated **`LinuxBox TV`** installs omit X11/E16 completely for an even slimmer TV appliance (`~285 MB` est. RAM).
 
 ---
 
@@ -94,7 +94,7 @@ cargo run -p linuxbox-cli -- --config linuxbox.toml screen --mode kodi --host <B
 - **Direct `/dev/lirc0` Scancode Bypass & `elogind` Power Guard**: `ir-mouse-daemon` reads raw `LIRC_MODE_SCANCODE` packets alongside `/dev/input/event*` (falling back gracefully cleanly), while `/etc/elogind/logind.conf.d/10-linuxbox-power.conf` (`HandlePowerKey=ignore`) prevents premature suspend on hardware `KEY_POWER`.
 - **Dynamic Hot-Reload Overrides (`/etc/linuxbox/ir-overrides.json`)**: buttons mapped via Kodi (`$LOCALIZE[32097]`) or Web Hub `/dev` override defaults immediately with protected D-Pad/OK/Back/Backspace guards.
 - **LinuxTV vs PCBox mode-aware defaults (`btv-e9-nec`)**:
-  - `BTN_MOUSE` / `KEY_F6`: switches `LinuxTV -> PCBox` (`mode:pcbox`) when in Kodi, or toggles virtual mouse cursor (`pcbox:toggle_mouse`) inside PCBox.
+  - `KEY_F6` (the remote's Mouse button, scancodes `0x404046`/`0x404047`): switches `LinuxTV -> PCBox` (`mode:pcbox`) when in Kodi, or toggles virtual mouse cursor (`pcbox:toggle_mouse`) inside PCBox.
   - `KEY_TV` / `KEY_VIDEO`: opens Live TV / YouTube Livre inside LinuxTV, or switches straight back `PCBox -> LinuxTV` (`mode:linuxtv`).
   - `KEY_HOME` / `KEY_CONFIG` / `KEY_SETUP` / `KEY_MENU`: context-appropriate actions (`kodi:home`/`kodi:accounts`/`kodi:context_menu` via JSON-RPC window awareness vs `pcbox:web_hub`/`pcbox:settings`/`pcbox:app_menu`).
   - `KEY_POWER` (`0x40404d`): `standby_3tap_poweroff` (1 press toggles Wake ↔ Standby HDMI+LED; 3 taps within `3000 ms` triggers `led-ctl --shutdown` + `/sbin/poweroff`).

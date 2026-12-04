@@ -31,6 +31,37 @@ fn validate_semantic_target<'a>(role_name: &str, raw_target: &'a str) -> Result<
     Ok(target_state)
 }
 
+fn is_valid_cpu_list(raw: &str) -> bool {
+    if raw.is_empty() {
+        return false;
+    }
+    raw.split(',').all(|seg| {
+        if let Some((start, end)) = seg.split_once('-') {
+            !start.is_empty()
+                && !end.is_empty()
+                && start.chars().all(|c| c.is_ascii_digit())
+                && end.chars().all(|c| c.is_ascii_digit())
+        } else {
+            !seg.is_empty() && seg.chars().all(|c| c.is_ascii_digit())
+        }
+    })
+}
+
+fn validate_irq_rule_target(target: &str) -> bool {
+    matches!(
+        target,
+        "net" | "storage" | "display" | "gpu_vpu" | "usb_dma" | "skip" | "last" | "big" | "little"
+    ) || is_valid_cpu_list(target)
+}
+
+fn is_valid_kernel_module_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
 fn validate_gpio_pin(
     soc: &str,
     owner: &str,
@@ -164,6 +195,40 @@ pub fn validate_all(
         return Err(SchemaError::Validation(format!(
             "swappiness ({swappiness}) must be <= 100"
         )));
+    }
+
+    for (idx, rule) in board.performance.irq_rules.iter().enumerate() {
+        let pat = rule.pattern.trim();
+        if pat.is_empty() || rule.pattern.chars().any(|c| matches!(c, '\n' | '\r' | '\t')) {
+            return Err(SchemaError::Validation(format!(
+                "Invalid board.performance.irq_rules[{idx}].pattern '{}': must be non-empty single line without tabs",
+                rule.pattern
+            )));
+        }
+        let tgt = rule.target.trim();
+        if !validate_irq_rule_target(tgt) {
+            return Err(SchemaError::Validation(format!(
+                "Invalid board.performance.irq_rules[{idx}].target '{}': expected logical class (net/storage/display/gpu_vpu/usb_dma/skip/last/big/little) or CPU list (e.g. 1 or 2-3)",
+                rule.target
+            )));
+        }
+    }
+
+    for (idx, m) in board.boot.kernel_modules.iter().enumerate() {
+        if !is_valid_kernel_module_name(m) {
+            return Err(SchemaError::Validation(format!(
+                "Invalid board.boot.kernel_modules[{idx}] '{}': use 1..64 ASCII letters, digits, '_' or '-'",
+                m
+            )));
+        }
+    }
+    for (idx, m) in board.ir.driver_modules.iter().enumerate() {
+        if !is_valid_kernel_module_name(m) {
+            return Err(SchemaError::Validation(format!(
+                "Invalid board.ir.driver_modules[{idx}] '{}': use 1..64 ASCII letters, digits, '_' or '-'",
+                m
+            )));
+        }
     }
 
     let protected: HashSet<(&str, u32)> = board

@@ -25,6 +25,7 @@ cma_mb = 256
 xorg_driver = "modesetting"
 uart_earlycon = "uart8250,mmio32,0xff130000"
 uart_console = "ttyS2,1500000n8"
+kernel_modules = ["dw_hdmi", "dw_hdmi_rockchip", "rockchipdrm", "lima", "panfrost", "hantro_vpu", "rkvdec", "cpufreq-dt", "ir_nec_decoder", "uinput"]
 
 [audio]
 alsa_hdmi_device = "ALSA:default"
@@ -68,3 +69,4 @@ remote = "generic-android-tvbox"
 keymap = "linuxbox_remote.toml"
 protocol = "nec"
 power_scancodes = [0x140, 0x40404d]
+driver_modules = ["gpio_ir_recv", "ir_nec_decoder", "uinput"]

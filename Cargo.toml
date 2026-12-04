@@ -1,9 +1,18 @@
 [workspace]
 resolver = "2"
-members = ["crates/linuxbox-i18n", "crates/linuxbox-schema", "crates/linuxbox-cli"]
+members = ["crates/linuxbox-i18n", "crates/linuxbox-schema", "crates/linuxbox-cli", "crates/linuxbox-daemon"]
 
 [workspace.package]
 version = "0.2.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/orgchrono/LinuxBox"
+
+[profile.release-target]
+inherits = "release"
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+

@@ -250,3 +250,7 @@ s32095 = "Google API setup & free topics"
 s32096 = "Browse channels & all add-ons"
 s32097 = "IR Remote Mapping"
 s32098 = "Developer Mode & Hardware"
+
+[splash]
+loading_pcbox = "Loading PCBox"
+loading_linuxtv = "Loading LinuxTV"

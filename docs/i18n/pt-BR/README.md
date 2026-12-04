@@ -49,7 +49,7 @@ No Windows, `linuxbox flash` integra **WSL2 (`usbipd-win`) + `rkdeveloptool` (`d
 
 - **Abrindo o PCBox pelo LinuxTV (~3 s):**
   - Na tela inicial ou menu Energia do Kodi (`skin.linuxbox`): selecione **Abrir PCBox (Desktop E16)** / **PCBox (Desktop)**.
-  - No controle IR (`remotes/btv-e9-nec.toml`): pressione **Mouse** (`BTN_MOUSE` / `KEY_F6`) no LinuxTV para abrir o PCBox, e **TV** (`KEY_TV`) ou **Filme/Cinema** (`KEY_VIDEO`) no PCBox para voltar ao LinuxTV.
+  - No controle IR (`remotes/btv-e9-nec.toml`): pressione **Mouse** (`KEY_F6`) no LinuxTV para abrir o PCBox, e **TV** (`KEY_TV`) ou **Filme/Cinema** (`KEY_VIDEO`) no PCBox para voltar ao LinuxTV.
   - Via **Web Hub** (`http://box.local:8080`) ou SSH (`sudo mode-switch pcbox` / `sudo mode-switch linuxtv`).
 - **Suas contas ficam preservadas:** atualizações OTA (`linuxbox deploy --host <IP> --skip-packages`) mantêm intactos os bancos de **Disney+**, **Netflix** e **YouTube**.
 - **Idiomas e Kodi Account Router (`service.linuxbox.accounts` + `plugin.video.linuxbox.ytfree`):** tradução nativa em **Português (Brasil)**, **English** e **Español**, QR Code offline automático em ativações (`LinuxBoxQR.*`), assistente Google/YouTube API v3 (`http://box.local:8080/accounts#google`, interceptando `key.requirement`), **YouTube Livre (Sem API)**, cofre `~/.config/linuxbox/accounts.json` e upload de `NFAuthenticationKey.key` (Netflix).

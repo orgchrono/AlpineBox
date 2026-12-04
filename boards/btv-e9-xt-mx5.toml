@@ -25,6 +25,22 @@ cma_mb = 128
 xorg_driver = "fbdev"
 uart_earlycon = "uart8250,mmio32,0x11030000"
 uart_console = "ttyS2,115200n8"
+kernel_modules = [
+  "phy_rockchip_inno_hdmi",
+  "dw_hdmi",
+  "dw_hdmi_rockchip",
+  "rockchipdrm",
+  "lima",
+  "rockchip_rga",
+  "rockchip_vdec",
+  "hantro_vpu",
+  "cpufreq-dt",
+  "rockchip_ir",
+  "ir_nec_decoder",
+  "rockchip_saradc",
+  "industrialio",
+  "uinput",
+]
 
 [audio]
 alsa_hdmi_device = "ALSA:default|Default (HDMI 100c0000.i2s0-i2s-hifi i2s-hifi-0)"
@@ -50,9 +66,9 @@ blacklist_modules = ["ssv6051", "uio", "uio_pdrv_genirq"]
 blacklist_cpufreq = false
 
 [memory]
-default_zram_mb = 384
+default_zram_mb = 512
 zram_algo = "lz4"
-swappiness = 35
+swappiness = 80
 disable_emmc_swap = true
 
 [buttons]
@@ -68,6 +84,7 @@ remote = "btv-e9-nec"
 keymap = "btv_e9.toml"
 protocol = "nec"
 power_scancodes = [0x140, 0x145, 0x00ff40, 0xfe0140, 0xfb0408, 0x40404d]
+driver_modules = ["rockchip_ir", "ir_nec_decoder", "uinput"]
 
 [[protected_gpios]]
 chip = "gpiochip1"

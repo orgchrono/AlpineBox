@@ -9,7 +9,7 @@ const LOCALE_FILES: &[(&str, &str, &str)] = &[
     ("EsEs", "es-ES", "es-ES.toml"),
 ];
 
-const EXPECTED_SECTIONS: &[&str] = &["cli", "tui", "errors", "ir", "netflix", "webhub", "kodi"];
+const EXPECTED_SECTIONS: &[&str] = &["cli", "tui", "errors", "ir", "netflix", "webhub", "kodi", "splash"];
 
 type LocaleSections = BTreeMap<String, BTreeMap<String, String>>;
 

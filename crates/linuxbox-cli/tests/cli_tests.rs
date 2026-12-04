@@ -167,6 +167,7 @@ fn builds_ota_tar_with_expected_critical_files() {
         "rootfs/etc/linuxbox/leds.conf",
         "rootfs/etc/linuxbox/linuxbox-leds-overlay.dts",
         "rootfs/etc/linuxbox/ir-actions.json",
+        "rootfs/etc/linuxbox/irq-policy.conf",
         "rootfs/etc/linuxbox/default-mode",
         "rootfs/etc/linuxbox/edition.json",
         "rootfs/etc/linuxbox/remote.json",
@@ -181,10 +182,14 @@ fn builds_ota_tar_with_expected_critical_files() {
         "rootfs/etc/init.d/ir-remote",
         "rootfs/etc/init.d/leds-early",
         "rootfs/etc/init.d/boot-ready",
+        "rootfs/etc/modules-load.d/linuxbox.conf",
+        "rootfs/etc/modprobe.d/linuxbox.conf",
         "rootfs/usr/local/bin/autologin",
         "rootfs/usr/local/bin/start-desktop",
         "rootfs/usr/local/bin/open-url",
         "rootfs/usr/local/bin/led-ctl",
+        "rootfs/usr/local/bin/irq-balance",
+        "rootfs/usr/local/src/linuxbox/linuxbox-led-pwm.c",
         "rootfs/usr/local/bin/theme-switcher",
         "rootfs/usr/local/bin/settings-gui",
         "rootfs/usr/local/bin/app-menu",
@@ -196,6 +201,8 @@ fn builds_ota_tar_with_expected_critical_files() {
     ] {
         assert!(names.contains(required), "Missing '{required}' in OTA tarball");
     }
+    assert!(!names.contains("rootfs/etc/modules-load.d/linuxbox-rk3229.conf"));
+    assert!(!names.contains("rootfs/etc/modprobe.d/linuxbox-rk3229.conf"));
     assert!(
         dir_modes.iter().any(|(p, _)| p.trim_end_matches('/') == "rootfs/usr/share/backgrounds"),
         "Missing rootfs/usr/share/backgrounds directory in OTA tarball"
@@ -217,9 +224,10 @@ fn builds_ota_tar_with_expected_critical_files() {
     assert!(!leds_desktop.contains("http://localhost:8080/leds"));
 
     let tint2rc = fs::read_to_string(root.join("assets/desktop/tint2rc")).unwrap();
-    assert!(tint2rc.contains("panel_items = PPPPTSC"));
+    assert!(tint2rc.contains("panel_items = PPPPPTSC"));
     assert!(tint2rc.contains("/usr/local/bin/app-menu"));
     assert!(tint2rc.contains("/usr/local/bin/settings-gui"));
+    assert!(tint2rc.contains("/usr/local/bin/mode-switch linuxtv"));
     assert!(!tint2rc.contains("http://localhost:8080/settings"));
 }
 
@@ -255,7 +263,7 @@ fn builds_ssh_test_runner_script_with_embedded_spec() {
     assert!(script.contains("check_chronyd_running"));
     assert!(script.contains("check_default_services_healthy"));
     assert!(script.contains("\"linuxtv\""));
-    assert!(script.contains("check_gpu_mali400_gbm"));
+    assert!(script.contains("check_gpu_hw_gbm"));
     assert!(script.contains("check_kodi_jsonrpc_alive"));
     assert!(script.contains("check_widevine_cdm_valid"));
     assert!(script.contains("check_cma_reserved"));
@@ -834,5 +842,49 @@ fn generates_multi_arm_board_scaffolds_and_ranks_board_matches() {
 
     let s905_matches = match_boards_against_probe(&root.join("boards"), &s905_rep).unwrap();
     assert_eq!(s905_matches[0].id, "amlogic-s905x3");
+}
+
+#[test]
+fn maps_board_arches_to_musl_daemon_targets() {
+    use linuxbox_cli::daemon_build::{daemon_binary_path, musl_target_for_arch};
+
+    assert_eq!(
+        musl_target_for_arch("armv7"),
+        Some("armv7-unknown-linux-musleabihf")
+    );
+    assert_eq!(
+        musl_target_for_arch("armhf"),
+        Some("armv7-unknown-linux-musleabihf")
+    );
+    assert_eq!(
+        musl_target_for_arch("aarch64"),
+        Some("aarch64-unknown-linux-musl")
+    );
+    assert_eq!(
+        musl_target_for_arch("arm64"),
+        Some("aarch64-unknown-linux-musl")
+    );
+    assert_eq!(
+        musl_target_for_arch("x86_64"),
+        Some("x86_64-unknown-linux-musl")
+    );
+    assert_eq!(
+        musl_target_for_arch("amd64"),
+        Some("x86_64-unknown-linux-musl")
+    );
+    assert_eq!(
+        musl_target_for_arch("riscv64"),
+        Some("riscv64gc-unknown-linux-musl")
+    );
+    assert_eq!(musl_target_for_arch("mips64"), None);
+
+    let root = repo_root();
+    let expected = root
+        .join("target")
+        .join("aarch64-unknown-linux-musl")
+        .join("release-target")
+        .join("linuxbox-daemon");
+    assert_eq!(daemon_binary_path(&root, "arm64"), Some(expected));
+    assert_eq!(daemon_binary_path(&root, "unknown"), None);
 }
 

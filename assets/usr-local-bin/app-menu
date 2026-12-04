@@ -242,6 +242,17 @@ def show_gtk_menu():
         color: #38bdf8;
         font-weight: bold;
     }
+    .lb-search {
+        margin: 6px 8px 4px 8px;
+        background-color: #1e293b;
+        color: #f8fafc;
+        border: 1px solid #334155;
+        border-radius: 6px;
+        padding: 6px 8px;
+    }
+    .lb-search:focus {
+        border-color: #38bdf8;
+    }
     .lb-cat-col {
         background-color: #111827;
         border-right: 1px solid #1e293b;
@@ -350,6 +361,11 @@ def show_gtk_menu():
     hdr.pack_end(btn_close, False, False, 0)
     outer.pack_start(hdr, False, False, 0)
 
+    search = Gtk.SearchEntry()
+    search.set_placeholder_text("Filtrar aplicativos...")
+    search.get_style_context().add_class("lb-search")
+    outer.pack_start(search, False, False, 0)
+
     body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
     outer.pack_start(body, True, True, 0)
 
@@ -367,31 +383,70 @@ def show_gtk_menu():
 
     cat_buttons = {}
     cat_map = {name: items for name, items in MENU_CATEGORIES}
+    default_cat = "Midia e TV" if "Midia e TV" in cat_map else MENU_CATEGORIES[0][0]
+    current_cat = [default_cat]
+    first_match = [None]
+
+    def _render_items(entries):
+        first_match[0] = entries[0][1] if entries else None
+        for child in list(items_box.get_children()):
+            items_box.remove(child)
+        if not entries:
+            lbl_empty = Gtk.Label(label="Nenhum aplicativo encontrado.", xalign=0)
+            lbl_empty.set_opacity(0.65)
+            items_box.pack_start(lbl_empty, False, False, 0)
+        else:
+            for label, spec in entries:
+                btn = Gtk.Button()
+                btn.get_style_context().add_class("lb-item-btn")
+                lbl = Gtk.Label(label=label, xalign=0)
+                btn.add(lbl)
+                btn.connect("clicked", spawn_and_close, spec)
+                items_box.pack_start(btn, False, False, 0)
+        items_box.show_all()
 
     def select_category(cat_name):
+        current_cat[0] = cat_name
         for name, b in cat_buttons.items():
             ctx = b.get_style_context()
             if name == cat_name:
                 ctx.add_class("active")
             else:
                 ctx.remove_class("active")
-        for child in list(items_box.get_children()):
-            items_box.remove(child)
-        for label, spec in cat_map.get(cat_name, []):
-            btn = Gtk.Button()
-            btn.get_style_context().add_class("lb-item-btn")
-            lbl = Gtk.Label(label=label, xalign=0)
-            btn.add(lbl)
-            btn.connect("clicked", spawn_and_close, spec)
-            items_box.pack_start(btn, False, False, 0)
-        items_box.show_all()
+        _render_items(cat_map.get(cat_name, []))
+
+    def _on_cat_selected(cat_name):
+        if search.get_text():
+            search.set_text("")
+        select_category(cat_name)
+
+    def _on_search_changed(entry):
+        q = entry.get_text().strip().lower()
+        if not q:
+            select_category(current_cat[0])
+            return
+        for b in cat_buttons.values():
+            b.get_style_context().remove_class("active")
+        matches = []
+        for cat_name, items in MENU_CATEGORIES:
+            for label, spec in items:
+                if q in label.lower() or q in cat_name.lower():
+                    matches.append((label, spec))
+        for p_label, p_spec in POWER_ITEMS:
+            if q in p_label.lower() or "energia" in q:
+                matches.append((p_label, p_spec))
+        _render_items(matches)
+
+    search.connect("search-changed", _on_search_changed)
+    search.connect("activate", lambda _w: first_match[0] and spawn_and_close(None, first_match[0]))
+    search.connect("stop-search", close_menu)
 
     for cat_name, _items in MENU_CATEGORIES:
         cb = Gtk.Button()
         cb.get_style_context().add_class("lb-cat-btn")
         cb.add(Gtk.Label(label=cat_name, xalign=0))
-        cb.connect("clicked", lambda _w, c=cat_name: select_category(c))
-        cb.connect("enter-notify-event", lambda _w, _e, c=cat_name: select_category(c) or False)
+        cb.connect("clicked", lambda _w, c=cat_name: _on_cat_selected(c))
+        cb.connect("enter-notify-event", lambda _w, _e, c=cat_name: (not search.get_text()) and select_category(c) or False)
         cat_buttons[cat_name] = cb
         cat_col.pack_start(cb, False, False, 0)
 
@@ -407,7 +462,6 @@ def show_gtk_menu():
         ftr.pack_end(pb, False, False, 0)
     outer.pack_end(ftr, False, False, 0)
 
-    default_cat = "Sistema e Configuracoes" if "Sistema e Configuracoes" in cat_map else MENU_CATEGORIES[0][0]
     select_category(default_cat)
 
     def _on_key(_w, ev):

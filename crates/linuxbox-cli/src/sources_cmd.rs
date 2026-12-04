@@ -61,7 +61,7 @@ fn minirootfs_filename(url: &str) -> &str {
         .rsplit('/')
         .next()
         .filter(|s| !s.is_empty())
-        .unwrap_or("minirootfs-armv7.tar.gz")
+        .unwrap_or("minirootfs.tar.gz")
 }
 
 pub fn render_sources_summary(ctx: &AppContext) -> String {
